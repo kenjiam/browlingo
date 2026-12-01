@@ -12,6 +12,7 @@ enum BrowserMode: String {
 struct LookupRequest {
     let candidates: [String]
     let upperHalf: Bool
+    let japanese: JapaneseTapContext?
 }
 
 @MainActor
@@ -308,7 +309,15 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
                   let upper = payload["upperHalf"] as? Bool {
             let candidates = raw.prefix(20).filter { !$0.isEmpty && $0.utf8.count <= 512 }
             guard !candidates.isEmpty else { return }
-            onLookup?(LookupRequest(candidates: candidates, upperHalf: upper))
+            let japanese: JapaneseTapContext?
+            if let context = payload["japanese"] as? [String: Any],
+               let text = context["text"] as? String, text.utf16.count <= 64,
+               let offset = context["offset"] as? Int, offset >= 0, offset < text.utf16.count {
+                japanese = JapaneseTapContext(text: text, offset: offset)
+            } else {
+                japanese = nil
+            }
+            onLookup?(LookupRequest(candidates: candidates, upperHalf: upper, japanese: japanese))
         }
     }
 
@@ -392,8 +401,8 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         return URL(string: "https://browlingo-fixture.invalid/\(url.lastPathComponent)")
     }
 
-    func openTestPage() {
-        guard let start = Bundle.main.url(forResource: "TestPage", withExtension: "html"),
+    func openTestPage(named name: String) {
+        guard let start = Bundle.main.url(forResource: name, withExtension: "html"),
               let next = Bundle.main.url(forResource: "TestDestination", withExtension: "html") else { return }
         testPages = [start.standardizedFileURL, next.standardizedFileURL]
         hasOpenedPage = true

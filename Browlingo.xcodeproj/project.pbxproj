@@ -82,6 +82,12 @@
 			path = ProfilesView.swift;
 			sourceTree = "<group>";
 		};
+		00000000000000000000004C /* JapaneseInflection.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = JapaneseInflection.swift;
+			sourceTree = "<group>";
+		};
 		00000000000000000000000C /* App */ = {
 			isa = PBXGroup;
 			children = (
@@ -98,6 +104,7 @@
 				000000000000000000000045,
 				000000000000000000000048,
 				000000000000000000000049,
+				00000000000000000000004C,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -154,6 +161,24 @@
 			path = "MalformedDictionary.zip";
 			sourceTree = "<group>";
 		};
+		00000000000000000000004E /* TestJapanesePage.html */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.html;
+			path = TestJapanesePage.html;
+			sourceTree = "<group>";
+		};
+		00000000000000000000004F /* TestJapaneseDictionary.zip */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = archive.zip;
+			path = TestJapaneseDictionary.zip;
+			sourceTree = "<group>";
+		};
+		000000000000000000000050 /* TestJapaneseSecondDictionary.zip */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = archive.zip;
+			path = TestJapaneseSecondDictionary.zip;
+			sourceTree = "<group>";
+		};
 		000000000000000000000015 /* TestFixtures */ = {
 			isa = PBXGroup;
 			children = (
@@ -161,6 +186,9 @@
 				000000000000000000000012,
 				000000000000000000000013,
 				000000000000000000000014,
+				00000000000000000000004E,
+				00000000000000000000004F,
+				000000000000000000000050,
 			);
 			path = TestFixtures;
 			sourceTree = "<group>";
@@ -210,6 +238,8 @@
 				TestPage.html,
 				TestDestination.html,
 				TestDictionary.zip,
+				TestJapanesePage.html,
+				TestJapaneseDictionary.zip,
 			);
 			};
 		};
@@ -262,6 +292,10 @@
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000049;
 		};
+		00000000000000000000004D /* JapaneseInflection.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000004C;
+		};
 		000000000000000000000022 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -275,6 +309,7 @@
 				000000000000000000000046,
 				000000000000000000000047,
 				00000000000000000000004A,
+				00000000000000000000004D,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -301,6 +336,14 @@
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000013;
 		};
+		000000000000000000000051 /* TestJapanesePage.html in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000004E;
+		};
+		000000000000000000000052 /* TestJapaneseDictionary.zip in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000004F;
+		};
 		000000000000000000000028 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -310,6 +353,8 @@
 				000000000000000000000025,
 				000000000000000000000026,
 				000000000000000000000027,
+				000000000000000000000051,
+				000000000000000000000052,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -409,12 +454,22 @@
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000014;
 		};
+		000000000000000000000053 /* TestJapaneseDictionary.zip in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000004F;
+		};
+		000000000000000000000054 /* TestJapaneseSecondDictionary.zip in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000050;
+		};
 		000000000000000000000032 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				000000000000000000000030,
 				000000000000000000000031,
+				000000000000000000000053,
+				000000000000000000000054,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -37,11 +37,19 @@ Analysis works on rendered main-document text, with limits of 12,000 nodes, 120,
 
 - Import supports ZIP archives with `index.json` and one or more `term_bank_N.json` files at the archive root. Selected files use stored or DEFLATE compression. The importer accepts sparse positive bank numbers and reads banks in numeric order.
 - Text, typed text and supported structured content are displayed as plain text. The importer decompresses only the index and term banks and never extracts files to disk. Selected entries have bounded sizes and verified checksums. A failed import rolls back the entire change.
-- Search matches normalized headwords or readings. Reading Mode uses word boundaries and tries longer Japanese candidates before shorter ones. Headword matches precede reading matches, and your profile’s dictionary order sets priority within each group. Saved definitions retain their original text.
+- Search matches normalized headwords or readings. Reading Mode tries longer Japanese spans around the tap and prefers an exact match for the same span. Headword matches precede reading matches, and your profile’s enabled dictionary order sets priority within each group. Saved definitions retain their original text.
 - Each ZIP can be up to 256 MiB. The index can be up to 1 MiB, each bank up to 32 MiB, and the combined expanded data up to 384 MiB. The importer accepts up to 1,024 banks and 1.5 million term rows. Each entry keeps up to 12,000 bytes of glossary text.
-- ZIP64, split or encrypted ZIPs, formats 1 and 2, embedded media, styled glossaries and dictionary links, frequency and pitch metadata, and deinflection are outside the current scope. Taps in embedded frames and non-web link schemes are outside the browser’s current scope.
+- ZIP64, split or encrypted ZIPs, formats 1 and 2, embedded media, styled glossaries and dictionary links, and frequency and pitch metadata are outside the current scope. Taps in embedded frames and non-web link schemes are outside the browser’s current scope.
 
 Dictionary format references are the published [index schema](https://github.com/yomidevs/yomitan/blob/master/ext/data/schemas/dictionary-index-schema.json) and [term bank v3 schema](https://github.com/yomidevs/yomitan/blob/master/ext/data/schemas/dictionary-term-bank-v3-schema.json). The importer and fixtures were written independently.
+
+### Japanese inflected forms
+
+Reading Mode can find dictionary forms from common Japanese verb and i-adjective inflections, including 食べなかった → 食べる, 行った → 行く, and 高くなかった → 高い. It handles common polite, negative, past and て forms, some conditionals, potential, passive and causative combinations, and ている progressives. Classes from the term bank validate each proposed dictionary form. A suru compound can also match its noun entry when the dictionary marks that entry as taking する.
+
+Reimport dictionaries installed before this feature to read their inflection metadata. Exact lookup, dictionary settings, saved definitions and review dates are preserved. Entries without a supported class still support exact lookup. The search considers a bounded span in one text node and can find several valid homophones. Additional auxiliaries, dialects, and forms split across HTML elements have limited coverage.
+
+Yomitan’s [public description of dictionary-form lookup](https://github.com/yomidevs/yomitan/blob/master/docs/development/language-features.md) and the term bank format describe the expected behavior and input. Browlingo’s Swift rules and synthetic examples are independent and use standard Japanese conjugation. [Japan Foundation grammar notes](https://marugoto.jpf.go.jp/assets/docs/teacher/resource/elementary2_c/elementary2_competences_teachers_notes.pdf)
 
 ## Tests
 
@@ -51,7 +59,7 @@ In Xcode, choose **Product → Test**. To reproduce CI on macOS with Xcode 26.5 
 bash Scripts/ci-ios.sh
 ```
 
-The GitHub Actions workflow runs on pushes, pull requests and manual dispatch. It builds Release, verifies the Release bundle excludes test fixtures, and runs unit and UI tests on an iPhone 17 with iOS 26.5. Tests use local fixtures to check dictionary import, link gestures, saving to a deck, review and profile settings across relaunches. The `browlingo-ios` artifact includes logs, the `.xcresult` and named PNGs under `run.*/screenshots/`, including both review faces, profile settings, private word highlights, page analysis and saved pages. The UI tests use a Debug-only import button that calls the same importer as the Files picker.
+The GitHub Actions workflow runs on pushes, pull requests and manual dispatch. It builds Release, verifies the Release bundle excludes test fixtures, and runs unit and UI tests on an iPhone 17 with iOS 26.5. Tests use local fixtures to check dictionary import, link gestures, Japanese inflected lookup, saving to a deck, review and profile settings across relaunches. The `browlingo-ios` artifact includes logs, the `.xcresult` and named PNGs under `run.*/screenshots/`. The Japanese lookup screenshot is `reading-japanese-deinflection.png`. The UI tests use a Debug-only import button that calls the same importer as the Files picker.
 
 Run the reading and page analysis tests with Node:
 

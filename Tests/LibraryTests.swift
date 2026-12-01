@@ -4,6 +4,110 @@ import XCTest
 @testable import Browlingo
 
 final class LibraryTests: XCTestCase {
+    func testJapaneseDeinflectionUsesVerbClassesAndRecognizesChains() async throws {
+        try await withLibrary { _, library in
+            _ = try await library.importArchive(at: fixture("TestJapaneseDictionary"))
+            for (inflected, headword) in [
+                ("食べなかった", "食べる"), ("書いて", "書く"), ("行った", "行く"),
+                ("読みました", "読む"), ("勉強した", "勉強する"), ("来なかった", "来る"),
+                ("高くなかった", "高い"), ("食べさせられなかった", "食べる"),
+                ("読んでいませんでした", "読む"), ("読みたくなかった", "読む"),
+                ("泳いだ", "泳ぐ"), ("遊んで", "遊ぶ"), ("買わなかった", "買う"),
+                ("話しました", "話す"), ("よかった", "よい"), ("読めば", "読む"),
+                ("たべなかった", "食べる"), ("来られなかった", "来る"),
+            ] {
+                let results = try await library.lookup([inflected])
+                XCTAssertEqual(results.first?.term, headword, inflected)
+                XCTAssertFalse(results.contains { $0.text.contains("intentionally") }, inflected)
+            }
+            let godanReading = try await library.lookup(["きって"])
+            XCTAssertEqual(godanReading.map(\.term), ["切る"])
+            let ichidanReading = try await library.lookup(["きて"])
+            XCTAssertTrue(ichidanReading.contains { $0.term == "着る" })
+            XCTAssertFalse(ichidanReading.contains { $0.term == "切る" })
+            let irregularMismatch = try await library.lookup(["行いた"])
+            XCTAssertTrue(irregularMismatch.isEmpty)
+            let exactPotential = try await library.lookup(["読める"])
+            XCTAssertEqual(exactPotential.map(\.term), ["読める"])
+        }
+    }
+
+    func testJapaneseTapSpansRecoverInflectionBeforeShorterExactEntry() async throws {
+        try await withLibrary { _, library in
+            _ = try await library.importArchive(at: fixture("TestJapaneseDictionary"))
+            let text = "駅に行った"
+            let stem = try await library.lookup(["行った", "行っ", "行"],
+                                                japanese: JapaneseTapContext(text: text, offset: 2))
+            XCTAssertEqual(stem.map(\.term), ["行く"])
+            let suffix = try await library.lookup(["った", "っ"],
+                                                  japanese: JapaneseTapContext(text: text, offset: 3))
+            XCTAssertEqual(suffix.map(\.term), ["行く"])
+            let standalone = try await library.lookup(["行"], japanese: JapaneseTapContext(text: "行", offset: 0))
+            XCTAssertEqual(standalone.map(\.term), ["行"])
+        }
+    }
+
+    func testJapaneseLookupPrioritizesExactSpanAndUsesEnabledProfileDictionaryOrder() async throws {
+        try await withLibrary { directory, library in
+            let first = try await library.importArchive(at: fixture("TestJapaneseDictionary"))
+            let second = try await library.importArchive(at: fixture("TestJapaneseSecondDictionary"))
+            let exact = try await library.lookup(["書いて", "書い"])
+            XCTAssertEqual(exact.map(\.term), ["書いて"])
+            XCTAssertEqual(exact.first?.dictionary, second.title)
+            let initial = try await library.lookup(["書きました"])
+            XCTAssertEqual(initial.map(\.dictionary), [first.title, second.title])
+            try await library.moveDictionary(second.id, up: true)
+            let reordered = try await library.lookup(["書きました"])
+            XCTAssertEqual(reordered.map(\.dictionary), [second.title, first.title])
+
+            try await library.createProfile("Japanese study")
+            let profiles = try await library.profiles()
+            let alternate = LocalLibrary(directory: directory, learningProfile: profiles.active.id)
+            let disabled = try await alternate.lookup(["書いて"])
+            XCTAssertTrue(disabled.isEmpty)
+            try await alternate.setDictionary(first.id, enabled: true)
+            let isolated = try await alternate.lookup(["書いて"])
+            XCTAssertEqual(isolated.map(\.term), ["書く"])
+            XCTAssertEqual(isolated.first?.dictionary, first.title)
+        }
+    }
+
+    func testDiscardedInflectionMetadataRequiresReimportAndPreservesReviews() async throws {
+        try await withLibrary { directory, library in
+            let archive = try fixture("TestJapaneseDictionary")
+            let imported = try await library.importArchive(at: archive)
+            let values = try await library.lookup(["食べる"])
+            let saved = try XCTUnwrap(values.first)
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let cards = try await library.learningOverview(now: now)
+            let deck = try XCTUnwrap(cards.selectedDeck)
+            try await library.save(saved, to: deck.id, now: now)
+            let pending = try await library.nextReview(in: deck.id, now: now)
+            let reviewed = try XCTUnwrap(pending)
+            let due = try await library.grade(reviewed, as: .good, now: now)
+            try seedLibrary(at: directory.appending(path: "library.sqlite"), sql: """
+                ALTER TABLE definitions DROP COLUMN inflection_classes;
+                PRAGMA user_version = 3;
+                """)
+
+            let migrated = LocalLibrary(directory: directory)
+            let exact = try await migrated.lookup(["食べる"])
+            XCTAssertEqual(exact, [saved])
+            let unavailable = try await migrated.lookup(["食べなかった"])
+            XCTAssertTrue(unavailable.isEmpty)
+            let unchanged = try await migrated.learningOverview(now: now)
+            XCTAssertEqual(unchanged.selectedDeck?.cardCount, 1)
+            XCTAssertEqual(unchanged.selectedDeck?.nextReview, due)
+            let reimported = try await migrated.importArchive(at: archive)
+            XCTAssertEqual(reimported.id, imported.id)
+            let inflected = try await migrated.lookup(["食べなかった"])
+            XCTAssertEqual(inflected.first?.term, "食べる")
+            let retained = try await migrated.nextReview(in: deck.id, now: due)
+            XCTAssertEqual(retained?.word, reviewed.word)
+            XCTAssertEqual(retained?.intervalSeconds, 86_400)
+        }
+    }
+
     private func withLibrary(_ body: (URL, LocalLibrary) async throws -> Void) async throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: directory) }

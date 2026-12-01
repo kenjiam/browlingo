@@ -212,7 +212,7 @@ final class LibraryModel {
         let storage = storage
         lookupTask = Task {
             do {
-                let definitions = try await storage.lookup(request.candidates)
+                let definitions = try await storage.lookup(request.candidates, japanese: request.japanese)
                 let savedDecks = try await storage.savedDecks(for: definitions)
                 guard !Task.isCancelled else { return }
                 popup?.savedDecks = savedDecks
@@ -262,6 +262,9 @@ private struct RootView: View {
     @State private var initialized = false
     @State private var showingImporter = false
     private let testSession: UUID?
+    #if DEBUG
+    private let japaneseTestFixture: Bool
+    #endif
 
     init() {
         #if DEBUG
@@ -269,6 +272,7 @@ private struct RootView: View {
         let session = process.arguments.contains("--ui-testing")
             ? process.environment["BROWLINGO_TEST_LIBRARY"].flatMap(UUID.init(uuidString:))
             : nil
+        japaneseTestFixture = session != nil && process.environment["BROWLINGO_TEST_JAPANESE"] == "1"
         #else
         let session: UUID? = nil
         #endif
@@ -305,7 +309,8 @@ private struct RootView: View {
                         #if DEBUG
                         if testSession != nil {
                             Button("Import test dictionary") {
-                                guard let url = Bundle.main.url(forResource: "TestDictionary", withExtension: "zip")
+                                let name = japaneseTestFixture ? "TestJapaneseDictionary" : "TestDictionary"
+                                guard let url = Bundle.main.url(forResource: name, withExtension: "zip")
                                 else { return }
                                 Task { await library.importDictionary(url) }
                             }
@@ -350,7 +355,9 @@ private struct RootView: View {
             browser.onLookup = { [weak library] request in library?.lookup(request) }
             await library.start()
             #if DEBUG
-            if testSession != nil { browser.openTestPage() }
+            if testSession != nil {
+                browser.openTestPage(named: japaneseTestFixture ? "TestJapanesePage" : "TestPage")
+            }
             #endif
         }
         .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.zip]) { result in

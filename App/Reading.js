@@ -18,6 +18,7 @@
   const touchPointers = new Set();
   const eligibleTouchEnds = new WeakMap();
   const segmentation = new Intl.Segmenter(undefined, { granularity: "word" });
+  const japaneseRun = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3099\u309a\u30fc\u3005\u303b\ufe00-\ufe0f\u{e0100}-\u{e01ef}]+/gu;
   let reading = false;
   let revision = 0;
   let pendingLinkTap = null;
@@ -65,6 +66,20 @@
     return Array.from(segment.segment).length <= 128 ? [segment.segment] : [];
   }
 
+  function japaneseContext(text, offset) {
+    const from = Math.max(0, offset - 28);
+    const localOffset = offset - from;
+    for (const run of text.slice(from, offset + 28).matchAll(japaneseRun)) {
+      if (run.index <= localOffset && localOffset < run.index + run[0].length) {
+        const at = localOffset - run.index;
+        const before = Array.from(run[0].slice(0, at)).slice(-12).join("");
+        const after = Array.from(run[0].slice(at)).slice(0, 13).join("");
+        return { text: before + after, offset: before.length };
+      }
+    }
+    return undefined;
+  }
+
   function candidatesAt(event, target, link, pointBased) {
     if (pointBased) {
       const range = document.caretRangeFromPoint(event.clientX, event.clientY);
@@ -82,23 +97,26 @@
           )) {
             const start = Math.max(0, index - 192);
             const candidates = wordCandidates(text.slice(start, index + 96), index - start);
-            if (candidates.length) return candidates;
+            if (candidates.length) {
+              const japanese = japaneseContext(text, index);
+              return japanese ? { candidates, japanese } : { candidates };
+            }
           }
         }
       }
     }
-    if (!link) return [];
+    if (!link) return { candidates: [] };
     const label = (link.getAttribute("aria-label") || link.textContent || "").trim().slice(0, 128);
-    return label ? [...new Set([label, ...wordCandidates(label, 0)])] : [];
+    return { candidates: label ? [...new Set([label, ...wordCandidates(label, 0)])] : [] };
   }
 
   function reportLookup(event, target, link, deferForDoubleTap = false) {
     cancelDeferredLookup();
     const pointBased = event.type !== "click" || event.detail !== 0;
-    const candidates = candidatesAt(event, target, link, pointBased);
+    const lookup = candidatesAt(event, target, link, pointBased);
     const y = pointBased ? event.clientY : target.getBoundingClientRect().top;
-    const message = candidates.length
-      ? { kind: "lookup", candidates, upperHalf: y <= window.innerHeight / 2 }
+    const message = lookup.candidates.length
+      ? { kind: "lookup", ...lookup, upperHalf: y <= window.innerHeight / 2 }
       : { kind: "dismiss" };
     if (deferForDoubleTap) {
       // Mount the native dictionary card once the second tap has had a chance to arrive.

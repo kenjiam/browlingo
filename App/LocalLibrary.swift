@@ -204,6 +204,12 @@ actor LocalLibrary {
             if version == 0 { try Self.migrateLearning(in: db) }
             if version < 2 { try Self.migrateProfiles(in: db) }
             if version < 3 { try Self.migratePageTools(in: db) }
+            if version < 4 {
+                try db.execute("""
+                    ALTER TABLE definitions ADD COLUMN inflection_classes INTEGER NOT NULL DEFAULT 0;
+                    PRAGMA user_version = 4;
+                    """)
+            }
             try Self.ensureLearningProfile(learningProfile, in: db)
         }
         database = db
@@ -264,8 +270,8 @@ actor LocalLibrary {
             var count = 0
             var examined = 0
             try db.evaluate("""
-                INSERT INTO definitions(dictionary_id, term, reading, term_key, reading_key, text, score)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO definitions(dictionary_id, term, reading, term_key, reading_key, text, score, inflection_classes)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """) { statement in
                 for bank in archive.banks {
                     try autoreleasepool {
@@ -284,6 +290,7 @@ actor LocalLibrary {
                             try Database.bind(Self.key(row.reading), to: 5, in: statement)
                             try Database.bind(row.text, to: 6, in: statement)
                             try Database.check(sqlite3_bind_double(statement, 7, row.score))
+                            try Database.bind(row.wordClasses.rawValue, to: 8, in: statement)
                             try Database.check(sqlite3_step(statement), SQLITE_DONE)
                             try Database.check(sqlite3_reset(statement))
                             count += 1
@@ -302,8 +309,18 @@ actor LocalLibrary {
         }
     }
 
-    func lookup(_ candidates: [String]) throws -> [Definition] {
+    func lookup(_ candidates: [String], japanese: JapaneseTapContext? = nil) throws -> [Definition] {
         let db = try connection()
+        var tried = Set<String>()
+        let keys = candidates.prefix(20).filter { $0.utf8.count <= 512 }.map(Self.key)
+        let normalized = keys.filter { !$0.isEmpty && tried.insert($0).inserted }
+        if japanese != nil || normalized.contains(where: { $0.last.map(JapaneseInflection.isJapanese) == true }) {
+            let surfaces = japanese.map { JapaneseInflection.surfaces(at: $0, existing: normalized) }
+                ?? normalized.map { JapaneseInflection.Surface(word: $0, analyses: JapaneseInflection.analyses(of: $0)) }
+            if surfaces.contains(where: { !$0.analyses.isEmpty }) {
+                return try lookupJapanese(surfaces, in: db)
+            }
+        }
         return try db.evaluate("""
             SELECT d.id, d.term, d.reading, d.text, b.title
             FROM definitions d JOIN dictionaries b ON d.dictionary_id = b.id
@@ -312,21 +329,69 @@ actor LocalLibrary {
             ORDER BY (d.term_key = ?1) DESC, p.position, d.score DESC, d.id LIMIT 8
             """) { statement in
             try Database.bind(learningProfile, to: 2, in: statement)
-            var tried = Set<String>()
-            for candidate in candidates.prefix(20) where candidate.utf8.count <= 512 {
-                let key = Self.key(candidate)
-                guard !key.isEmpty, tried.insert(key).inserted else { continue }
+            for key in normalized {
                 try Database.bind(key, to: 1, in: statement)
-                let found = try Database.rows(statement) {
-                    Definition(id: sqlite3_column_int64(statement, 0), term: Database.text(statement, 1),
-                               reading: Database.text(statement, 2), text: Database.text(statement, 3),
-                               dictionary: Database.text(statement, 4))
-                }
+                let found = try Database.rows(statement) { Self.definition(from: statement) }
                 if !found.isEmpty { return found }
                 try Database.check(sqlite3_reset(statement))
             }
             return []
         }
+    }
+
+    private struct LookupProbe: Encodable {
+        let word: String
+        let span: Int
+        let classes: Int64
+        let suruNoun: Bool
+    }
+
+    private func lookupJapanese(_ surfaces: [JapaneseInflection.Surface], in db: Database) throws -> [Definition] {
+        var probes: [LookupProbe] = []
+        for (rank, surface) in surfaces.enumerated() {
+            probes.append(LookupProbe(word: surface.word, span: rank, classes: 0, suruNoun: false))
+            var classes: [String: JapaneseWordClass] = [:]
+            for lemma in surface.analyses {
+                classes[lemma.word, default: []].formUnion(lemma.wordClass)
+            }
+            for (word, mask) in classes {
+                let suruNoun = mask == .suru && !word.hasSuffix("する")
+                probes.append(LookupProbe(word: word, span: rank, classes: mask.rawValue, suruNoun: suruNoun))
+            }
+        }
+        let payload = String(decoding: try JSONEncoder().encode(probes), as: UTF8.self)
+        return try db.evaluate("""
+            WITH probes(word, span, classes, suru_noun) AS (
+                SELECT json_extract(value, '$.word'), json_extract(value, '$.span'),
+                       json_extract(value, '$.classes'), json_extract(value, '$.suruNoun')
+                FROM json_each(?1)
+            ),
+            matches AS MATERIALIZED (
+                SELECT d.id, d.term, d.reading, d.text, b.title, probes.span,
+                       probes.classes = 0 AS exact, d.term_key = probes.word AS headword,
+                       p.position, d.score, probes.suru_noun
+                FROM probes
+                JOIN definitions d ON d.term_key = probes.word OR d.reading_key = probes.word
+                JOIN dictionaries b ON b.id = d.dictionary_id
+                JOIN profile_dictionaries p ON p.dictionary_id = b.id AND p.profile_key = ?2 AND p.enabled = 1
+                WHERE probes.classes = 0 OR (d.inflection_classes & probes.classes) != 0
+            ),
+            best AS (SELECT span, exact FROM matches ORDER BY span, exact DESC LIMIT 1)
+            SELECT m.id, m.term, m.reading, m.text, m.title
+            FROM matches m JOIN best ON m.span = best.span AND m.exact = best.exact
+            GROUP BY m.id
+            ORDER BY MAX(m.headword) DESC, m.position, MIN(m.suru_noun), m.score DESC, m.id LIMIT 8
+            """) { statement in
+            try Database.bind(payload, to: 1, in: statement)
+            try Database.bind(learningProfile, to: 2, in: statement)
+            return try Database.rows(statement) { Self.definition(from: statement) }
+        }
+    }
+
+    private static func definition(from statement: OpaquePointer) -> Definition {
+        Definition(id: sqlite3_column_int64(statement, 0), term: Database.text(statement, 1),
+                   reading: Database.text(statement, 2), text: Database.text(statement, 3),
+                   dictionary: Database.text(statement, 4))
     }
 
     private static func key(_ text: String) -> String {
@@ -865,11 +930,12 @@ private struct DictionaryRow {
     let reading: String
     let text: String
     let score: Double
+    let wordClasses: JapaneseWordClass
 
     init?(_ value: Any) throws {
         guard let row = value as? [Any], row.count == 8,
               let term = row[0] as? String, let reading = row[1] as? String,
-              row[2] is String || row[2] is NSNull, row[3] is String,
+              row[2] is String || row[2] is NSNull, let rules = row[3] as? String,
               let score = row[4] as? NSNumber, CFGetTypeID(score) != CFBooleanGetTypeID(), score.doubleValue.isFinite,
               let glossaries = row[5] as? [Any], row[6] is NSNumber, row[7] is String,
               !term.isEmpty, term.utf8.count <= 512, reading.utf8.count <= 512,
@@ -898,6 +964,7 @@ private struct DictionaryRow {
         self.reading = reading
         self.text = pieces.joined(separator: "\n")
         self.score = score.doubleValue
+        self.wordClasses = rules.utf8.count <= 1_024 ? JapaneseWordClass(dictionaryRules: rules) : []
     }
 
     private static func append(_ text: String, to result: inout String, budget: inout Int) {

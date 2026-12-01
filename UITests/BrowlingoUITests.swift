@@ -4,13 +4,50 @@ final class BrowlingoUITests: XCTestCase {
     private var libraryID = UUID().uuidString
 
     @MainActor
-    private func startApp() -> XCUIApplication {
+    private func startApp(japanese: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing"]
         app.launchEnvironment["BROWLINGO_TEST_LIBRARY"] = libraryID
+        if japanese { app.launchEnvironment["BROWLINGO_TEST_JAPANESE"] = "1" }
         app.launch()
-        XCTAssertTrue(app.webViews.staticTexts["Reading fixture"].waitForExistence(timeout: 10))
+        let title = japanese ? "Japanese reading fixture" : "Reading fixture"
+        XCTAssertTrue(app.webViews.staticTexts[title].waitForExistence(timeout: 10))
         return app
+    }
+
+    @MainActor
+    func testReadingModeLooksUpJapaneseInflectionFromStemAndSuffix() {
+        let app = startApp(japanese: true)
+        app.tabBars.buttons["Dictionaries"].tap()
+        app.buttons["Import test dictionary"].tap()
+        XCTAssertTrue(app.staticTexts["Browlingo Japanese Fixture"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Browser"].tap()
+        app.buttons["browser.mode"].tap()
+
+        let popup = lookupCard(in: app)
+        let inflected = app.webViews.staticTexts["駅に行った。"]
+        XCTAssertTrue(inflected.waitForExistence(timeout: 5))
+        for offset in [CGFloat(0.42), CGFloat(0.59)] {
+            inflected.coordinate(withNormalizedOffset: CGVector(dx: offset, dy: 0.5)).tap()
+            XCTAssertTrue(popup.staticTexts["行く"].waitForExistence(timeout: 5))
+            XCTAssertTrue(text(in: popup, containing: "To go to the station.").exists)
+            XCTAssertFalse(text(in: popup, containing: "A row in a table.").exists)
+            popup.buttons["Close definition"].tap()
+            XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+        }
+        let standalone = app.webViews.staticTexts["行"]
+        standalone.tap()
+        XCTAssertTrue(text(in: popup, containing: "A row in a table.").waitForExistence(timeout: 5))
+        popup.buttons["Close definition"].tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+
+        let negative = app.webViews.staticTexts["食べなかった"]
+        XCTAssertTrue(negative.waitForExistence(timeout: 5))
+        negative.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
+        XCTAssertTrue(popup.staticTexts["食べる"].waitForExistence(timeout: 5))
+        XCTAssertTrue(text(in: popup, containing: "To eat a meal in this fixture.").exists)
+        XCTAssertTrue(negative.exists)
+        attach("reading-japanese-deinflection")
     }
 
     @MainActor

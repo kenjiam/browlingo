@@ -122,6 +122,42 @@ function reader() {
   };
 }
 
+test("Japanese taps send the whole run and preserve the exact UTF-16 hit", () => {
+  const browser = reader();
+  browser.setMode(true, 1);
+  for (const marker of ["行", "っ", "た"]) {
+    const text = "駅に行った。";
+    browser.click(null, text, text.indexOf(marker));
+    assert.deepEqual(browser.messages.at(-1).japanese, {
+      text: "駅に行った", offset: text.indexOf(marker),
+    });
+  }
+
+  const text = "𠮟った";
+  browser.click(null, text, text.indexOf("っ"));
+  assert.deepEqual(browser.messages.at(-1).japanese, { text, offset: 2 });
+  browser.click(null, "plain cedar", 7);
+  assert.equal(browser.messages.at(-1).japanese, undefined);
+  assert.deepEqual(browser.messages.at(-1).candidates, ["cedar"]);
+});
+
+test("Japanese link taps keep the native double-tap and cancellation behavior", () => {
+  const browser = reader();
+  const anchor = browser.link("食べなかった");
+  browser.setMode(true, 1, true);
+  browser.tap(anchor, 4);
+  assert.deepEqual(browser.messages, []);
+  browser.setTime(570);
+  assert.deepEqual(browser.messages.at(-1).japanese, { text: "食べなかった", offset: 4 });
+  browser.setTime(1_000);
+  browser.tap(anchor, 4);
+  browser.setTime(1_180);
+  browser.tap(anchor, 4);
+  browser.setTime(1_900);
+  assert.equal(browser.activations.length, 1);
+  assert.equal(browser.messages.filter(message => message.kind === "lookup").length, 1);
+});
+
 test("Browsing Mode preserves the original link event", () => {
   const browser = reader();
   const anchor = browser.link("Find cedar here");
