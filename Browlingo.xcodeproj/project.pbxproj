@@ -64,6 +64,18 @@
 			path = StudyProfile.swift;
 			sourceTree = "<group>";
 		};
+		000000000000000000000048 /* PageTools.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = PageTools.swift;
+			sourceTree = "<group>";
+		};
+		000000000000000000000049 /* PageAnalysis.js */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.javascript;
+			path = PageAnalysis.js;
+			sourceTree = "<group>";
+		};
 		000000000000000000000045 /* ProfilesView.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -84,6 +96,8 @@
 				000000000000000000000042,
 				000000000000000000000044,
 				000000000000000000000045,
+				000000000000000000000048,
+				000000000000000000000049,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -240,6 +254,14 @@
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000045;
 		};
+		00000000000000000000004A /* PageTools.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000048;
+		};
+		00000000000000000000004B /* PageAnalysis.js in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000049;
+		};
 		000000000000000000000022 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -252,6 +274,7 @@
 				000000000000000000000043,
 				000000000000000000000046,
 				000000000000000000000047,
+				00000000000000000000004A,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -283,6 +306,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				000000000000000000000024,
+				00000000000000000000004B,
 				000000000000000000000025,
 				000000000000000000000026,
 				000000000000000000000027,

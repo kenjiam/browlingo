@@ -20,6 +20,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Test page scripts
+        run: node --test Tests/Reading.test.cjs Tests/PageAnalysis.test.cjs
+
       - name: Build, test and export screenshots on iPhone 17
         run: bash Scripts/ci-ios.sh
 

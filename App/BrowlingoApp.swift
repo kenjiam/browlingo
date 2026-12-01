@@ -26,6 +26,8 @@ final class LibraryModel {
     private(set) var storage: LocalLibrary
     private(set) var profiles: [StudyProfile] = []
     private(set) var activeProfile: StudyProfile?
+    private(set) var readingPages: [ReadingListEntry] = []
+    private(set) var vocabularyRevision = 0
     private(set) var dictionaries: [ProfileDictionary] = []
     private(set) var learning: LearningOverview?
     private(set) var popup: LookupPanel?
@@ -89,6 +91,7 @@ final class LibraryModel {
                 ? catalog : LocalLibrary(directory: directory, learningProfile: overview.active.id)
             dictionaries = []
             learning = nil
+            readingPages = []
         }
         activeProfile = overview.active
     }
@@ -100,6 +103,39 @@ final class LibraryModel {
             if self.storage === storage { dictionaries = current }
         } catch { self.error = error.localizedDescription }
         await refreshLearning()
+        await refreshReadingList()
+    }
+
+    func refreshReadingList() async {
+        guard activeProfile != nil else { return }
+        let storage = storage
+        do {
+            let pages = try await storage.readingList()
+            if self.storage === storage { readingPages = pages }
+        } catch {
+            if self.storage === storage { self.error = error.localizedDescription }
+        }
+    }
+
+    func savePage(_ url: URL, title: String, coverage: PageCoverage?, at date: Date, using storage: LocalLibrary) async {
+        guard !changingProfile, self.storage === storage else { return }
+        do {
+            try await storage.savePage(url: url.absoluteString, title: title, coverage: coverage, now: date)
+            if self.storage === storage { await refreshReadingList() }
+        } catch {
+            if self.storage === storage { self.error = error.localizedDescription }
+        }
+    }
+
+    func removePage(_ entry: ReadingListEntry) async {
+        guard activeProfile != nil, !changingProfile else { return }
+        let storage = storage
+        do {
+            try await storage.removePage(entry.id)
+            if self.storage === storage { await refreshReadingList() }
+        } catch {
+            if self.storage === storage { self.error = error.localizedDescription }
+        }
     }
 
     func refreshLearning() async {
@@ -109,7 +145,10 @@ final class LibraryModel {
         let storage = storage
         do {
             let current = try await storage.learningOverview()
-            if self.storage === storage, learningRefresh == request { learning = current }
+            if self.storage === storage, learningRefresh == request {
+                learning = current
+                vocabularyRevision &+= 1
+            }
         } catch {
             if self.storage === storage, learningRefresh == request { self.error = error.localizedDescription }
         }
@@ -242,7 +281,7 @@ private struct RootView: View {
     var body: some View {
         TabView(selection: $section) {
             Tab("Browser", systemImage: "safari", value: .browser) {
-                BrowserView(browser: browser, library: library)
+                BrowserView(browser: browser, library: library, isActive: section == .browser)
             }
             Tab("Learning", systemImage: "bookmark", value: .learning) {
                 LearningView(library: library, isActive: section == .learning)
@@ -294,10 +333,16 @@ private struct RootView: View {
             }
         }
         .onChange(of: section) { _, selection in
-            if selection != .browser { browser.resetReading() }
+            if selection != .browser {
+                browser.resetReading()
+                browser.invalidatePageHighlightIndex()
+            }
         }
         .onChange(of: library.activeProfile?.id) { previous, _ in
-            if previous != nil { browser.resetReading() }
+            if previous != nil {
+                browser.resetReading()
+                browser.invalidatePageHighlightIndex()
+            }
         }
         .task {
             guard !initialized else { return }
@@ -326,12 +371,60 @@ private struct RootView: View {
 
 @MainActor
 private struct BrowserView: View {
+    private enum PageSheet: String, Identifiable {
+        case analysis, readingList
+        var id: Self { self }
+    }
+
+    private struct HighlightRun: Hashable {
+        let page: BrowserPage?
+        let profile: String?
+        let vocabularyRevision: Int
+        let enabled: Bool
+    }
+
+    private struct HighlightSnapshot {
+        let run: HighlightRun
+        let viewport: Int
+        let marks: [PageHighlightMark]
+        let summary: String
+    }
+
     let browser: BrowserController
     let library: LibraryModel
+    let isActive: Bool
+    @Environment(\.scenePhase) private var scenePhase
     @State private var address = ""
+    @State private var sheet: PageSheet?
+    @State private var estimate: PageEstimate?
+    @State private var estimateFailure: String?
+    @State private var estimatePartial = false
+    @State private var savingPage = false
+    @State private var highlightsEnabled = false
+    @State private var highlights: HighlightSnapshot?
     @FocusState private var editingAddress: Bool
 
+    private var highlightRun: HighlightRun {
+        HighlightRun(page: browser.page, profile: library.activeProfile?.id,
+                     vocabularyRevision: library.vocabularyRevision,
+                     enabled: highlightsEnabled && browser.mode == .reading && isActive &&
+                         scenePhase == .active && sheet == nil && !editingAddress && !library.changingProfile)
+    }
+
+    private var visibleHighlights: HighlightSnapshot? {
+        guard let highlights, highlights.run == highlightRun, highlights.viewport == browser.viewportRevision else { return nil }
+        return highlights
+    }
+
+    private var saveAddress: URL? { browser.page.flatMap { browser.savedAddress(for: $0) } }
+
+    private var isPageSaved: Bool {
+        guard let saveAddress else { return false }
+        return library.readingPages.contains { $0.url == saveAddress }
+    }
+
     var body: some View {
+        let run = highlightRun
         NavigationStack {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
@@ -367,8 +460,17 @@ private struct BrowserView: View {
                     .background(.regularMaterial)
                 }
 
+                if browser.mode == .reading && highlightsEnabled {
+                    PageHighlightLegend(summary: visibleHighlights?.summary ?? "Updating highlights…")
+                }
+
                 GeometryReader { geometry in
                     WebContent(view: browser.webView)
+                        .overlay {
+                            if let highlights = visibleHighlights, !highlights.marks.isEmpty {
+                                PageHighlightOverlay(marks: highlights.marks)
+                            }
+                        }
                         .overlay {
                             if !browser.hasOpenedPage {
                                 ContentUnavailableView("Open a website", systemImage: "safari",
@@ -391,13 +493,38 @@ private struct BrowserView: View {
                     Button("Back", systemImage: "chevron.left", action: browser.goBack).disabled(!browser.canGoBack)
                     Button("Forward", systemImage: "chevron.right", action: browser.goForward).disabled(!browser.canGoForward)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     Button(action: browser.toggleMode) {
                         Label(browser.mode.rawValue, systemImage: browser.mode == .reading ? "book.fill" : "safari")
                     }
                     .accessibilityIdentifier("browser.mode")
                     .accessibilityLabel(browser.mode.rawValue)
                     .accessibilityHint("Switch between reading and browsing")
+
+                    Button(isPageSaved ? "Page saved" : "Save page",
+                           systemImage: isPageSaved ? "bookmark.fill" : "bookmark") {
+                        Task { await saveCurrentPage() }
+                    }
+                    .accessibilityIdentifier("browser.save-page")
+                    .disabled(saveAddress == nil || savingPage || isPageSaved ||
+                              library.activeProfile == nil || library.changingProfile)
+
+                    Menu("Page tools", systemImage: "ellipsis.circle") {
+                        Button("Page Analysis", systemImage: "chart.bar.xaxis") {
+                            estimate = nil
+                            estimateFailure = nil
+                            estimatePartial = false
+                            sheet = .analysis
+                        }
+                        .disabled(browser.page == nil || library.activeProfile == nil || library.changingProfile)
+                        Button("Reading List", systemImage: "books.vertical") { sheet = .readingList }
+                            .disabled(library.activeProfile == nil || library.changingProfile)
+                        if browser.mode == .reading {
+                            Button(highlightsEnabled ? "Turn Word Highlights Off" : "Turn Word Highlights On",
+                                   systemImage: "highlighter") { highlightsEnabled.toggle() }
+                        }
+                    }
+                    .accessibilityIdentifier("browser.page-tools")
                 }
             }
             .onChange(of: browser.currentURL) { _, url in
@@ -405,6 +532,145 @@ private struct BrowserView: View {
                 if BrowserController.isWebURL(url) { address = url.absoluteString }
                 else { address = "" }
             }
+        }
+        .task(id: run) { await showHighlights(for: run) }
+        .onChange(of: run.enabled) { _, enabled in
+            if !enabled { browser.invalidatePageHighlightIndex() }
+        }
+        .onChange(of: library.activeProfile?.id) { _, _ in
+            highlightsEnabled = false
+            sheet = nil
+        }
+        .sheet(item: $sheet) { value in
+            NavigationStack {
+                Group {
+                    switch value {
+                    case .analysis:
+                        PageAnalysisView(estimate: estimate, vocabularyPartial: estimatePartial, failure: estimateFailure)
+                            .task { await analyzeCurrentPage() }
+                    case .readingList:
+                        ReadingListView(pages: library.readingPages, profile: library.activeProfile?.name ?? "",
+                                        open: openSavedPage, remove: { entry in
+                            Task { await library.removePage(entry) }
+                        })
+                    }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { sheet = nil }
+                            .accessibilityIdentifier("page-tools.done")
+                    }
+                }
+            }
+        }
+    }
+
+    private func analyzeCurrentPage() async {
+        guard let page = browser.page else {
+            estimateFailure = PageToolsError.unavailable.localizedDescription
+            return
+        }
+        let storage = library.storage
+        do {
+            let vocabulary = try await storage.pageVocabulary()
+            guard !Task.isCancelled, library.storage === storage else { return }
+            let result = try await browser.estimate(page, vocabulary: vocabulary)
+            guard !Task.isCancelled, library.storage === storage, sheet == .analysis else { return }
+            estimatePartial = vocabulary.partial
+            estimate = result
+        } catch {
+            guard !Task.isCancelled, library.storage === storage, sheet == .analysis else { return }
+            estimateFailure = (error as? PageToolsError)?.localizedDescription ?? PageToolsError.unavailable.localizedDescription
+        }
+    }
+
+    private func saveCurrentPage() async {
+        guard !savingPage, !isPageSaved, !library.changingProfile, library.activeProfile != nil,
+              let page = browser.page, let url = browser.savedAddress(for: page) else { return }
+        savingPage = true
+        defer { savingPage = false }
+        let savedAt = Date.now
+        let storage = library.storage
+        var coverage: PageCoverage?
+        if let vocabulary = try? await storage.pageVocabulary(), library.storage === storage,
+           let result = try? await browser.estimate(page, vocabulary: vocabulary) {
+            coverage = result.coverage(vocabularyPartial: vocabulary.partial)
+        }
+        guard !Task.isCancelled, library.storage === storage, !library.changingProfile else { return }
+        await library.savePage(url, title: page.title, coverage: coverage, at: savedAt, using: storage)
+    }
+
+    private func openSavedPage(_ entry: ReadingListEntry) {
+        do {
+            try browser.reopenSavedPage(entry.url)
+            sheet = nil
+        } catch { library.error = error.localizedDescription }
+    }
+
+    private func showHighlights(for run: HighlightRun) async {
+        guard !Task.isCancelled else { return }
+        highlights = nil
+        guard run.enabled, run.profile != nil, let page = run.page else { return }
+        let storage = library.storage
+        func current() -> Bool {
+            !Task.isCancelled && run == highlightRun && library.storage === storage && browser.isCurrent(page)
+        }
+        func show(_ summary: String, marks: [PageHighlightMark] = []) {
+            highlights = HighlightSnapshot(run: run, viewport: browser.viewportRevision, marks: marks, summary: summary)
+        }
+
+        do {
+            let vocabulary = try await storage.pageVocabulary()
+            guard current() else { return }
+            var status = try await browser.preparePageHighlights(page, vocabulary: vocabulary)
+            var lastViewport: Int?
+            var lastWebViewport: Int?
+            var nextResample = ContinuousClock.now
+            while current() {
+                if status.state == "stale" {
+                    show("Updating highlights…")
+                    try await Task.sleep(for: .milliseconds(200))
+                    guard current() else { return }
+                    status = try await browser.preparePageHighlights(page, vocabulary: vocabulary)
+                    lastViewport = nil
+                    continue
+                }
+                guard status.state == "ok" else { show("Highlights are unavailable on this page."); return }
+                let nativeViewport = browser.viewportRevision
+                if browser.pageViewportIsMoving {
+                    highlights = nil
+                    lastViewport = nil
+                } else if lastViewport != nativeViewport || lastWebViewport != status.viewportRevision ||
+                          ContinuousClock.now >= nextResample {
+                    let geometry = try await browser.pageHighlightGeometry(page)
+                    guard current() else { return }
+                    if geometry.state == "stale" {
+                        show("Updating highlights…")
+                    } else if nativeViewport == browser.viewportRevision && geometry.generation == status.generation &&
+                              !browser.pageViewportIsMoving {
+                        if let marks = browser.highlightMarks(geometry) {
+                            let limited = geometry.truncated || geometry.limited || vocabulary.partial
+                            let count = marks.count
+                            let summary = switch count {
+                            case 0: "No saved words highlighted here."
+                            case 1: "1 highlight visible"
+                            default: "\(count) highlights visible"
+                            }
+                            show(limited ? summary + " Limited sample." : summary, marks: marks)
+                        } else {
+                            show("Highlights are unavailable in this viewport.")
+                        }
+                        lastViewport = nativeViewport
+                        lastWebViewport = geometry.viewportRevision
+                        nextResample = ContinuousClock.now.advanced(by: .seconds(1))
+                    }
+                }
+                try await Task.sleep(for: .milliseconds(200))
+                guard current() else { return }
+                status = try await browser.pageHighlightStatus(page)
+            }
+        } catch {
+            if current() { show("Highlights are unavailable on this page.") }
         }
     }
 

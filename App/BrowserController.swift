@@ -62,11 +62,16 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var canGoForward = false
     private(set) var isLoading = false
     private(set) var hasOpenedPage = false
+    private(set) var pageRevision = 0
+    private(set) var viewportRevision = 0
+    private(set) var pageTitle = ""
     private(set) var error: String?
     var onLookup: ((LookupRequest?) -> Void)?
 
     private let world = WKContentWorld.world(name: "BrowlingoReading")
     private let readingSource: String
+    private let pageToolsWorld = WKContentWorld.world(name: "BrowlingoPageTools")
+    private let pageToolsSource: String?
     private let readingDoubleTap = ReadingDoubleTapRecognizer(target: nil, action: nil)
     private var revision = 0
     private var pageIsCommitted = false
@@ -79,12 +84,15 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let configuration = WKWebViewConfiguration()
         let sourceURL = Bundle.main.url(forResource: "Reading", withExtension: "js")
         readingSource = sourceURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+        pageToolsSource = Bundle.main.url(forResource: "PageAnalysis", withExtension: "js")
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
 
         let messages = ReadingMessages()
         messages.browser = self
         webView.configuration.userContentController.add(messages, contentWorld: world, name: "browlingo")
+        webView.configuration.userContentController.add(messages, contentWorld: pageToolsWorld, name: "browlingoPageViewport")
         updateUserScript()
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -102,12 +110,24 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
             webView.observe(\.url) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
             webView.observe(\.canGoBack) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
             webView.observe(\.canGoForward) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
-            webView.observe(\.isLoading) { [weak self] _, _ in Task { @MainActor in self?.refresh() } }
+            webView.observe(\.isLoading) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
+            webView.observe(\.title) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
+            webView.observe(\.bounds) { [weak self] _, _ in Task { @MainActor in self?.viewportRevision &+= 1 } },
+            webView.scrollView.observe(\.contentOffset) { [weak self] _, _ in
+                Task { @MainActor in self?.viewportRevision &+= 1 }
+            },
+            webView.scrollView.observe(\.zoomScale) { [weak self] _, _ in
+                Task { @MainActor in self?.viewportRevision &+= 1 }
+            },
+            webView.scrollView.observe(\.contentInset) { [weak self] _, _ in
+                Task { @MainActor in self?.viewportRevision &+= 1 }
+            }
         ]
     }
 
     private func refresh() {
         currentURL = webView.url
+        pageTitle = webView.title ?? ""
         canGoBack = webView.canGoBack
         canGoForward = webView.canGoForward
         isLoading = webView.isLoading
@@ -127,6 +147,99 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     nonisolated static func isWebURL(_ url: URL) -> Bool {
         let scheme = url.scheme?.lowercased()
         return (scheme == "http" || scheme == "https") && (url.host?.isEmpty == false)
+    }
+
+    var page: BrowserPage? {
+        guard pageIsCommitted, !isLoading, let currentURL else { return nil }
+        return BrowserPage(revision: pageRevision, url: currentURL, title: pageTitle)
+    }
+
+    func isCurrent(_ page: BrowserPage) -> Bool {
+        pageIsCommitted && !webView.isLoading && page.revision == pageRevision && page.url == webView.url
+    }
+
+    func savedAddress(for page: BrowserPage) -> URL? {
+        #if DEBUG
+        if let fixture = fixtureAddress(for: page.url) { return fixture }
+        #endif
+        return try? BrowserAddress.explicitPageURL(page.url.absoluteString)
+    }
+
+    func reopenSavedPage(_ url: URL) throws {
+        let address = try BrowserAddress.explicitPageURL(url.absoluteString)
+        hasOpenedPage = true
+        error = nil
+        #if DEBUG
+        if let fixture = testPages.first(where: { fixtureAddress(for: $0) == address }) {
+            webView.loadFileURL(fixture, allowingReadAccessTo: fixture.deletingLastPathComponent())
+            return
+        }
+        #endif
+        webView.load(URLRequest(url: address))
+    }
+
+    func estimate(_ page: BrowserPage, vocabulary: PageVocabulary) async throws -> PageEstimate {
+        try await pageTool(.analyze, page: page, vocabulary: vocabulary)
+    }
+
+    func preparePageHighlights(_ page: BrowserPage, vocabulary: PageVocabulary) async throws -> PageHighlightStatus {
+        try await pageTool(.prepareHighlights, page: page, vocabulary: vocabulary)
+    }
+
+    func pageHighlightStatus(_ page: BrowserPage) async throws -> PageHighlightStatus {
+        try await pageTool(.highlightStatus, page: page)
+    }
+
+    func pageHighlightGeometry(_ page: BrowserPage) async throws -> PageHighlightGeometry {
+        try await pageTool(.highlightGeometry, page: page)
+    }
+
+    func invalidatePageHighlightIndex() {
+        webView.evaluateJavaScript("globalThis.browlingoPageAnalysis?.clearHighlights(); void 0",
+                                   in: nil, in: pageToolsWorld)
+    }
+
+    private enum PageTool: String {
+        case analyze, prepareHighlights, highlightStatus, highlightGeometry
+    }
+
+    private func pageTool<Result: Decodable>(_ operation: PageTool, page: BrowserPage,
+                                              vocabulary: PageVocabulary? = nil) async throws -> Result {
+        guard !Task.isCancelled, isCurrent(page) else { throw PageToolsError.pageChanged }
+        guard pageToolsSource != nil else { throw PageToolsError.unavailable }
+        let payload = try await webView.callAsyncJavaScript(
+            "return JSON.stringify(globalThis.browlingoPageAnalysis[operation](input))",
+            arguments: ["operation": operation.rawValue, "input": vocabulary?.bridgeInput ?? [:]],
+            in: nil, contentWorld: pageToolsWorld
+        )
+        guard !Task.isCancelled, isCurrent(page) else { throw PageToolsError.pageChanged }
+        guard let json = payload as? String, json.utf8.count <= 80_000 else { throw PageToolsError.unavailable }
+        return try JSONDecoder().decode(Result.self, from: Data(json.utf8))
+    }
+
+    var pageViewportIsMoving: Bool {
+        let scroll = webView.scrollView
+        return scroll.isTracking || scroll.isDragging || scroll.isDecelerating || scroll.isZooming || scroll.isZoomBouncing
+    }
+
+    func highlightMarks(_ geometry: PageHighlightGeometry) -> [PageHighlightMark]? {
+        guard geometry.state == "ok", let sample = geometry.viewport,
+              sample.width.isFinite, sample.height.isFinite,
+              sample.width > 0, sample.height > 0, abs(sample.scale - 1) <= 0.005,
+              geometry.rects.count <= 240 else { return nil }
+        let frame = webView.bounds.inset(by: webView.scrollView.adjustedContentInset)
+        guard frame.width > 0, frame.height > 0 else { return nil }
+        let expectedHeight = sample.height * Double(frame.width) / sample.width
+        guard abs(expectedHeight - Double(frame.height)) <= max(8, Double(frame.height) * 0.03) else { return nil }
+        return geometry.rects.compactMap { box in
+            guard box.count == 5, box.allSatisfy(\.isFinite), box[0] >= 0, box[1] >= 0,
+                  box[2] > 0, box[3] > 0, box[0] + box[2] <= 1.00001, box[1] + box[3] <= 1.00001,
+                  [0.0, 1.0, 2.0].contains(box[4]) else { return nil }
+            let rect = CGRect(x: frame.minX + CGFloat(box[0]) * frame.width, y: frame.minY + CGFloat(box[1]) * frame.height,
+                              width: CGFloat(box[2]) * frame.width, height: CGFloat(box[3]) * frame.height).intersection(frame)
+            guard !rect.isEmpty else { return nil }
+            return PageHighlightMark(rect: rect, status: .init(rank: Int32(box[4])))
+        }
     }
 
     func toggleMode() {
@@ -171,6 +284,11 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
             source: readingSource + "\n" + readingSetup,
             injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world
         ))
+        if let pageToolsSource {
+            controller.addUserScript(WKUserScript(
+                source: pageToolsSource, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: pageToolsWorld
+            ))
+        }
     }
 
     private func synchronizePage() {
@@ -178,6 +296,10 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     fileprivate func receive(_ message: WKScriptMessage) {
+        if message.name == "browlingoPageViewport" {
+            if mode == .reading, pageIsCommitted, message.frameInfo.isMainFrame { viewportRevision &+= 1 }
+            return
+        }
         guard mode == .reading, pageIsCommitted, message.frameInfo.isMainFrame,
               let payload = message.body as? [String: Any], payload["revision"] as? Int == revision else { return }
         if payload["kind"] as? String == "dismiss" {
@@ -217,6 +339,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         error = nil
         pageIsCommitted = false
+        pageRevision &+= 1
         resetReading()
         refresh()
     }
@@ -238,6 +361,8 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        pageIsCommitted = false
+        pageRevision &+= 1
         resetReading()
         error = "The page stopped responding. Reload to try again."
     }
@@ -262,6 +387,11 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     #if DEBUG
+    private func fixtureAddress(for url: URL) -> URL? {
+        guard url.isFileURL, testPages.contains(url.standardizedFileURL) else { return nil }
+        return URL(string: "https://browlingo-fixture.invalid/\(url.lastPathComponent)")
+    }
+
     func openTestPage() {
         guard let start = Bundle.main.url(forResource: "TestPage", withExtension: "html"),
               let next = Bundle.main.url(forResource: "TestDestination", withExtension: "html") else { return }

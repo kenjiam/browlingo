@@ -203,6 +203,7 @@ actor LocalLibrary {
             }
             if version == 0 { try Self.migrateLearning(in: db) }
             if version < 2 { try Self.migrateProfiles(in: db) }
+            if version < 3 { try Self.migratePageTools(in: db) }
             try Self.ensureLearningProfile(learningProfile, in: db)
         }
         database = db
@@ -714,7 +715,8 @@ extension LocalLibrary {
         let interval = rating.interval(after: card.intervalSeconds)
         let due = now.addingTimeInterval(TimeInterval(interval))
         try connection().evaluate("""
-            UPDATE learning_cards SET due_at = ?1, interval_seconds = ?2, revision = revision + 1
+            UPDATE learning_cards
+            SET due_at = ?1, interval_seconds = ?2, revision = revision + 1, successful_last_review = ?8
             WHERE deck_id = ?3 AND word_id = ?4 AND revision = ?5 AND due_at <= ?6
             AND EXISTS (SELECT 1 FROM learning_decks WHERE id = ?3 AND profile_key = ?7)
             RETURNING word_id
@@ -726,6 +728,7 @@ extension LocalLibrary {
             try Database.bind(card.revision, to: 5, in: statement)
             try Database.bind(now, to: 6, in: statement)
             try Database.bind(learningProfile, to: 7, in: statement)
+            try Database.bind(Int64(rating == .good || rating == .easy ? 1 : 0), to: 8, in: statement)
             let result = sqlite3_step(statement)
             guard result != SQLITE_DONE else { throw LearningError.reviewChanged }
             try Database.check(result, SQLITE_ROW)
@@ -737,6 +740,115 @@ extension LocalLibrary {
     private static func bindDefinition(_ definition: Definition, in statement: OpaquePointer) throws {
         for (offset, value) in [definition.term, definition.reading, definition.text, definition.dictionary].enumerated() {
             try Database.bind(value, to: Int32(offset + 1), in: statement)
+        }
+    }
+}
+
+extension LocalLibrary {
+    private static func migratePageTools(in db: Database) throws {
+        try db.execute("""
+            ALTER TABLE learning_cards ADD COLUMN successful_last_review INTEGER NOT NULL DEFAULT 0
+                CHECK (successful_last_review IN (0, 1));
+            CREATE TABLE reading_list(
+                id INTEGER PRIMARY KEY,
+                profile_key TEXT NOT NULL REFERENCES study_profiles(id) ON DELETE CASCADE,
+                url TEXT NOT NULL,
+                title TEXT NOT NULL,
+                saved_at REAL NOT NULL,
+                coverage_known INTEGER,
+                coverage_total INTEGER,
+                coverage_partial INTEGER NOT NULL DEFAULT 0 CHECK (coverage_partial IN (0, 1)),
+                UNIQUE(profile_key, url),
+                CHECK ((coverage_known IS NULL AND coverage_total IS NULL AND coverage_partial = 0)
+                  OR (coverage_known IS NOT NULL AND coverage_total IS NOT NULL
+                      AND coverage_total BETWEEN 1 AND 15000 AND coverage_known BETWEEN 0 AND coverage_total))
+            );
+            CREATE INDEX reading_list_recent ON reading_list(profile_key, saved_at DESC, id DESC);
+            PRAGMA user_version = 3;
+            """)
+    }
+
+    func pageVocabulary() throws -> PageVocabulary {
+        try connection().evaluate("""
+            SELECT w.term, MAX(CASE
+                WHEN c.successful_last_review = 1 AND c.interval_seconds >= 604800 THEN 2
+                WHEN c.revision > 0 THEN 1 ELSE 0 END) AS rank
+            FROM learning_cards c
+            JOIN learning_decks d ON d.id = c.deck_id
+            JOIN saved w ON w.id = c.word_id
+            WHERE d.profile_key = ?
+            GROUP BY w.term ORDER BY rank DESC, w.term COLLATE BINARY LIMIT 8001
+            """) { statement in
+            try Database.bind(learningProfile, to: 1, in: statement)
+            var entries: [PageVocabulary.Entry] = []
+            var length = 0
+            var count = 0
+            var partial = false
+            for (term, rank) in try Database.rows(statement, map: {
+                (Database.text(statement, 0), sqlite3_column_int(statement, 1))
+            }) {
+                count += 1
+                let size = term.utf16.count
+                if count > 8_000 || size > 256 || length + size > 240_000 {
+                    partial = true
+                    continue
+                }
+                entries.append(.init(term: term, status: .init(rank: rank)))
+                length += size
+            }
+            return PageVocabulary(entries: entries, partial: partial)
+        }
+    }
+
+    func readingList() throws -> [ReadingListEntry] {
+        try connection().evaluate("""
+            SELECT id, url, title, saved_at, coverage_known, coverage_total, coverage_partial
+            FROM reading_list WHERE profile_key = ? ORDER BY saved_at DESC, id DESC
+            """) { statement in
+            try Database.bind(learningProfile, to: 1, in: statement)
+            return try Database.rows(statement) { () -> ReadingListEntry? in
+                guard let url = try? BrowserAddress.explicitPageURL(Database.text(statement, 1)) else { return nil }
+                let coverage = sqlite3_column_type(statement, 4) == SQLITE_NULL ? nil : PageCoverage(
+                    known: Int(sqlite3_column_int64(statement, 4)), total: Int(sqlite3_column_int64(statement, 5)),
+                    partial: sqlite3_column_int(statement, 6) != 0
+                )
+                return ReadingListEntry(id: sqlite3_column_int64(statement, 0), url: url,
+                                        title: Database.text(statement, 2),
+                                        savedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 3)),
+                                        coverage: coverage)
+            }.compactMap { $0 }
+        }
+    }
+
+    func savePage(url rawURL: String, title rawTitle: String, coverage: PageCoverage?, now: Date = .now) throws {
+        let url = try BrowserAddress.explicitPageURL(rawURL)
+        let sanitizedTitle = String(decoding: rawTitle.utf16.prefix(512), as: UTF16.self)
+            .components(separatedBy: .controlCharacters).joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = sanitizedTitle.isEmpty ? (url.host ?? url.absoluteString) : sanitizedTitle
+        try connection().evaluate("""
+            INSERT INTO reading_list(profile_key, url, title, saved_at, coverage_known, coverage_total, coverage_partial)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(profile_key, url) DO NOTHING
+            """) { statement in
+            try Database.bind(learningProfile, to: 1, in: statement)
+            try Database.bind(url.absoluteString, to: 2, in: statement)
+            try Database.bind(title, to: 3, in: statement)
+            try Database.bind(now, to: 4, in: statement)
+            if let coverage {
+                try Database.bind(Int64(coverage.known), to: 5, in: statement)
+                try Database.bind(Int64(coverage.total), to: 6, in: statement)
+            }
+            try Database.bind(Int64(coverage?.partial == true ? 1 : 0), to: 7, in: statement)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+    }
+
+    func removePage(_ id: Int64) throws {
+        try connection().evaluate("DELETE FROM reading_list WHERE id = ? AND profile_key = ?") { statement in
+            try Database.bind(id, to: 1, in: statement)
+            try Database.bind(learningProfile, to: 2, in: statement)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
         }
     }
 }

@@ -54,6 +54,9 @@ struct ProfilesView: View {
                             .accessibilityIdentifier("profile.results-language")
                         } else {
                             LabeledContent("Results language", value: "Provider default")
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("Results language")
+                                .accessibilityValue("Provider default")
                                 .accessibilityIdentifier("profile.provider-language")
                         }
                     } header: {

@@ -252,6 +252,81 @@ final class LibraryTests: XCTestCase {
         }
     }
 
+    func testVocabularyKnownRequiresSuccessfulMatureReviewInActiveProfile() async throws {
+        try await withLibrary { directory, library in
+            let term = Definition(id: 1, term: "cedar", reading: "", text: "Evergreen", dictionary: "Fixture")
+            let start = Date(timeIntervalSince1970: 1_000_000)
+            try await library.save(term, now: start)
+            let overview = try await library.learningOverview(now: start)
+            let deck = overview.selectedDeckID
+            var clock = start
+            let new = try await library.pageVocabulary()
+            XCTAssertEqual(new.entries, [.init(term: "cedar", status: .unlearned)])
+
+            for expected in [WordStudyStatus.learning, .known] {
+                let next = try await library.nextReview(in: deck, now: clock)
+                let card = try XCTUnwrap(next)
+                clock = try await library.grade(card, as: .easy, now: clock)
+                let vocabulary = try await library.pageVocabulary()
+                XCTAssertEqual(vocabulary.entries, [.init(term: "cedar", status: expected)])
+            }
+            let next = try await library.nextReview(in: deck, now: clock)
+            let mature = try XCTUnwrap(next)
+            _ = try await library.grade(mature, as: .hard, now: clock)
+            let afterHard = try await library.pageVocabulary()
+            XCTAssertEqual(afterHard.entries, [.init(term: "cedar", status: .learning)])
+
+            try await library.createProfile("Japanese")
+            let profiles = try await library.profiles()
+            let other = LocalLibrary(directory: directory, learningProfile: profiles.active.id)
+            let otherVocabulary = try await other.pageVocabulary()
+            XCTAssertTrue(otherVocabulary.entries.isEmpty)
+        }
+    }
+
+    func testReadingListPersistsOriginalSnapshotAndKeepsProfilesSeparate() async throws {
+        try await withLibrary { directory, library in
+            let url = "https://example.invalid/reading?edition=2#term"
+            let date = Date(timeIntervalSince1970: 12345)
+            let coverage = try XCTUnwrap(PageCoverage(known: 3, total: 5, partial: true))
+            try await library.savePage(url: url, title: "First title", coverage: coverage, now: date)
+            try await library.savePage(url: url, title: "Changed", coverage: nil, now: date.addingTimeInterval(60))
+            let reopened = LocalLibrary(directory: directory)
+            let pages = try await reopened.readingList()
+            let original = try XCTUnwrap(pages.first)
+            XCTAssertEqual(pages.count, 1)
+            XCTAssertEqual(original.title, "First title")
+            XCTAssertEqual(original.savedAt, date)
+            XCTAssertEqual(original.coverage, coverage)
+            XCTAssertEqual(original.url.absoluteString, url)
+
+            try await library.createProfile("French")
+            let profiles = try await library.profiles()
+            let other = LocalLibrary(directory: directory, learningProfile: profiles.active.id)
+            let empty = try await other.readingList()
+            XCTAssertTrue(empty.isEmpty)
+            try await other.removePage(original.id)
+            let stillSaved = try await reopened.readingList()
+            XCTAssertEqual(stillSaved, pages)
+            try await other.savePage(url: url, title: "", coverage: nil, now: date)
+            let otherPages = try await other.readingList()
+            XCTAssertEqual(otherPages.first?.title, "example.invalid")
+            XCTAssertNil(otherPages.first?.coverage)
+            try await reopened.removePage(original.id)
+            let removed = try await reopened.readingList()
+            XCTAssertTrue(removed.isEmpty)
+        }
+    }
+
+    func testReadingListAddressesRequireExplicitHTTPWithoutCredentials() throws {
+        XCTAssertEqual(try BrowserAddress.explicitPageURL("https://example.invalid/path?q=a%20b").host, "example.invalid")
+        for invalid in ["look this up", "example.invalid", "//example.invalid", "https://user:pass@example.invalid",
+                        "file:///private.html", "javascript:alert(1)", "https://example.invalid:99999",
+                        "https://example.invalid/spaced path"] {
+            XCTAssertThrowsError(try BrowserAddress.explicitPageURL(invalid), invalid)
+        }
+    }
+
     func testAddressFieldPreservesExplicitAndBareWebAddresses() throws {
         let search = SearchSettings(engine: .naver, language: .automatic)
         for (input, expected) in [

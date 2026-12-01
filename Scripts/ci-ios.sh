@@ -36,6 +36,7 @@ xcodebuild "${common[@]}" -configuration Release build 2>&1 | tee "$artifacts/re
 
 release_app="$PWD/DerivedData/Build/Products/Release-iphonesimulator/Browlingo.app"
 test -f "$release_app/Reading.js"
+test -f "$release_app/PageAnalysis.js"
 for fixture in TestPage.html TestDestination.html TestDictionary.zip MalformedDictionary.zip; do
     if [[ -e "$release_app/$fixture" ]]; then
         echo "Unexpected test fixture in Release app ($fixture)."
@@ -80,6 +81,9 @@ expected = {
     "profiles-search-settings",
     "reading-dictionary-popup",
     "reading-link-destination",
+    "reading-vocabulary-highlights",
+    "reading-page-analysis",
+    "reading-list-saved-pages",
 }
 screenshots = attachments.parent / "screenshots"
 screenshots.mkdir()

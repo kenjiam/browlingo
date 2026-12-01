@@ -152,6 +152,13 @@ enum BrowserAddress {
         return url
     }
 
+    static func explicitPageURL(_ value: String) throws -> URL {
+        guard !value.isEmpty, value.utf8.count <= 8_192,
+              !value.containsControlCode, !value.contains(where: \.isWhitespace),
+              let url = try? webURL(value) else { throw PageToolsError.invalidURL }
+        return url
+    }
+
     private static func webURL(_ value: String) throws -> URL {
         guard let parts = URLComponents(string: value),
               let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",

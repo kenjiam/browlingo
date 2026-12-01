@@ -135,6 +135,80 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
+    func testPageAnalysisPrivateHighlightsAndReadingList() {
+        let app = startApp()
+        app.tabBars.buttons["Dictionaries"].tap()
+        app.buttons["Import test dictionary"].tap()
+        XCTAssertTrue(app.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Browser"].tap()
+        app.buttons["browser.mode"].tap()
+        let link = app.webViews.links["Find cedar here"]
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50)).tap()
+        let popup = lookupCard(in: app)
+        XCTAssertTrue(text(in: popup, containing: "An evergreen tree.").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.webViews.staticTexts["Reading fixture"].exists)
+        popup.buttons["Save word"].tap()
+        XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
+        popup.buttons["Close definition"].tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+
+        let tools = app.buttons["browser.page-tools"]
+        tools.tap()
+        app.buttons["Turn Word Highlights On"].tap()
+        let marks = app.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@", "highlights.status", "1 highlight visible"
+        )).firstMatch
+        XCTAssertTrue(marks.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Saved, not reviewed"].exists)
+        attach("reading-vocabulary-highlights")
+
+        tools.tap()
+        app.buttons["Page Analysis"].tap()
+        let coverage = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND value == %@", "analysis.coverage", "0%"
+        )).firstMatch
+        XCTAssertTrue(coverage.waitForExistence(timeout: 5))
+        let difficulty = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND value == %@", "analysis.difficulty", "Hard"
+        )).firstMatch
+        XCTAssertTrue(difficulty.exists)
+        XCTAssertTrue(app.staticTexts["Not tracked"].exists)
+        attach("reading-page-analysis")
+        app.buttons["page-tools.done"].tap()
+        XCTAssertTrue(marks.waitForExistence(timeout: 8))
+
+        let save = app.buttons["browser.save-page"]
+        save.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@", "browser.save-page", "Page saved"
+        )).firstMatch.waitForExistence(timeout: 8))
+        link.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50)).doubleTap()
+        XCTAssertTrue(app.webViews.staticTexts["Linked destination"].waitForExistence(timeout: 5))
+        XCTAssertFalse(popup.exists)
+
+        tools.tap()
+        app.buttons["Reading List"].tap()
+        let saved = app.buttons["reading-list.open"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertEqual(saved.label, "Reading fixture")
+        XCTAssertTrue((saved.value as? String)?.contains("Known coverage at save 0%") == true)
+        attach("reading-list-saved-pages")
+        saved.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Reading fixture"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.navigationBars["Reading List"].exists)
+
+        app.terminate()
+        let relaunched = startApp()
+        relaunched.buttons["browser.page-tools"].tap()
+        relaunched.buttons["Reading List"].tap()
+        XCTAssertTrue(relaunched.buttons["reading-list.open"].firstMatch.waitForExistence(timeout: 5))
+        relaunched.buttons["reading-list.remove"].firstMatch.tap()
+        XCTAssertTrue(relaunched.staticTexts["No saved pages"].waitForExistence(timeout: 5))
+        XCTAssertFalse(relaunched.buttons["reading-list.open"].exists)
+    }
+
+    @MainActor
     func testProfilesPersistSearchSettingsAndDictionaryUse() {
         let app = startApp()
         app.tabBars.buttons["Dictionaries"].tap()
@@ -159,7 +233,14 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(profilePicker(in: app, id: "profile.results-language", value: "English").waitForExistence(timeout: 5))
         chooseProfileOption(in: app, picker: "profile.search-engine", option: "Naver")
         XCTAssertTrue(profilePicker(in: app, id: "profile.search-engine", value: "Naver").waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Provider default"].exists)
+        let providerDefault = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND label == %@ AND value == %@",
+            "profile.provider-language", "Results language", "Provider default"
+        )).firstMatch
+        XCTAssertTrue(providerDefault.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@", "profile.results-language"
+        )).firstMatch.exists)
         chooseProfileOption(in: app, picker: "profile.search-engine", option: "Google")
         XCTAssertTrue(profilePicker(in: app, id: "profile.results-language", value: "English").waitForExistence(timeout: 5))
         attach("profiles-search-settings")
