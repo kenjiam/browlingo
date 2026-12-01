@@ -21,6 +21,9 @@
   let reading = false;
   let revision = 0;
   let pendingLinkTap = null;
+  let usesNativeDoubleTap = false;
+  let deferredLookup;
+  let lastLinkActivation = null;
   let touchStyles;
   let touchTap = null;
   let recentTouchEnd = null;
@@ -29,11 +32,14 @@
     window.webkit.messageHandlers.browlingo.postMessage({ revision, ...message });
   }
 
-  globalThis.browlingoSetReading = (enabled, nextRevision) => {
+  globalThis.browlingoSetReading = (enabled, nextRevision, hasNativeDoubleTap = false) => {
     if (nextRevision < revision) return;
     reading = enabled;
     revision = nextRevision;
+    usesNativeDoubleTap = hasNativeDoubleTap;
     pendingLinkTap = null;
+    lastLinkActivation = null;
+    cancelDeferredLookup();
     touchPointers.clear();
     touchTap = null;
     recentTouchEnd = null;
@@ -86,15 +92,24 @@
     return label ? [...new Set([label, ...wordCandidates(label, 0)])] : [];
   }
 
-  function reportLookup(event, target, link) {
+  function reportLookup(event, target, link, deferForDoubleTap = false) {
+    cancelDeferredLookup();
     const pointBased = event.type !== "click" || event.detail !== 0;
     const candidates = candidatesAt(event, target, link, pointBased);
-    if (candidates.length) {
-      const y = pointBased ? event.clientY : target.getBoundingClientRect().top;
-      send({ kind: "lookup", candidates, upperHalf: y <= window.innerHeight / 2 });
+    const y = pointBased ? event.clientY : target.getBoundingClientRect().top;
+    const message = candidates.length
+      ? { kind: "lookup", candidates, upperHalf: y <= window.innerHeight / 2 }
+      : { kind: "dismiss" };
+    if (deferForDoubleTap) {
+      // Mount the native dictionary card once the second tap has had a chance to arrive.
+      deferredLookup = setTimeout(() => send(message), doubleTapInterval);
     } else {
-      send({ kind: "dismiss" });
+      send(message);
     }
+  }
+
+  function cancelDeferredLookup() {
+    clearTimeout(deferredLookup);
   }
 
   function elementsOf(event) {
@@ -125,6 +140,7 @@
       return;
     }
 
+    cancelDeferredLookup();
     touchPointers.add(event.pointerId);
     const previous = pendingLinkTap;
     pendingLinkTap = null;
@@ -163,21 +179,67 @@
     const tap = eligibleTouchEnds.get(event);
     if (!eligibleTouchEnds.delete(event) || !reading || event.defaultPrevented) return;
     if (tap.link && completesLinkTap(tap.link, event.timeStamp, "touch", tap.previous)) {
-      // iOS WebKit can omit one or both compatibility clicks during a double tap.
-      // Dispatch a single activation on the original target so the link and page handlers run.
-      tap.target.dispatchEvent(new MouseEvent("click", {
-        bubbles: true, cancelable: true, composed: true, view: window, detail: 1,
-        clientX: event.clientX, clientY: event.clientY,
-      }));
-    } else {
-      reportLookup(event, tap.target, tap.link);
+      activateTouchLink(tap.link, tap.target, event.clientX, event.clientY);
+    } else if (!tap.link || !recentlyActivated(tap.link)) {
+      reportLookup(event, tap.target, tap.link, Boolean(tap.link && usesNativeDoubleTap));
     }
   }, { passive: true });
+
+  function recentlyActivated(link) {
+    return lastLinkActivation?.link === link && performance.now() - lastLinkActivation.time <= doubleTapInterval;
+  }
+
+  function beginLinkActivation(link) {
+    cancelDeferredLookup();
+    pendingLinkTap = null;
+    if (recentlyActivated(link)) return false;
+    lastLinkActivation = { link, time: performance.now() };
+    send({ kind: "dismiss" });
+    return true;
+  }
+
+  function activateTouchLink(link, target, clientX, clientY) {
+    if (!beginLinkActivation(link)) return;
+    target.dispatchEvent(new MouseEvent("click", {
+      bubbles: true, cancelable: true, composed: true, view: window, detail: 1, clientX, clientY,
+    }));
+  }
+
+  function linkHit(point) {
+    const viewport = window.visualViewport;
+    const clientX = (viewport?.offsetLeft ?? 0) + point.x * (viewport?.width ?? window.innerWidth);
+    const clientY = (viewport?.offsetTop ?? 0) + point.y * (viewport?.height ?? window.innerHeight);
+    let target = document.elementFromPoint(clientX, clientY);
+    while (target?.shadowRoot) {
+      const child = target.shadowRoot.elementFromPoint(clientX, clientY);
+      if (!child || child === target) break;
+      target = child;
+    }
+    let link;
+    for (let scope = target; scope && !link; scope = scope.getRootNode().host) {
+      if (scope.isContentEditable || scope.closest(editorSelector)) return null;
+      link = scope.closest(linkSelector);
+    }
+    return link ? { link, target, clientX, clientY } : null;
+  }
+
+  // UIKit can confirm the two contacts even when WKWebView omits a DOM tap event.
+  globalThis.browlingoFollowDoubleTap = (points, gestureRevision) => {
+    if (!reading || !usesNativeDoubleTap || gestureRevision !== revision || points.length !== 2) return;
+    const first = linkHit(points[0]);
+    const second = linkHit(points[1]);
+    const observed = touchTap?.previous ?? pendingLinkTap;
+    if (first && second && first.link === second.link &&
+        (observed?.source !== "touch" || observed.link === first.link)) {
+      activateTouchLink(second.link, second.target, second.clientX, second.clientY);
+    }
+  };
 
   function interruptTouch(event) {
     if (!reading || !event.isTrusted) return;
     touchTap = null;
     pendingLinkTap = null;
+    cancelDeferredLookup();
   }
   window.addEventListener("scroll", interruptTouch, passiveCapture);
   window.addEventListener("contextmenu", interruptTouch, passiveCapture);
@@ -196,7 +258,6 @@
   function completesLinkTap(link, time, source, previous) {
     if (previous?.link === link && previous.source === source && time - previous.time <= doubleTapInterval) {
       pendingLinkTap = null;
-      send({ kind: "dismiss" });
       return true;
     }
     pendingLinkTap = { link, time, source };
@@ -215,7 +276,7 @@
     }
 
     const link = elements.find(element => element.matches(linkSelector));
-    if (followsTouch(event, target, link)) {
+    if (followsTouch(event, target, link) || (link && recentlyActivated(link))) {
       if (link) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -224,7 +285,10 @@
     }
 
     if (link) {
-      if (completesLinkTap(link, event.timeStamp, "click", pendingLinkTap)) return;
+      if (completesLinkTap(link, event.timeStamp, "click", pendingLinkTap)) {
+        beginLinkActivation(link);
+        return;
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
     } else {
@@ -234,6 +298,6 @@
         return;
       }
     }
-    reportLookup(event, target, link);
+    reportLookup(event, target, link, Boolean(link && usesNativeDoubleTap && event.detail !== 0));
   }, { capture: true, passive: false });
 })();

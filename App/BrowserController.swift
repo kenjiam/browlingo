@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import WebKit
 
 enum BrowserMode: String {
@@ -23,6 +24,35 @@ private final class ReadingMessages: NSObject, WKScriptMessageHandler {
 }
 
 @MainActor
+private final class ReadingDoubleTapRecognizer: UITapGestureRecognizer {
+    private(set) var tapLocations: [CGPoint] = []
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard event.modifierFlags.intersection([.alternate, .command, .control, .shift]).isEmpty else {
+            state = .failed
+            return
+        }
+        super.touchesBegan(touches, with: event)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        if touches.count == 1, let touch = touches.first, let view {
+            tapLocations.append(touch.location(in: view))
+        }
+        super.touchesEnded(touches, with: event)
+    }
+
+    // Observe taps alongside the web view's own gesture recognizers.
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+    override func reset() {
+        super.reset()
+        tapLocations.removeAll(keepingCapacity: true)
+    }
+}
+
+@MainActor
 @Observable
 final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     let webView: WKWebView
@@ -37,6 +67,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private let world = WKContentWorld.world(name: "BrowlingoReading")
     private let readingSource: String
+    private let readingDoubleTap = ReadingDoubleTapRecognizer(target: nil, action: nil)
     private var revision = 0
     private var pageIsCommitted = false
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
@@ -58,6 +89,15 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
+        readingDoubleTap.numberOfTapsRequired = 2
+        readingDoubleTap.numberOfTouchesRequired = 1
+        readingDoubleTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        readingDoubleTap.cancelsTouchesInView = false
+        readingDoubleTap.delaysTouchesBegan = false
+        readingDoubleTap.delaysTouchesEnded = false
+        readingDoubleTap.isEnabled = false
+        readingDoubleTap.addTarget(self, action: #selector(followReadingDoubleTap(_:)))
+        webView.addGestureRecognizer(readingDoubleTap)
         observations = [
             webView.observe(\.url) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
             webView.observe(\.canGoBack) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
@@ -93,6 +133,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func toggleMode() {
         mode = mode == .browsing ? .reading : .browsing
+        readingDoubleTap.isEnabled = mode == .reading
         resetReading()
     }
 
@@ -103,8 +144,26 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         synchronizePage()
     }
 
+    @objc private func followReadingDoubleTap(_ recognizer: ReadingDoubleTapRecognizer) {
+        guard mode == .reading, pageIsCommitted, recognizer.state == .recognized,
+              recognizer.tapLocations.count == 2 else { return }
+
+        let viewport = webView.bounds.inset(by: webView.scrollView.adjustedContentInset)
+        let taps = recognizer.tapLocations
+        guard viewport.width > 0, viewport.height > 0, taps.allSatisfy({ viewport.contains($0) }) else { return }
+        let points = taps.map { point in
+            ["x": Double((point.x - viewport.minX) / viewport.width),
+             "y": Double((point.y - viewport.minY) / viewport.height)]
+        }
+        webView.callAsyncJavaScript(
+            "globalThis.browlingoFollowDoubleTap?.(points, revision);",
+            arguments: ["points": points, "revision": revision],
+            in: nil, in: world, completionHandler: nil
+        )
+    }
+
     private var readingSetup: String {
-        "globalThis.browlingoSetReading?.(\(mode == .reading), \(revision));"
+        "globalThis.browlingoSetReading?.(\(mode == .reading), \(revision), true);"
     }
 
     private func updateUserScript() {

@@ -9,6 +9,17 @@ const source = fs.readFileSync(path.join(__dirname, "..", "App", "Reading.js"), 
 function reader() {
   const listeners = new Map();
   let clock = 0;
+  let timerID = 0;
+  const timers = new Map();
+  let hitTest = () => null;
+  function setTime(time) {
+    clock = time;
+    for (const [id, timer] of timers) {
+      if (timer.at > clock) continue;
+      timers.delete(id);
+      timer.callback();
+    }
+  }
   let currentText;
   let currentOffset = 0;
   const messages = [];
@@ -17,6 +28,8 @@ function reader() {
   class Element {
     constructor(selector = "") { this.selector = selector; }
     matches(selectors) { return selectors.split(", ").includes(this.selector); }
+    closest(selectors) { return this.matches(selectors) ? this : null; }
+    getRootNode() { return document; }
     contains(node) { return this === node || node.target === this; }
     getAttribute() { return null; }
     dispatchEvent(event) {
@@ -32,6 +45,7 @@ function reader() {
   }
   const document = {
     adoptedStyleSheets: [],
+    elementFromPoint(x, y) { return hitTest(x, y); },
     caretRangeFromPoint() { return { startContainer: currentText, startOffset: currentOffset }; },
     createRange() {
       let start;
@@ -44,6 +58,7 @@ function reader() {
   };
   const window = {
     innerHeight: 500,
+    innerWidth: 500,
     webkit: { messageHandlers: {
       browlingo: { postMessage: data => messages.push(JSON.parse(JSON.stringify(data))) },
     } },
@@ -56,6 +71,13 @@ function reader() {
   };
   const context = vm.createContext({
     window, document, Element, MouseEvent, Node: { TEXT_NODE: 3 }, CSSStyleSheet: Stylesheet,
+    performance: { now: () => clock },
+    setTimeout(callback, delay) {
+      const id = ++timerID;
+      timers.set(id, { callback, at: clock + delay });
+      return id;
+    },
+    clearTimeout(id) { timers.delete(id); },
   });
   vm.runInContext(source, context);
   function dispatch(type, target, text, offset, props = {}) {
@@ -93,8 +115,11 @@ function reader() {
     touch("pointerdown", anchor, anchor.textContent, offset, props);
     return touch("pointerup", anchor, anchor.textContent, offset, props);
   }
-  return { click, touch, tap, link, plainText, Element, setTime: ms => { clock = ms; },
-    setMode: context.browlingoSetReading, activations, messages, document };
+  return {
+    click, touch, tap, link, plainText, Element, setTime, activations, messages, document,
+    setHitTest: callback => { hitTest = callback; },
+    followDoubleTap: context.browlingoFollowDoubleTap, setMode: context.browlingoSetReading,
+  };
 }
 
 test("Browsing Mode preserves the original link event", () => {
@@ -327,4 +352,90 @@ test("A mouse click cannot be the second tap of a touch pair", () => {
   assert.equal(browser.click(anchor, "cedar", 1, { pointerType: "mouse" }).prevented, true);
   assert.deepEqual(browser.activations, []);
   assert.deepEqual(browser.messages.map(message => message.kind), ["lookup", "lookup"]);
+});
+
+test("iOS waits to mount a lookup card for a link while keeping plain-text lookup immediate", () => {
+  const browser = reader();
+  const anchor = browser.link("cedar");
+  browser.setMode(true, 1, true);
+  browser.tap(anchor);
+  assert.deepEqual(browser.messages, []);
+  browser.setTime(549);
+  assert.deepEqual(browser.messages, []);
+  browser.setTime(550);
+  assert.deepEqual(browser.messages[0].candidates, ["cedar"]);
+  assert.deepEqual(browser.activations, []);
+
+  browser.setTime(700);
+  browser.tap(anchor);
+  browser.touch("pointerdown");
+  browser.touch("pointerup");
+  assert.deepEqual(browser.messages.at(-1).candidates, ["harbor"]);
+  browser.setTime(1400);
+  assert.deepEqual(browser.messages.map(message => message.candidates), [["cedar"], ["harbor"]]);
+});
+
+test("iOS also defers a click-only link lookup and ignores a late compatibility click after activation", () => {
+  const browser = reader();
+  const anchor = browser.link("cedar");
+  browser.setHitTest(() => anchor);
+  browser.setMode(true, 1, true);
+  assert.equal(browser.click(anchor, "cedar", 1, { pointerType: "mouse" }).prevented, true);
+  assert.deepEqual(browser.messages, []);
+  browser.setTime(250);
+  const point = { x: 0.5, y: 0.2 };
+  browser.followDoubleTap([point, point], 1);
+  assert.equal(browser.click(anchor, "cedar", 1, { pointerType: "mouse" }).prevented, true);
+  browser.setTime(1200);
+  assert.deepEqual(browser.messages.map(message => message.kind), ["dismiss"]);
+  assert.equal(browser.activations.length, 1);
+});
+
+test("UIKit completes a same-link double tap when the DOM only delivers the first touch", () => {
+  const browser = reader();
+  const anchor = browser.link("cedar");
+  browser.setHitTest((x, y) => (x >= 240 && x <= 260 && y === 100 ? anchor : null));
+  browser.setMode(true, 1, true);
+  browser.tap(anchor);
+  browser.setTime(250);
+  browser.followDoubleTap([{ x: 0.49, y: 0.2 }, { x: 0.51, y: 0.2 }], 1);
+  browser.setTime(1200);
+  assert.deepEqual(browser.messages.map(message => message.kind), ["dismiss"]);
+  assert.equal(browser.activations.length, 1);
+  assert.equal(browser.activations[0].target, anchor);
+});
+
+test("DOM recognition and UIKit recognition share one activation in either order", () => {
+  for (const nativeFirst of [true, false]) {
+    const browser = reader();
+    const anchor = browser.link("cedar");
+    browser.setHitTest(() => anchor);
+    browser.setMode(true, 1, true);
+    browser.tap(anchor);
+    browser.setTime(250);
+    browser.touch("pointerdown", anchor, "cedar", 1);
+    const both = [{ x: 0.5, y: 0.2 }, { x: 0.5, y: 0.2 }];
+    if (nativeFirst) browser.followDoubleTap(both, 1);
+    browser.touch("pointerup", anchor, "cedar", 1);
+    if (!nativeFirst) browser.followDoubleTap(both, 1);
+    browser.setTime(1300);
+    assert.deepEqual(browser.messages.map(message => message.kind), ["dismiss"]);
+    assert.equal(browser.activations.length, 1);
+  }
+});
+
+test("Native double taps ignore different anchors, stale pages and Browsing Mode", () => {
+  const browser = reader();
+  const first = browser.link("cedar");
+  const second = browser.link("cedar");
+  browser.setHitTest(x => x < 250 ? first : second);
+  const left = { x: 0.49, y: 0.2 };
+  const right = { x: 0.51, y: 0.2 };
+  browser.setMode(true, 2, true);
+  browser.followDoubleTap([left, right], 2);
+  browser.followDoubleTap([left, left], 1);
+  browser.setMode(false, 3, true);
+  browser.followDoubleTap([left, left], 3);
+  assert.deepEqual(browser.activations, []);
+  assert.deepEqual(browser.messages, []);
 });
