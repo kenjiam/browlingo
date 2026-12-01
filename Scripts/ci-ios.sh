@@ -73,6 +73,9 @@ expected = {
     "browsing-link-destination",
     "dictionaries-after-import",
     "learning-after-relaunch",
+    "learning-decks",
+    "learning-review-back",
+    "learning-review-front",
     "reading-dictionary-popup",
     "reading-link-destination",
 }

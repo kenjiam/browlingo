@@ -25,6 +25,60 @@ struct SavedWord: Identifiable, Equatable, Sendable {
     let dictionary: String
 }
 
+struct LearningDeck: Identifiable, Hashable, Sendable {
+    let id: Int64
+    let name: String
+    let cardCount: Int
+    let dueCount: Int
+    let nextReview: Date?
+}
+
+struct LearningOverview: Sendable {
+    let decks: [LearningDeck]
+    let selectedDeckID: Int64
+
+    var selectedDeck: LearningDeck? { decks.first { $0.id == selectedDeckID } }
+}
+
+struct ReviewCard: Equatable, Sendable {
+    let deckID: Int64
+    let word: SavedWord
+    let intervalSeconds: Int
+    let revision: Int64
+}
+
+enum ReviewRating: String, CaseIterable, Identifiable, Sendable {
+    case again, hard, good, easy
+
+    var id: Self { self }
+    var title: String { rawValue.capitalized }
+
+    func interval(after previous: Int) -> Int {
+        let day = 86_400
+        let limit = 365 * day
+        let previous = min(previous, limit)
+        switch self {
+        case .again: return 600
+        case .hard: return min(limit, max(6 * 3_600, previous + previous / 5))
+        case .good: return min(limit, max(day, previous * 2))
+        case .easy: return min(limit, max(4 * day, previous * 3))
+        }
+    }
+}
+
+enum LearningError: LocalizedError {
+    case invalidDeckName, duplicateDeckName, unavailableDeck, reviewChanged
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidDeckName: "Enter a deck name of 1 to 60 characters."
+        case .duplicateDeckName: "A deck with that name already exists."
+        case .unavailableDeck: "This deck is unavailable."
+        case .reviewChanged: "This card is no longer due. Starting the next available review."
+        }
+    }
+}
+
 private struct DatabaseError: LocalizedError {
     var errorDescription: String? { "Browlingo couldn’t access the local library." }
 }
@@ -79,6 +133,14 @@ private final class Database {
         guard result == SQLITE_OK else { throw DatabaseError() }
     }
 
+    static func bind(_ value: Int64, to index: Int32, in statement: OpaquePointer) throws {
+        try check(sqlite3_bind_int64(statement, index, value))
+    }
+
+    static func bind(_ value: Date, to index: Int32, in statement: OpaquePointer) throws {
+        try check(sqlite3_bind_double(statement, index, value.timeIntervalSince1970))
+    }
+
     static func check(_ result: Int32, _ expected: Int32 = SQLITE_OK) throws {
         guard result == expected else { throw DatabaseError() }
     }
@@ -101,11 +163,15 @@ private final class Database {
 }
 
 actor LocalLibrary {
+    static let defaultLearningProfile = "default"
+
     private let directory: URL
+    private let learningProfile: String
     private var database: Database?
 
-    init(directory: URL) {
+    init(directory: URL, learningProfile: String = LocalLibrary.defaultLearningProfile) {
         self.directory = directory
+        self.learningProfile = learningProfile
     }
 
     private func connection() throws -> Database {
@@ -131,6 +197,12 @@ actor LocalLibrary {
                     UNIQUE(term, reading, text, dictionary)
                 );
                 """)
+            let version = try db.evaluate("PRAGMA user_version") { statement in
+                try Database.check(sqlite3_step(statement), SQLITE_ROW)
+                return sqlite3_column_int(statement, 0)
+            }
+            if version == 0 { try Self.migrateLearning(in: db) }
+            try Self.ensureLearningProfile(learningProfile, in: db)
         }
         database = db
         return db
@@ -252,32 +324,232 @@ actor LocalLibrary {
         }
     }
 
-    func save(_ definition: Definition) throws {
-        try connection().evaluate("""
-            INSERT INTO saved(term, reading, text, dictionary) VALUES (?, ?, ?, ?)
-            ON CONFLICT(term, reading, text, dictionary) DO NOTHING
-            """) { statement in
-            for (offset, value) in [definition.term, definition.reading, definition.text, definition.dictionary].enumerated() {
-                try Database.bind(value, to: Int32(offset + 1), in: statement)
-            }
-            try Database.check(sqlite3_step(statement), SQLITE_DONE)
-        }
-    }
-
-    func words() throws -> [SavedWord] {
-        try connection().evaluate("SELECT id, term, reading, text, dictionary FROM saved ORDER BY id DESC") { statement in
-            try Database.rows(statement) {
-                SavedWord(id: sqlite3_column_int64(statement, 0), term: Database.text(statement, 1),
-                          reading: Database.text(statement, 2), text: Database.text(statement, 3),
-                          dictionary: Database.text(statement, 4))
-            }
-        }
-    }
-
     private static func key(_ text: String) -> String {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
             .precomposedStringWithCompatibilityMapping
             .folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+    }
+}
+
+extension LocalLibrary {
+    private static func migrateLearning(in db: Database) throws {
+        try db.execute("""
+            CREATE TABLE learning_decks(
+                id INTEGER PRIMARY KEY, profile_key TEXT NOT NULL, name TEXT NOT NULL, name_key TEXT NOT NULL,
+                UNIQUE(profile_key, name_key)
+            );
+            CREATE TABLE learning_selection(
+                profile_key TEXT PRIMARY KEY, deck_id INTEGER NOT NULL REFERENCES learning_decks(id)
+            );
+            CREATE TABLE learning_cards(
+                deck_id INTEGER NOT NULL REFERENCES learning_decks(id) ON DELETE CASCADE,
+                word_id INTEGER NOT NULL REFERENCES saved(id) ON DELETE CASCADE,
+                due_at REAL NOT NULL, interval_seconds INTEGER NOT NULL DEFAULT 0,
+                revision INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(deck_id, word_id)
+            );
+            CREATE INDEX learning_due ON learning_cards(deck_id, due_at, word_id);
+            """)
+        try ensureLearningProfile(defaultLearningProfile, in: db)
+        try db.evaluate("""
+            INSERT INTO learning_cards(deck_id, word_id, due_at)
+            SELECT s.deck_id, w.id, 0 FROM saved w, learning_selection s WHERE s.profile_key = ?
+            """) { statement in
+            try Database.bind(defaultLearningProfile, to: 1, in: statement)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+        try db.execute("PRAGMA user_version = 1")
+    }
+
+    private static func ensureLearningProfile(_ profile: String, in db: Database) throws {
+        try db.evaluate("""
+            INSERT INTO learning_decks(profile_key, name, name_key)
+            VALUES (?, 'General', 'general') ON CONFLICT(profile_key, name_key) DO NOTHING
+            """) { statement in
+            try Database.bind(profile, to: 1, in: statement)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+        try db.evaluate("""
+            INSERT INTO learning_selection(profile_key, deck_id)
+            SELECT profile_key, id FROM learning_decks WHERE profile_key = ? AND name_key = 'general'
+            ON CONFLICT(profile_key) DO NOTHING
+            """) { statement in
+            try Database.bind(profile, to: 1, in: statement)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+    }
+
+    func learningOverview(now: Date = .now) throws -> LearningOverview {
+        let rows = try connection().evaluate("""
+            SELECT d.id, d.name, COUNT(c.word_id), COUNT(CASE WHEN c.due_at <= ?1 THEN 1 END),
+                   MIN(CASE WHEN c.due_at > ?1 THEN c.due_at END), d.id = s.deck_id
+            FROM learning_decks d JOIN learning_selection s ON s.profile_key = d.profile_key
+            LEFT JOIN learning_cards c ON c.deck_id = d.id
+            WHERE d.profile_key = ?2
+            GROUP BY d.id ORDER BY d.id
+            """) { statement in
+            try Database.bind(now, to: 1, in: statement)
+            try Database.bind(learningProfile, to: 2, in: statement)
+            return try Database.rows(statement) {
+                let nextReview = sqlite3_column_type(statement, 4) == SQLITE_NULL
+                    ? nil : Date(timeIntervalSince1970: sqlite3_column_double(statement, 4))
+                let deck = LearningDeck(id: sqlite3_column_int64(statement, 0), name: Database.text(statement, 1),
+                                        cardCount: Int(sqlite3_column_int64(statement, 2)),
+                                        dueCount: Int(sqlite3_column_int64(statement, 3)), nextReview: nextReview)
+                return (deck: deck, selected: sqlite3_column_int(statement, 5) == 1)
+            }
+        }
+        guard let selected = rows.first(where: { $0.selected }) else { throw LearningError.unavailableDeck }
+        return LearningOverview(decks: rows.map(\.deck), selectedDeckID: selected.deck.id)
+    }
+
+    func createLearningDeck(_ name: String) throws {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 60, name.utf8.count <= 512,
+              name.rangeOfCharacter(from: .controlCharacters) == nil else {
+            throw LearningError.invalidDeckName
+        }
+        let db = try connection()
+        try db.transaction {
+            let id = try db.evaluate("""
+                INSERT INTO learning_decks(profile_key, name, name_key) VALUES (?, ?, ?)
+                ON CONFLICT(profile_key, name_key) DO NOTHING RETURNING id
+                """) { statement in
+                try Database.bind(learningProfile, to: 1, in: statement)
+                try Database.bind(name, to: 2, in: statement)
+                try Database.bind(Self.key(name), to: 3, in: statement)
+                let result = sqlite3_step(statement)
+                guard result != SQLITE_DONE else { throw LearningError.duplicateDeckName }
+                try Database.check(result, SQLITE_ROW)
+                let id = sqlite3_column_int64(statement, 0)
+                try Database.check(sqlite3_step(statement), SQLITE_DONE)
+                return id
+            }
+            try selectLearningDeck(id, in: db)
+        }
+    }
+
+    func selectLearningDeck(_ id: Int64) throws {
+        try selectLearningDeck(id, in: connection())
+    }
+
+    private func selectLearningDeck(_ id: Int64, in db: Database) throws {
+        try db.evaluate("""
+            UPDATE learning_selection SET deck_id = ?1
+            WHERE profile_key = ?2 AND EXISTS (
+                SELECT 1 FROM learning_decks WHERE id = ?1 AND profile_key = ?2
+            ) RETURNING deck_id
+            """) { statement in
+            try Database.bind(id, to: 1, in: statement)
+            try Database.bind(learningProfile, to: 2, in: statement)
+            let result = sqlite3_step(statement)
+            guard result != SQLITE_DONE else { throw LearningError.unavailableDeck }
+            try Database.check(result, SQLITE_ROW)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+    }
+
+    func save(_ definition: Definition, to deckID: Int64? = nil, now: Date = .now) throws {
+        let db = try connection()
+        try db.transaction {
+            let deck = try db.evaluate("""
+                SELECT id FROM learning_decks
+                WHERE profile_key = ?1 AND id = COALESCE(?2, (
+                    SELECT deck_id FROM learning_selection WHERE profile_key = ?1
+                ))
+                """) { statement in
+                try Database.bind(learningProfile, to: 1, in: statement)
+                if let deckID { try Database.bind(deckID, to: 2, in: statement) }
+                let result = sqlite3_step(statement)
+                guard result != SQLITE_DONE else { throw LearningError.unavailableDeck }
+                try Database.check(result, SQLITE_ROW)
+                return sqlite3_column_int64(statement, 0)
+            }
+            try db.evaluate("""
+                INSERT INTO saved(term, reading, text, dictionary) VALUES (?, ?, ?, ?)
+                ON CONFLICT(term, reading, text, dictionary) DO NOTHING
+                """) { statement in
+                try Self.bindDefinition(definition, in: statement)
+                try Database.check(sqlite3_step(statement), SQLITE_DONE)
+            }
+            try db.evaluate("""
+                INSERT INTO learning_cards(deck_id, word_id, due_at)
+                SELECT ?5, id, ?6 FROM saved WHERE term = ?1 AND reading = ?2 AND text = ?3 AND dictionary = ?4
+                ON CONFLICT(deck_id, word_id) DO NOTHING
+                """) { statement in
+                try Self.bindDefinition(definition, in: statement)
+                try Database.bind(deck, to: 5, in: statement)
+                try Database.bind(now, to: 6, in: statement)
+                try Database.check(sqlite3_step(statement), SQLITE_DONE)
+            }
+        }
+    }
+
+    func savedDecks(for definitions: [Definition]) throws -> [Int64: Set<Int64>] {
+        guard !definitions.isEmpty else { return [:] }
+        return try connection().evaluate("""
+            SELECT c.deck_id FROM saved w JOIN learning_cards c ON c.word_id = w.id
+            JOIN learning_decks d ON d.id = c.deck_id
+            WHERE term = ?1 AND reading = ?2 AND text = ?3 AND dictionary = ?4 AND d.profile_key = ?5
+            """) { statement in
+            try Database.bind(learningProfile, to: 5, in: statement)
+            var matches: [Int64: Set<Int64>] = [:]
+            for definition in definitions {
+                try Self.bindDefinition(definition, in: statement)
+                matches[definition.id] = Set(try Database.rows(statement) { sqlite3_column_int64(statement, 0) })
+                try Database.check(sqlite3_reset(statement))
+            }
+            return matches
+        }
+    }
+
+    func nextReview(in deckID: Int64, now: Date = .now) throws -> ReviewCard? {
+        try connection().evaluate("""
+            SELECT w.id, w.term, w.reading, w.text, w.dictionary, c.interval_seconds, c.revision
+            FROM learning_cards c JOIN saved w ON w.id = c.word_id JOIN learning_decks d ON d.id = c.deck_id
+            WHERE c.deck_id = ?1 AND d.profile_key = ?2 AND c.due_at <= ?3
+            ORDER BY c.due_at, c.word_id LIMIT 1
+            """) { statement in
+            try Database.bind(deckID, to: 1, in: statement)
+            try Database.bind(learningProfile, to: 2, in: statement)
+            try Database.bind(now, to: 3, in: statement)
+            return try Database.rows(statement) {
+                let word = SavedWord(id: sqlite3_column_int64(statement, 0), term: Database.text(statement, 1),
+                                     reading: Database.text(statement, 2), text: Database.text(statement, 3),
+                                     dictionary: Database.text(statement, 4))
+                return ReviewCard(deckID: deckID, word: word, intervalSeconds: Int(sqlite3_column_int64(statement, 5)),
+                                  revision: sqlite3_column_int64(statement, 6))
+            }.first
+        }
+    }
+
+    func grade(_ card: ReviewCard, as rating: ReviewRating, now: Date = .now) throws -> Date {
+        let interval = rating.interval(after: card.intervalSeconds)
+        let due = now.addingTimeInterval(TimeInterval(interval))
+        try connection().evaluate("""
+            UPDATE learning_cards SET due_at = ?1, interval_seconds = ?2, revision = revision + 1
+            WHERE deck_id = ?3 AND word_id = ?4 AND revision = ?5 AND due_at <= ?6
+            AND EXISTS (SELECT 1 FROM learning_decks WHERE id = ?3 AND profile_key = ?7)
+            RETURNING word_id
+            """) { statement in
+            try Database.bind(due, to: 1, in: statement)
+            try Database.bind(Int64(interval), to: 2, in: statement)
+            try Database.bind(card.deckID, to: 3, in: statement)
+            try Database.bind(card.word.id, to: 4, in: statement)
+            try Database.bind(card.revision, to: 5, in: statement)
+            try Database.bind(now, to: 6, in: statement)
+            try Database.bind(learningProfile, to: 7, in: statement)
+            let result = sqlite3_step(statement)
+            guard result != SQLITE_DONE else { throw LearningError.reviewChanged }
+            try Database.check(result, SQLITE_ROW)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+        return due
+    }
+
+    private static func bindDefinition(_ definition: Definition, in statement: OpaquePointer) throws {
+        for (offset, value) in [definition.term, definition.reading, definition.text, definition.dictionary].enumerated() {
+            try Database.bind(value, to: Int32(offset + 1), in: statement)
+        }
     }
 }
 

@@ -20,6 +20,21 @@ final class BrowlingoUITests: XCTestCase {
         app.buttons["Import test dictionary"].tap()
         XCTAssertTrue(app.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 10))
         attach("dictionaries-after-import")
+
+        app.tabBars.buttons["Learning"].tap()
+        XCTAssertTrue(learningText(in: app, id: "learning.selected-deck", label: "General").waitForExistence(timeout: 5))
+        let addDeck = app.buttons["learning.new-deck"]
+        XCTAssertTrue(addDeck.waitForExistence(timeout: 5))
+        addDeck.tap()
+        let newDeck = app.alerts["New deck"]
+        let deckName = newDeck.textFields["Deck name"]
+        XCTAssertTrue(deckName.waitForExistence(timeout: 5))
+        deckName.tap()
+        deckName.typeText("English")
+        newDeck.buttons["Create"].tap()
+        XCTAssertTrue(learningText(in: app, id: "learning.selected-deck", label: "English").waitForExistence(timeout: 5))
+        app.buttons["learning.deck.General"].tap()
+        XCTAssertTrue(learningText(in: app, id: "learning.selected-deck", label: "General").waitForExistence(timeout: 5))
         app.tabBars.buttons["Browser"].tap()
 
         let mode = app.buttons["browser.mode"]
@@ -41,6 +56,16 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertFalse(app.webViews.staticTexts["Linked destination"].exists)
         attach("reading-dictionary-popup")
 
+        let saveDeck = popup.buttons["lookup.save-deck"]
+        XCTAssertTrue(saveDeck.waitForExistence(timeout: 5))
+        saveDeck.tap()
+        let english = app.buttons["English"].firstMatch
+        XCTAssertTrue(english.waitForExistence(timeout: 5))
+        english.tap()
+        let selectedDestination = popup.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@", "lookup.save-deck", "English"
+        )).firstMatch
+        XCTAssertTrue(selectedDestination.waitForExistence(timeout: 5))
         popup.buttons["Save word"].tap()
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
         popup.buttons["Close definition"].tap()
@@ -63,11 +88,38 @@ final class BrowlingoUITests: XCTestCase {
         app.terminate()
         let relaunched = startApp()
         relaunched.tabBars.buttons["Learning"].tap()
-        XCTAssertTrue(relaunched.staticTexts["cedar"].waitForExistence(timeout: 5))
-        XCTAssertTrue(text(in: relaunched, containing: "An evergreen tree.").exists)
+        let englishDeck = learningText(in: relaunched, id: "learning.selected-deck", label: "English")
+        XCTAssertTrue(englishDeck.waitForExistence(timeout: 5))
+        XCTAssertTrue(learningText(in: relaunched, id: "learning.due", label: "1 due").waitForExistence(timeout: 5))
         attach("learning-after-relaunch")
-        relaunched.tabBars.buttons["Dictionaries"].tap()
-        XCTAssertTrue(relaunched.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 5))
+
+        relaunched.buttons["learning.start-review"].tap()
+        XCTAssertTrue(learningText(in: relaunched, id: "review.term", label: "cedar").waitForExistence(timeout: 5))
+        XCTAssertFalse(relaunched.staticTexts["review.answer"].exists)
+        XCTAssertFalse(relaunched.buttons["review.rating.good"].exists)
+        attach("learning-review-front")
+        relaunched.buttons["review.show-answer"].tap()
+        let answer = relaunched.staticTexts["review.answer"]
+        XCTAssertTrue(answer.waitForExistence(timeout: 5))
+        XCTAssertTrue(answer.label.contains("An evergreen tree."))
+        attach("learning-review-back")
+
+        relaunched.buttons["review.rating.good"].tap()
+        XCTAssertTrue(relaunched.staticTexts["review.next-date"].waitForExistence(timeout: 5))
+        let done = relaunched.buttons["review.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        XCTAssertTrue(learningText(in: relaunched, id: "learning.due", label: "0 due").waitForExistence(timeout: 5))
+        attach("learning-decks")
+
+        relaunched.terminate()
+        let persisted = startApp()
+        persisted.tabBars.buttons["Learning"].tap()
+        XCTAssertTrue(learningText(in: persisted, id: "learning.selected-deck", label: "English").waitForExistence(timeout: 5))
+        XCTAssertTrue(learningText(in: persisted, id: "learning.due", label: "0 due").waitForExistence(timeout: 5))
+        XCTAssertTrue(persisted.staticTexts["review.next-date"].exists)
+        persisted.tabBars.buttons["Dictionaries"].tap()
+        XCTAssertTrue(persisted.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -90,6 +142,11 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     private func text(in element: XCUIElement, containing value: String) -> XCUIElement {
         element.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", value)).firstMatch
+    }
+
+    @MainActor
+    private func learningText(in app: XCUIApplication, id: String, label: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "identifier == %@ AND label == %@", id, label)).firstMatch
     }
 
     @MainActor

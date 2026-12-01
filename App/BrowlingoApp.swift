@@ -11,22 +11,25 @@ struct BrowlingoApp: App {
     }
 }
 
-private struct LookupPanel {
+struct LookupPanel {
     let request: LookupRequest
     var definitions: [Definition]?
     var message: String?
+    var savedDecks: [Int64: Set<Int64>] = [:]
 }
 
 @MainActor
 @Observable
-private final class LibraryModel {
+final class LibraryModel {
     let storage: LocalLibrary
     private(set) var dictionaries: [DictionaryInfo] = []
-    private(set) var words: [SavedWord] = []
+    private(set) var learning: LearningOverview?
     private(set) var popup: LookupPanel?
     private(set) var importing = false
+    private(set) var changingDeck = false
     var error: String?
     @ObservationIgnored private var lookupTask: Task<Void, Never>?
+    @ObservationIgnored private var learningRefresh = 0
 
     init(directory: URL) {
         storage = LocalLibrary(directory: directory)
@@ -35,7 +38,38 @@ private final class LibraryModel {
     func refresh() async {
         do {
             dictionaries = try await storage.dictionaries()
-            words = try await storage.words()
+        } catch { self.error = error.localizedDescription }
+        await refreshLearning()
+    }
+
+    func refreshLearning() async {
+        learningRefresh += 1
+        let request = learningRefresh
+        do {
+            let current = try await storage.learningOverview()
+            if learningRefresh == request { learning = current }
+        } catch {
+            if learningRefresh == request { self.error = error.localizedDescription }
+        }
+    }
+
+    func createDeck(_ name: String) async {
+        guard !changingDeck else { return }
+        changingDeck = true
+        defer { changingDeck = false }
+        do {
+            try await storage.createLearningDeck(name)
+            await refreshLearning()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func selectDeck(_ id: Int64) async {
+        guard !changingDeck, id != learning?.selectedDeckID else { return }
+        changingDeck = true
+        defer { changingDeck = false }
+        do {
+            try await storage.selectLearningDeck(id)
+            await refreshLearning()
         } catch { self.error = error.localizedDescription }
     }
 
@@ -57,7 +91,9 @@ private final class LibraryModel {
         lookupTask = Task {
             do {
                 let definitions = try await storage.lookup(request.candidates)
+                let savedDecks = try await storage.savedDecks(for: definitions)
                 guard !Task.isCancelled else { return }
+                popup?.savedDecks = savedDecks
                 popup?.definitions = definitions
                 if definitions.isEmpty {
                     popup?.message = dictionaries.isEmpty
@@ -72,16 +108,18 @@ private final class LibraryModel {
     }
 
     func isSaved(_ definition: Definition) -> Bool {
-        words.contains {
-            $0.term == definition.term && $0.reading == definition.reading &&
-            $0.text == definition.text && $0.dictionary == definition.dictionary
-        }
+        guard let deckID = learning?.selectedDeckID else { return false }
+        return popup?.savedDecks[definition.id]?.contains(deckID) == true
     }
 
     func save(_ definition: Definition) async {
+        guard let deckID = learning?.selectedDeckID else { return }
         do {
-            try await storage.save(definition)
-            words = try await storage.words()
+            try await storage.save(definition, to: deckID)
+            if popup?.definitions?.contains(definition) == true {
+                popup?.savedDecks[definition.id, default: []].insert(deckID)
+            }
+            await refreshLearning()
         } catch { self.error = error.localizedDescription }
     }
 }
@@ -118,23 +156,7 @@ private struct RootView: View {
                 BrowserView(browser: browser, library: library)
             }
             Tab("Learning", systemImage: "bookmark", value: .learning) {
-                NavigationStack {
-                    List(library.words) { word in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(word.term).font(.headline)
-                            if !word.reading.isEmpty { Text(word.reading).foregroundStyle(.secondary) }
-                            Text(word.text).lineLimit(5)
-                            Text(word.dictionary).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .overlay {
-                        if library.words.isEmpty {
-                            ContentUnavailableView("No saved words", systemImage: "bookmark",
-                                                   description: Text("Save a definition from Reading Mode."))
-                        }
-                    }
-                    .navigationTitle("Learning")
-                }
+                LearningView(library: library, isActive: section == .learning)
             }
             Tab("Dictionaries", systemImage: "books.vertical", value: .dictionaries) {
                 NavigationStack {
@@ -305,6 +327,28 @@ private struct BrowserView: View {
             if let message = popup.message {
                 Text(message).font(.subheadline)
             } else if let definitions = popup.definitions {
+                if let learning = library.learning, let deck = learning.selectedDeck {
+                    Menu {
+                        ForEach(learning.decks) { destination in
+                            Button {
+                                Task { await library.selectDeck(destination.id) }
+                            } label: {
+                                if destination.id == deck.id {
+                                    Label(destination.name, systemImage: "checkmark")
+                                } else {
+                                    Text(verbatim: destination.name)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("Save to \(deck.name)", systemImage: "tray")
+                            .font(.subheadline)
+                            .lineLimit(1)
+                    }
+                    .accessibilityLabel("Save to \(deck.name)")
+                    .accessibilityIdentifier("lookup.save-deck")
+                    .disabled(library.changingDeck)
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(definitions) { definition in
@@ -325,7 +369,7 @@ private struct BrowserView: View {
                                     .labelStyle(.iconOnly)
                                 }
                                 .buttonStyle(.glass)
-                                .disabled(library.isSaved(definition))
+                                .disabled(library.learning == nil || library.changingDeck || library.isSaved(definition))
                             }
                         }
                     }

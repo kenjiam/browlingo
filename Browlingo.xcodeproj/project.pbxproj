@@ -52,6 +52,12 @@
 			path = "Info.plist";
 			sourceTree = "<group>";
 		};
+		000000000000000000000042 /* LearningView.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = LearningView.swift;
+			sourceTree = "<group>";
+		};
 		00000000000000000000000C /* App */ = {
 			isa = PBXGroup;
 			children = (
@@ -63,6 +69,7 @@
 				000000000000000000000009,
 				00000000000000000000000A,
 				00000000000000000000000B,
+				000000000000000000000042,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -207,6 +214,10 @@
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000009;
 		};
+		000000000000000000000043 /* LearningView.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000042;
+		};
 		000000000000000000000022 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -216,6 +227,7 @@
 				00000000000000000000001F,
 				000000000000000000000020,
 				000000000000000000000021,
+				000000000000000000000043,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
