@@ -17,6 +17,43 @@ enum DictionaryImportError: LocalizedError {
 }
 
 struct DictionaryArchive {
+    private let archive: BoundedZIP
+    let banks: [String]
+
+    init(url: URL) throws {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let size = try file.seekToEnd()
+        guard size <= 256 * 1_024 * 1_024 else { throw DictionaryImportError.limitsExceeded }
+        try file.seek(toOffset: 0)
+        let data = try file.read(upToCount: Int(size) + 1) ?? Data()
+        guard data.count == size else { throw DictionaryImportError.invalidArchive }
+        try self.init(bytes: data)
+    }
+
+    init(bytes: Data) throws {
+        let archive = try BoundedZIP(bytes: bytes, expandedLimit: 384 * 1_024 * 1_024, entryLimit: 1_025) { name in
+            if name == "index.json" { return 1_024 * 1_024 }
+            return Self.bankNumber(name) == nil ? nil : 32 * 1_024 * 1_024
+        }
+        let banks = archive.names.compactMap { name in Self.bankNumber(name).map { (name, $0) } }
+        guard archive.contains("index.json"), !banks.isEmpty else { throw DictionaryImportError.missingFiles }
+        self.banks = banks.sorted { $0.1 < $1.1 }.map { $0.0 }
+        self.archive = archive
+    }
+
+    func read(_ name: String) throws -> Data { try archive.read(name) }
+
+    private static func bankNumber(_ name: String) -> Int? {
+        guard name.hasPrefix("term_bank_"), name.hasSuffix(".json") else { return nil }
+        let digits = name.dropFirst(10).dropLast(5)
+        guard digits.first != "0", digits.utf8.allSatisfy({ (48...57).contains($0) }),
+              let number = Int(digits), number > 0 else { return nil }
+        return number
+    }
+}
+
+struct BoundedZIP {
     private struct Entry {
         let flags: Int
         let method: Int
@@ -26,27 +63,16 @@ struct DictionaryArchive {
         let offset: Int
     }
 
-    private static let archiveLimit = 256 * 1_024 * 1_024
-    private static let memberLimit = 32 * 1_024 * 1_024
-    private static let expandedLimit = 384 * 1_024 * 1_024
     private let bytes: Data
     private let directoryOffset: Int
     private let entries: [String: Entry]
-    let banks: [String]
 
-    init(url: URL) throws {
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
-        let size = try file.seekToEnd()
-        guard size <= Self.archiveLimit else { throw DictionaryImportError.limitsExceeded }
-        try file.seek(toOffset: 0)
-        let data = try file.read(upToCount: Int(size) + 1) ?? Data()
-        guard data.count == size else { throw DictionaryImportError.invalidArchive }
-        try self.init(bytes: data)
-    }
+    var names: [String] { Array(entries.keys) }
+    func contains(_ name: String) -> Bool { entries[name] != nil }
 
-    init(bytes input: Data) throws {
-        guard input.count <= Self.archiveLimit else { throw DictionaryImportError.limitsExceeded }
+    init(bytes input: Data, expandedLimit: Int, entryLimit: Int,
+         limitForMember: (String) throws -> Int?) throws {
+        guard input.count <= 256 * 1_024 * 1_024 else { throw DictionaryImportError.limitsExceeded }
         let bytes = input.startIndex == 0 ? input : input.subdata(in: input.startIndex..<input.endIndex)
         guard bytes.count >= 22, let end = stride(
             from: bytes.count - 22,
@@ -68,7 +94,6 @@ struct DictionaryArchive {
         guard count <= 30_000 else { throw DictionaryImportError.limitsExceeded }
 
         var entries: [String: Entry] = [:]
-        var banks: [(number: Int, name: String)] = []
         var total = 0
         var cursor = start
         for _ in 0..<count {
@@ -81,8 +106,7 @@ struct DictionaryArchive {
             guard next <= end else { throw DictionaryImportError.invalidArchive }
 
             let name = String(bytes: bytes[nameStart..<nameEnd], encoding: .utf8)
-            let bank = name.flatMap(Self.bankNumber)
-            if let name, name == "index.json" || bank != nil {
+            if let name, let limit = try limitForMember(name) {
                 let entry = Entry(
                     flags: bytes.u16(cursor + 8), method: bytes.u16(cursor + 10),
                     crc: bytes.u32(cursor + 16), compressed: Int(bytes.u32(cursor + 20)),
@@ -97,27 +121,24 @@ struct DictionaryArchive {
                 guard entries[name] == nil, kind == 0 || kind == 0x8000 else {
                     throw DictionaryImportError.invalidArchive
                 }
-                let limit = bank == nil ? 1_024 * 1_024 : Self.memberLimit
                 total += entry.expanded
-                guard entry.expanded <= limit, total <= Self.expandedLimit, banks.count < 1_024 else {
+                guard entry.expanded <= limit, total <= expandedLimit, entries.count < entryLimit else {
                     throw DictionaryImportError.limitsExceeded
                 }
                 entries[name] = entry
-                if let bank { banks.append((bank, name)) }
             }
             cursor = next
         }
 
         guard cursor == end else { throw DictionaryImportError.invalidArchive }
-        guard entries["index.json"] != nil, !banks.isEmpty else { throw DictionaryImportError.missingFiles }
         self.bytes = bytes
         directoryOffset = start
         self.entries = entries
-        self.banks = banks.sorted { $0.number < $1.number }.map(\.name)
     }
 
-    func read(_ name: String) throws -> Data {
+    func read(_ name: String, limit: Int = Int.max) throws -> Data {
         guard let entry = entries[name] else { throw DictionaryImportError.missingFiles }
+        guard entry.expanded <= limit else { throw DictionaryImportError.limitsExceeded }
         let offset = entry.offset
         guard offset + 30 <= directoryOffset, bytes.u32(offset) == 0x04034b50,
               bytes.u16(offset + 6) == entry.flags, bytes.u16(offset + 8) == entry.method else {
@@ -155,14 +176,6 @@ struct DictionaryArchive {
         }
         guard checksum == entry.crc else { throw DictionaryImportError.invalidArchive }
         return output
-    }
-
-    private static func bankNumber(_ name: String) -> Int? {
-        guard name.hasPrefix("term_bank_"), name.hasSuffix(".json") else { return nil }
-        let digits = name.dropFirst(10).dropLast(5)
-        guard digits.first != "0", digits.utf8.allSatisfy({ (48...57).contains($0) }),
-              let number = Int(digits), number > 0 else { return nil }
-        return number
     }
 }
 

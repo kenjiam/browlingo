@@ -1,0 +1,65 @@
+{
+  "version": "0.2.4",
+  "title": "Fixture manga",
+  "pages": [
+    {
+      "img_path": "page-1.png",
+      "img_width": 660,
+      "img_height": 860,
+      "blocks": [
+        {
+          "box": [
+            365,
+            112,
+            420,
+            225
+          ],
+          "vertical": true,
+          "font_size": 46,
+          "lines": [
+            "読む"
+          ],
+          "lines_coords": [
+            [
+              [
+                365,
+                112
+              ],
+              [
+                420,
+                112
+              ],
+              [
+                420,
+                225
+              ],
+              [
+                365,
+                225
+              ]
+            ]
+          ]
+        },
+        {
+          "box": [
+            98,
+            159,
+            206,
+            209
+          ],
+          "vertical": false,
+          "font_size": 38,
+          "lines": [
+            "cedar"
+          ]
+        }
+      ]
+    },
+    {
+      "img_path": "page-2.png",
+      "img_width": 660,
+      "img_height": 860,
+      "blocks": []
+    }
+  ]
+}

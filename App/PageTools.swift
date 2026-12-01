@@ -146,6 +146,123 @@ enum PageToolsError: LocalizedError {
     }
 }
 
+@MainActor
+struct PageWordHighlights<Content: View>: View {
+    private struct HighlightRun: Hashable {
+        let page: BrowserPage?
+        let profile: String?
+        let vocabularyRevision: Int
+        let enabled: Bool
+    }
+
+    private struct HighlightSnapshot {
+        let run: HighlightRun
+        let viewport: Int
+        let marks: [PageHighlightMark]
+        let summary: String
+    }
+
+    let browser: BrowserController
+    let library: LibraryModel
+    let enabled: Bool
+    let isActive: Bool
+    @ViewBuilder var content: ([PageHighlightMark]) -> Content
+
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var highlights: HighlightSnapshot?
+
+    private var highlightRun: HighlightRun {
+        HighlightRun(page: browser.page, profile: library.activeProfile?.id,
+                     vocabularyRevision: library.vocabularyRevision,
+                     enabled: enabled && isActive && scenePhase == .active && !library.changingProfile)
+    }
+
+    private var visibleHighlights: HighlightSnapshot? {
+        guard let highlights, highlights.run == highlightRun, highlights.viewport == browser.viewportRevision else { return nil }
+        return highlights
+    }
+
+    var body: some View {
+        let run = highlightRun
+        VStack(spacing: 0) {
+            if enabled { PageHighlightLegend(summary: visibleHighlights?.summary ?? "Updating highlights…") }
+            content(visibleHighlights?.marks ?? [])
+        }
+        .task(id: run) { await showHighlights(for: run) }
+        .onChange(of: run.enabled) { _, enabled in
+            if !enabled { browser.invalidatePageHighlightIndex() }
+        }
+        .onDisappear { browser.invalidatePageHighlightIndex() }
+    }
+
+    private func showHighlights(for run: HighlightRun) async {
+        guard !Task.isCancelled else { return }
+        highlights = nil
+        guard run.enabled, run.profile != nil, let page = run.page else { return }
+        let storage = library.storage
+        func current() -> Bool {
+            !Task.isCancelled && run == highlightRun && library.storage === storage && browser.isCurrent(page)
+        }
+        func show(_ summary: String, marks: [PageHighlightMark] = []) {
+            highlights = HighlightSnapshot(run: run, viewport: browser.viewportRevision, marks: marks, summary: summary)
+        }
+
+        do {
+            let vocabulary = try await storage.pageVocabulary()
+            guard current() else { return }
+            var status = try await browser.preparePageHighlights(page, vocabulary: vocabulary)
+            var lastViewport: Int?
+            var lastWebViewport: Int?
+            var nextResample = ContinuousClock.now
+            while current() {
+                if status.state == "stale" {
+                    show("Updating highlights…")
+                    try await Task.sleep(for: .milliseconds(200))
+                    guard current() else { return }
+                    status = try await browser.preparePageHighlights(page, vocabulary: vocabulary)
+                    lastViewport = nil
+                    continue
+                }
+                guard status.state == "ok" else { show("Highlights are unavailable on this page."); return }
+                let nativeViewport = browser.viewportRevision
+                if browser.pageViewportIsMoving {
+                    highlights = nil
+                    lastViewport = nil
+                } else if lastViewport != nativeViewport || lastWebViewport != status.viewportRevision ||
+                          ContinuousClock.now >= nextResample {
+                    let geometry = try await browser.pageHighlightGeometry(page)
+                    guard current() else { return }
+                    if geometry.state == "stale" {
+                        show("Updating highlights…")
+                    } else if nativeViewport == browser.viewportRevision && geometry.generation == status.generation &&
+                              !browser.pageViewportIsMoving {
+                        if let marks = browser.highlightMarks(geometry) {
+                            let limited = geometry.truncated || geometry.limited || vocabulary.partial
+                            let count = marks.count
+                            let summary = switch count {
+                            case 0: "No saved words highlighted here."
+                            case 1: "1 highlight visible"
+                            default: "\(count) highlights visible"
+                            }
+                            show(limited ? summary + " Limited sample." : summary, marks: marks)
+                        } else {
+                            show("Highlights are unavailable in this viewport.")
+                        }
+                        lastViewport = nativeViewport
+                        lastWebViewport = geometry.viewportRevision
+                        nextResample = ContinuousClock.now.advanced(by: .seconds(1))
+                    }
+                }
+                try await Task.sleep(for: .milliseconds(200))
+                guard current() else { return }
+                status = try await browser.pageHighlightStatus(page)
+            }
+        } catch {
+            if current() { show("Highlights are unavailable on this page.") }
+        }
+    }
+}
+
 struct PageHighlightOverlay: View {
     let marks: [PageHighlightMark]
 

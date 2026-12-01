@@ -4,6 +4,143 @@ import XCTest
 @testable import Browlingo
 
 final class LibraryTests: XCTestCase {
+    func testEPUB2And3UseSpineOrderAndKeepOnlyLocalContent() throws {
+        for name in ["TestReader", "TestReader2"] {
+            let url = try XCTUnwrap(Bundle(for: LibraryTests.self).url(forResource: name, withExtension: "epub"))
+            let book = try EPUBPublication.open(url)
+            XCTAssertEqual(book.title, "Fixture river guide")
+            XCTAssertEqual(book.pages, ["OEBPS/chapters/chapter-2.xhtml", "OEBPS/chapters/chapter-1.xhtml"])
+            let markup = try textAsset(book, path: book.pages[0])
+            XCTAssertTrue(markup.contains("<span>cedar</span>"))
+            XCTAssertTrue(markup.contains("browlingo-reader://local-publication/OEBPS/art/river.png"))
+            XCTAssertTrue(markup.contains("browlingo-reader://local-publication/OEBPS/styles/main.css"))
+            XCTAssertTrue(markup.contains("browlingo-reader://local-publication/OEBPS/chapters/chapter-1.xhtml#harbor"))
+            XCTAssertTrue(markup.contains("script-src 'none'"))
+            XCTAssertFalse(markup.contains("SCRIPT SHOULD NOT RUN"))
+            XCTAssertFalse(markup.contains("onclick"))
+            XCTAssertFalse(markup.contains("example.invalid"))
+            XCTAssertFalse(markup.contains("<iframe"))
+            XCTAssertEqual(book.assets["OEBPS/art/river.png"]?.mimeType, "image/png")
+        }
+    }
+
+    func testReaderArchiveAndXMLRejectUnsafeInput() throws {
+        let url = try XCTUnwrap(Bundle(for: LibraryTests.self).url(forResource: "TestReader", withExtension: "epub"))
+        var bytes = try Data(contentsOf: url)
+        XCTAssertThrowsError(try BoundedZIP(bytes: bytes, expandedLimit: 100, entryLimit: 15) { _ in 10_000 }) {
+            guard case DictionaryImportError.limitsExceeded = $0 else { return XCTFail("Expected ZIP size limit: \($0)") }
+        }
+        let entry = Data("OEBPS/art/river.png".utf8)
+        let traversal = Data("../PS/art/river.png".utf8)
+        let name = try XCTUnwrap(bytes.range(of: entry, options: .backwards))
+        bytes.replaceSubrange(name, with: traversal)
+        XCTAssertThrowsError(try EPUBPublication.open(bytes, fallbackTitle: "test")) {
+            guard case PublicationError.unsafePath = $0 else { return XCTFail("Expected unsafe path: \($0)") }
+        }
+        let external = """
+            <!DOCTYPE html SYSTEM "https://example.invalid/dtd"><html><body>cedar</body></html>
+            """
+        var text = ""
+        let xml = PublicationXML()
+        xml.text = { text += $0 }
+        try xml.read(Data(external.utf8))
+        XCTAssertEqual(text, "cedar")
+        let entity = "<!DOCTYPE root [<!ENTITY example 'ignored'>]><root>&example;</root>"
+        XCTAssertThrowsError(try PublicationXML().read(Data(entity.utf8)))
+        let deep = String(repeating: "<item>", count: 65) + String(repeating: "</item>", count: 65)
+        XCTAssertThrowsError(try PublicationXML().read(Data(deep.utf8)))
+        let href = PublicationPath.resolve("../art/some%20picture.png#caption", from: "OEBPS/chapters/one.xhtml")
+        XCTAssertEqual(href?.path, "OEBPS/art/some picture.png")
+        XCTAssertEqual(href?.fragment, "caption")
+        XCTAssertNil(PublicationPath.resolve("../../../private.png", from: "OEBPS/chapters/one.xhtml"))
+        XCTAssertNil(PublicationPath.resolve("%2f%2fexample.invalid/image", from: "OEBPS/one.xhtml"))
+        XCTAssertNil(PublicationPath.resolve("https://example.invalid/image", from: "OEBPS/one.xhtml"))
+        let custom = try XCTUnwrap(href.flatMap { PublicationPath.url($0.path, fragment: $0.fragment) })
+        XCTAssertEqual(PublicationPath.path(of: custom), href?.path)
+    }
+
+    func testMokuroReadsIndependentCompanionFolderAndPreservesImageBytes() throws {
+        let folder = try XCTUnwrap(Bundle(for: LibraryTests.self).url(forResource: "TestMokuro", withExtension: nil))
+        let book = try MokuroPublication.open(folder: folder)
+        XCTAssertEqual(book.title, "Fixture manga")
+        XCTAssertEqual(book.pages, ["manga/page-1.html", "manga/page-2.html"])
+        let file = folder.appending(path: "Demo/page-1.png")
+        XCTAssertEqual(book.assets["manga/image-1"]?.data, try Data(contentsOf: file))
+        let markup = try textAsset(book, path: book.pages[0])
+        XCTAssertTrue(markup.contains("writing-mode: vertical-rl"))
+        XCTAssertTrue(markup.contains("user-select: text"))
+        XCTAssertTrue(markup.contains("class=\"ocr vertical\""))
+        XCTAssertTrue(markup.contains(">読む</span>"))
+        XCTAssertTrue(markup.contains(">cedar</span>"))
+        let descriptor = try MokuroPublication.descriptor(at: folder.appending(path: "Demo.mokuro"))
+        let companion = try MokuroPublication.open(folder: file.deletingLastPathComponent(), descriptor: descriptor, name: "Demo")
+        XCTAssertEqual(companion.assets["manga/image-1"]?.data, book.assets["manga/image-1"]?.data)
+    }
+
+    func testMokuroRejectsEscapingMissingOrMismatchedCompanionImages() throws {
+        let folder = try XCTUnwrap(Bundle(for: LibraryTests.self).url(forResource: "TestMokuro", withExtension: nil))
+        func document(path: String, width: Int = 660) -> Data {
+            Data("""
+                {"pages":[{"img_path":"\(path)","img_width":\(width),"img_height":860,"blocks":[]}]}
+                """.utf8)
+        }
+        for name in ["../outside.png", "/private/outside.png", "https://example.invalid/outside.png"] {
+            XCTAssertThrowsError(try MokuroPublication.render(document(path: name), name: "Demo", folder: folder)) {
+                guard case PublicationError.unsafePath = $0 else { return XCTFail("Expected unsafe path: \($0)") }
+            }
+        }
+        XCTAssertThrowsError(try MokuroPublication.render(document(path: "missing.png"), name: "Demo", folder: folder)) {
+            guard case PublicationError.missingImage("missing.png") = $0 else { return XCTFail("Expected missing image: \($0)") }
+        }
+        XCTAssertThrowsError(try MokuroPublication.render(document(path: "page-1.png", width: 300), name: "Demo", folder: folder)) {
+            guard case PublicationError.mismatchedImage("page-1.png") = $0 else { return XCTFail("Expected mismatched image: \($0)") }
+        }
+    }
+
+    func testPublicationPathRejectsSymlinkedCompanionImage() throws {
+        let manager = FileManager.default
+        let temporary = manager.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let selected = temporary.appending(path: "Selected", directoryHint: .isDirectory)
+        try manager.createDirectory(at: selected, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: temporary) }
+        let outside = temporary.appending(path: "outside.png")
+        try Data([0]).write(to: outside)
+        let link = selected.appending(path: "linked.png")
+        try manager.createSymbolicLink(at: link, withDestinationURL: outside)
+        XCTAssertThrowsError(try PublicationPath.file("linked.png", under: selected)) {
+            guard case PublicationError.unsafePath = $0 else { return XCTFail("Expected unsafe path: \($0)") }
+        }
+    }
+
+    func testPublicationResumeReopensSeparateMokuroFilesAtTheSavedPage() async throws {
+        let fixtures = try XCTUnwrap(Bundle(for: LibraryTests.self).url(forResource: "TestMokuro", withExtension: nil))
+        let descriptor = fixtures.appending(path: "Demo.mokuro")
+        let images = fixtures.appending(path: "Demo", directoryHint: .isDirectory)
+        let item = PublicationResume(kind: .mokuroFiles, source: try PublicationResume.bookmark(for: descriptor),
+                                     images: try PublicationResume.bookmark(for: images), title: "Fixture manga",
+                                     index: 1, path: "manga/page-2.html")
+        let temporary = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let record = temporary.appending(path: "Reader.plist")
+        try item.save(to: record)
+        let saved = try XCTUnwrap(PublicationResume.load(from: record))
+        let book = try await PublicationImporter().reopen(saved)
+        XCTAssertEqual(saved.startingIndex(in: book), 1)
+        XCTAssertEqual(book.title, item.title)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: temporary.path), ["Reader.plist"])
+        let reordered = LocalPublication(title: book.title, pages: Array(book.pages.reversed()), assets: book.assets)
+        XCTAssertEqual(saved.startingIndex(in: reordered), 0)
+        let incomplete = PublicationResume(kind: .mokuroFiles, source: item.source, images: nil,
+                                           title: item.title, index: item.index, path: item.path)
+        XCTAssertThrowsError(try incomplete.save(to: record))
+        XCTAssertEqual(PublicationResume.load(from: record)?.index, 1)
+    }
+
+    private func textAsset(_ book: LocalPublication, path: String) throws -> String {
+        let data = try XCTUnwrap(book.assets[path]?.data)
+        return try XCTUnwrap(String(data: data, encoding: .utf8))
+    }
+
     func testEnglishPackFindsRegularAndIrregularFormsAndRespectsDictionaryLanguage() async throws {
         try await withLibrary { directory, library in
             let english = try await library.importArchive(at: fixture("TestEnglishInflectionDictionary"))

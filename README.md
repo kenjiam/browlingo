@@ -11,6 +11,20 @@ Use Xcode 26.5 with the iOS 26.5 simulator runtime. Open `Browlingo.xcodeproj`, 
 3. In Reading Mode, tap a word to look it up. Tap twice on the same link within about half a second to follow it. In Browsing Mode, a single tap follows a link.
 4. Tap the bookmark next to a definition to add it to the selected deck. Use **Save to** in the popup to change the destination.
 
+## Read EPUB or Mokuro offline
+
+Open **Reader → EPUB & Mokuro → Open Files**. Select a DRM-free EPUB 2 or EPUB 3 file. The reader follows the book’s spine order and supports reflowable XHTML text, local stylesheets, static PNG/JPEG/WebP/GIF images and unencrypted WOFF/WOFF2 fonts. Use **Previous page** and **Next page** to move through the spine. Double-tap a link to another included chapter. Books with DRM or no supported chapters show a message. Interactive content, fixed-layout rendering, SVG, audio, video, publisher scripts and remote resources are outside this reader’s scope.
+
+For Mokuro, select the folder containing one **.mokuro** file and its companion images. With a separately stored **.mokuro** file, open it first, then choose the folder containing the images. Relative image paths are resolved inside the selected folder. The reader also checks a same-named subfolder. It keeps the original bitmap and positions selectable OCR text over it, including vertical Japanese. Lookup uses the supplied OCR text, so missing or misaligned OCR can affect taps. This feature reads OCR results produced elsewhere and uses rectangular text blocks. It does not include an OCR engine.
+
+Tap a word to use the current profile’s dictionaries. Save a definition to a deck to review it in **Learning**. Use the highlighter button in **Reader** to mark saved, learning and known words. It shares the browser’s review rules and draws over EPUB text or the Mokuro OCR text boxes that WebKit can align. Scroll, zoom, complex layout and missing OCR can affect what is highlighted. Browser Page Analysis and Reading List apply to web pages.
+
+After relaunch, open **Reader → EPUB & Mokuro → Resume** to return to the saved chapter or manga page for the current profile’s most recent bookmarked publication. Browlingo saves the page position and Files bookmarks and reopens the originals on demand. It stores no publication copy and does not restore scroll position within a chapter. If Files revokes access, the file or folder is unavailable, or the provider cannot save a bookmark, open the originals again through Files to start at the first page.
+
+The importer caps input and expanded publication data at 96 MiB each, images at 16 MiB and 32 million pixels, and Mokuro OCR JSON at 8 MiB and 600 pages. It rejects paths that escape the chosen folder, unsafe ZIP members and XML entity declarations. EPUB ZIP members are read in memory. WebKit runs Browlingo’s tap handler in its own script world and blocks publication navigation and resources outside the local reader.
+
+The EPUB reader follows the [EPUB 3.3 publication format](https://www.w3.org/TR/epub-33/) and [EPUB reading systems specification](https://www.w3.org/TR/epub-rs-33/). Mokuro support follows the [publicly described OCR and image workflow](https://pypi.org/project/mokuro/) and independently authored sample data. The implementations and test publications were written for Browlingo.
+
 ## Review saved words
 
 Open **Learning** to create or select a deck and see its due cards. Existing saved words appear in **General**. Choose **Review now**, recall the meaning, and tap **Show answer** to check it. Rate the recall **Again**, **Hard**, **Good**, or **Easy** to schedule the next review. New cards are due as soon as you save them. Review dates, deck selection and saved definitions persist on the device.
@@ -32,6 +46,14 @@ Page Analysis estimates the share of rendered word occurrences marked known by r
 Use **Save page** in the toolbar to keep an HTTP or HTTPS page in your active profile. Browlingo stores its title, address and save date, plus the estimated known coverage at that moment when available. Partial samples are labeled. Saving a page again keeps the original snapshot. Remove a page from **Reading List** to take a fresh snapshot later. Opening a saved entry loads its address directly without a search request. Saved pages and estimates are local.
 
 Analysis works on rendered main-document text, with limits of 12,000 nodes, 120,000 UTF-16 units and 15,000 word occurrences. It skips navigation, forms, editable content, hidden text and embedded frames. The app reports empty, unavailable and partial results separately. Highlighting samples up to 2,000 text ranges and displays up to 240 visible boxes. It can omit text with complex clipping or transforms, and it hides during zoom or when the native content viewport and page coordinates cannot be aligned. Hit testing can miss visually opaque overlays that ignore pointer events. Page or profile limits may reduce a sample. Page analysis and highlighting use review history from the active profile only.
+
+## PDF and subtitle readers
+
+Open **Reader → PDF Reader** to choose a PDF in Files. Tap a word on a text page to look it up. **Page text** offers the same lookup through accessible word buttons. The page shows saved words from the active profile. For an image-only page, tap **Recognize this page** to run Apple Vision on-device, then tap a recognized word on the page or in **Page text**. The app leaves the PDF unchanged and cancels recognition when you change pages or leave the reader. Locked PDFs are unsupported. Files are limited to 96 MiB and 2,000 pages. OCR processes one page at a time and limits the raster to 2,400 pixels on its longest side and the result to 600 words. Poor scans, unusual layouts and some languages may yield partial results.
+
+Open **Reader → Video & Subtitles** to choose a video in Files or use **Open HTTPS Video** for a direct AVPlayer-compatible media or HLS URL. Import a UTF-8 SRT or WebVTT file you have permission to use. **Current subtitles** follow playback. Tap a transcript timestamp to seek or tap a word to pause and look it up. Subtitle layout and formatting are reduced to readable text. The reader accepts up to 2 MiB and 5,000 cues, and displays up to four overlapping cues at once. A UTF-8 TXT file is available as a standalone transcript. PDF files, OCR text and imported subtitle text are processed locally, including dictionary lookup and saving definitions to the selected Learning deck. The remote media host receives playback requests when you open its URL.
+
+**YouTube Link** opens playback in the official app or website. Import your own SRT, WebVTT or TXT to read alongside it without playback synchronization. The reader supports files you supply. It does not extract captions from websites or video services, and embedded browser tracks and DRM-specific players are outside its scope.
 
 ## Dictionary compatibility
 
@@ -63,7 +85,7 @@ In Xcode, choose **Product → Test**. To reproduce CI on macOS with Xcode 26.5 
 bash Scripts/ci-ios.sh
 ```
 
-The GitHub Actions workflow builds Release, checks that the app bundle excludes packs and fixtures, and runs unit and UI tests on an iPhone 17 with iOS 26.5. The simulator tests use local fixtures for pack delivery and exercise Japanese and English lookups, including offline relaunch. The `browlingo-ios` artifact includes logs, the `.xcresult` and named PNGs under `run.*/screenshots/` for pack management and each lookup example. The UI tests use a Debug-only import button that calls the same importer as the Files picker.
+The GitHub Actions workflow builds Release, checks that the app bundle excludes packs and fixtures, and runs unit and UI tests on an iPhone 17 with iOS 26.5. The simulator tests use local fixtures for pack delivery, Japanese and English lookups, and media imports. Debug-only buttons use the same import paths as the Files pickers. The `browlingo-ios` artifact includes logs, the `.xcresult` and named PNGs under `run.*/screenshots/`. Reader scenes cover EPUB and vertical Mokuro lookup and highlights, PDF text selection, on-device OCR, synchronized subtitles and the separate YouTube transcript. The EPUB UI test resumes its chapter after relaunch.
 
 Run the reading and page analysis tests with Node:
 

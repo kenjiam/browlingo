@@ -54,6 +54,11 @@ final class LibraryModel {
 
     var profileControlsDisabled: Bool { changingProfile || importing || changingDeck || updatingDictionaries }
 
+    var publicationResumeFile: URL? {
+        guard let id = activeProfile?.id, PublicationPath.isSafe(id), !id.contains("/") else { return nil }
+        return directory.appending(path: "Reader-\(id).plist")
+    }
+
     func start() async {
         await refreshPacks()
         do {
@@ -314,7 +319,7 @@ final class LibraryModel {
 
 @MainActor
 private struct RootView: View {
-    private enum Section { case browser, learning, dictionaries, profile }
+    private enum Section { case browser, learning, dictionaries, profile, reader }
 
     @State private var browser = BrowserController()
     @State private var library: LibraryModel
@@ -414,8 +419,12 @@ private struct RootView: View {
             Tab("Profiles", systemImage: "person.crop.circle", value: .profile) {
                 ProfilesView(library: library)
             }
+            Tab("Reader", systemImage: "book", value: .reader) {
+                MediaReadersView(library: library, isActive: section == .reader, testFixtures: testSession != nil)
+            }
         }
         .onChange(of: section) { _, selection in
+            library.lookup(nil)
             if selection != .browser {
                 browser.resetReading()
                 browser.invalidatePageHighlightIndex()
@@ -430,7 +439,10 @@ private struct RootView: View {
         .task {
             guard !initialized else { return }
             initialized = true
-            browser.onLookup = { [weak library] request in library?.lookup(request) }
+            let activeSection = $section
+            browser.onLookup = { [weak library] request in
+                if activeSection.wrappedValue == .browser { library?.lookup(request) }
+            }
             await library.start()
             #if DEBUG
             if testSession != nil {
@@ -466,24 +478,9 @@ private struct BrowserView: View {
         var id: Self { self }
     }
 
-    private struct HighlightRun: Hashable {
-        let page: BrowserPage?
-        let profile: String?
-        let vocabularyRevision: Int
-        let enabled: Bool
-    }
-
-    private struct HighlightSnapshot {
-        let run: HighlightRun
-        let viewport: Int
-        let marks: [PageHighlightMark]
-        let summary: String
-    }
-
     let browser: BrowserController
     let library: LibraryModel
     let isActive: Bool
-    @Environment(\.scenePhase) private var scenePhase
     @State private var address = ""
     @State private var sheet: PageSheet?
     @State private var estimate: PageEstimate?
@@ -491,20 +488,7 @@ private struct BrowserView: View {
     @State private var estimatePartial = false
     @State private var savingPage = false
     @State private var highlightsEnabled = false
-    @State private var highlights: HighlightSnapshot?
     @FocusState private var editingAddress: Bool
-
-    private var highlightRun: HighlightRun {
-        HighlightRun(page: browser.page, profile: library.activeProfile?.id,
-                     vocabularyRevision: library.vocabularyRevision,
-                     enabled: highlightsEnabled && browser.mode == .reading && isActive &&
-                         scenePhase == .active && sheet == nil && !editingAddress && !library.changingProfile)
-    }
-
-    private var visibleHighlights: HighlightSnapshot? {
-        guard let highlights, highlights.run == highlightRun, highlights.viewport == browser.viewportRevision else { return nil }
-        return highlights
-    }
 
     private var saveAddress: URL? { browser.page.flatMap { browser.savedAddress(for: $0) } }
 
@@ -514,7 +498,6 @@ private struct BrowserView: View {
     }
 
     var body: some View {
-        let run = highlightRun
         NavigationStack {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
@@ -550,30 +533,30 @@ private struct BrowserView: View {
                     .background(.regularMaterial)
                 }
 
-                if browser.mode == .reading && highlightsEnabled {
-                    PageHighlightLegend(summary: visibleHighlights?.summary ?? "Updating highlights…")
-                }
-
-                GeometryReader { geometry in
-                    WebContent(view: browser.webView)
-                        .overlay {
-                            if let highlights = visibleHighlights, !highlights.marks.isEmpty {
-                                PageHighlightOverlay(marks: highlights.marks)
+                PageWordHighlights(browser: browser, library: library,
+                                   enabled: browser.mode == .reading && highlightsEnabled,
+                                   isActive: isActive && sheet == nil && !editingAddress) { marks in
+                    GeometryReader { geometry in
+                        WebContent(view: browser.webView)
+                            .overlay {
+                                if !marks.isEmpty {
+                                    PageHighlightOverlay(marks: marks)
+                                }
                             }
-                        }
-                        .overlay {
-                            if !browser.hasOpenedPage {
-                                ContentUnavailableView("Open a website", systemImage: "safari",
-                                                       description: Text("Enter an address or search to start reading."))
+                            .overlay {
+                                if !browser.hasOpenedPage {
+                                    ContentUnavailableView("Open a website", systemImage: "safari",
+                                                           description: Text("Enter an address or search to start reading."))
+                                }
                             }
-                        }
-                        .overlay(alignment: library.popup?.request.upperHalf == false ? .top : .bottom) {
-                            if let popup = library.popup {
-                                lookupCard(popup)
-                                    .frame(maxHeight: min(255, max(0, geometry.size.height * 0.5 - 20)))
-                                    .padding(10)
+                            .overlay(alignment: library.popup?.request.upperHalf == false ? .top : .bottom) {
+                                if isActive, let popup = library.popup {
+                                    DictionaryPopupView(popup: popup, library: library, close: browser.resetReading)
+                                        .frame(maxHeight: min(255, max(0, geometry.size.height * 0.5 - 20)))
+                                        .padding(10)
+                                }
                             }
-                        }
+                    }
                 }
             }
             .navigationTitle("Browlingo")
@@ -622,10 +605,6 @@ private struct BrowserView: View {
                 if BrowserController.isWebURL(url) { address = url.absoluteString }
                 else { address = "" }
             }
-        }
-        .task(id: run) { await showHighlights(for: run) }
-        .onChange(of: run.enabled) { _, enabled in
-            if !enabled { browser.invalidatePageHighlightIndex() }
         }
         .onChange(of: library.activeProfile?.id) { _, _ in
             highlightsEnabled = false
@@ -697,80 +676,20 @@ private struct BrowserView: View {
         } catch { library.error = error.localizedDescription }
     }
 
-    private func showHighlights(for run: HighlightRun) async {
-        guard !Task.isCancelled else { return }
-        highlights = nil
-        guard run.enabled, run.profile != nil, let page = run.page else { return }
-        let storage = library.storage
-        func current() -> Bool {
-            !Task.isCancelled && run == highlightRun && library.storage === storage && browser.isCurrent(page)
-        }
-        func show(_ summary: String, marks: [PageHighlightMark] = []) {
-            highlights = HighlightSnapshot(run: run, viewport: browser.viewportRevision, marks: marks, summary: summary)
-        }
-
-        do {
-            let vocabulary = try await storage.pageVocabulary()
-            guard current() else { return }
-            var status = try await browser.preparePageHighlights(page, vocabulary: vocabulary)
-            var lastViewport: Int?
-            var lastWebViewport: Int?
-            var nextResample = ContinuousClock.now
-            while current() {
-                if status.state == "stale" {
-                    show("Updating highlights…")
-                    try await Task.sleep(for: .milliseconds(200))
-                    guard current() else { return }
-                    status = try await browser.preparePageHighlights(page, vocabulary: vocabulary)
-                    lastViewport = nil
-                    continue
-                }
-                guard status.state == "ok" else { show("Highlights are unavailable on this page."); return }
-                let nativeViewport = browser.viewportRevision
-                if browser.pageViewportIsMoving {
-                    highlights = nil
-                    lastViewport = nil
-                } else if lastViewport != nativeViewport || lastWebViewport != status.viewportRevision ||
-                          ContinuousClock.now >= nextResample {
-                    let geometry = try await browser.pageHighlightGeometry(page)
-                    guard current() else { return }
-                    if geometry.state == "stale" {
-                        show("Updating highlights…")
-                    } else if nativeViewport == browser.viewportRevision && geometry.generation == status.generation &&
-                              !browser.pageViewportIsMoving {
-                        if let marks = browser.highlightMarks(geometry) {
-                            let limited = geometry.truncated || geometry.limited || vocabulary.partial
-                            let count = marks.count
-                            let summary = switch count {
-                            case 0: "No saved words highlighted here."
-                            case 1: "1 highlight visible"
-                            default: "\(count) highlights visible"
-                            }
-                            show(limited ? summary + " Limited sample." : summary, marks: marks)
-                        } else {
-                            show("Highlights are unavailable in this viewport.")
-                        }
-                        lastViewport = nativeViewport
-                        lastWebViewport = geometry.viewportRevision
-                        nextResample = ContinuousClock.now.advanced(by: .seconds(1))
-                    }
-                }
-                try await Task.sleep(for: .milliseconds(200))
-                guard current() else { return }
-                status = try await browser.pageHighlightStatus(page)
-            }
-        } catch {
-            if current() { show("Highlights are unavailable on this page.") }
-        }
-    }
-
     private func submitAddress() {
         editingAddress = false
         let search = library.changingProfile ? nil : library.activeProfile?.search
         browser.open(address, search: search)
     }
+}
 
-    private func lookupCard(_ popup: LookupPanel) -> some View {
+@MainActor
+struct DictionaryPopupView: View {
+    let popup: LookupPanel
+    let library: LibraryModel
+    let close: () -> Void
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(popup.definitions?.first?.term ?? popup.request.candidates[0])
@@ -778,7 +697,7 @@ private struct BrowserView: View {
                     .lineLimit(2)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("Close definition", systemImage: "xmark", action: browser.resetReading)
+                Button("Close definition", systemImage: "xmark", action: close)
                     .labelStyle(.iconOnly)
             }
             if let message = popup.message {
@@ -845,7 +764,7 @@ private struct BrowserView: View {
 }
 
 @MainActor
-private struct WebContent: UIViewRepresentable {
+struct WebContent: UIViewRepresentable {
     let view: WKWebView
     func makeUIView(context: Context) -> WKWebView { view }
     func updateUIView(_ view: WKWebView, context: Context) {}

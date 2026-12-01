@@ -4,6 +4,168 @@
 	classes = {};
 	objectVersion = 56;
 	objects = {
+		000000000000000000000080 /* LocalPDFReader.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = LocalPDFReader.swift;
+			sourceTree = "<group>";
+		};
+		000000000000000000000081 /* LocalPDFReader.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000080;
+		};
+		000000000000000000000082 /* MediaReaderCore.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = MediaReaderCore.swift;
+			sourceTree = "<group>";
+		};
+		000000000000000000000083 /* MediaReaderCore.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000082;
+		};
+		000000000000000000000084 /* MediaReadersView.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = MediaReadersView.swift;
+			sourceTree = "<group>";
+		};
+		000000000000000000000085 /* MediaReadersView.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000084;
+		};
+		000000000000000000000086 /* SubtitleReader.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = SubtitleReader.swift;
+			sourceTree = "<group>";
+		};
+		000000000000000000000087 /* SubtitleReader.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000086;
+		};
+		000000000000000000000088 /* MediaReaderTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = MediaReaderTests.swift;
+			sourceTree = "<group>";
+		};
+		000000000000000000000089 /* MediaReaderTests.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000088;
+		};
+		00000000000000000000008A /* TestReader.pdf */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = image.pdf;
+			path = TestReader.pdf;
+			sourceTree = "<group>";
+		};
+		00000000000000000000008B /* TestReader.pdf in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000008A;
+		};
+		00000000000000000000008C /* TestSubtitleVideo.mp4 */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = video.mp4;
+			path = TestSubtitleVideo.mp4;
+			sourceTree = "<group>";
+		};
+		00000000000000000000008D /* TestSubtitleVideo.mp4 in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000008C;
+		};
+		00000000000000000000008E /* TestSubtitleTrack.vtt */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text;
+			path = TestSubtitleTrack.vtt;
+			sourceTree = "<group>";
+		};
+		00000000000000000000008F /* TestSubtitleTrack.vtt in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000008E;
+		};
+		000000000000000000000090 /* TestReader.pdf in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000008A;
+		};
+		E97BB170FD3AE2F2B48B0880 /* LocalPublication.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "LocalPublication.swift";
+			sourceTree = "<group>";
+		};
+		E97BB170FD3AE2F2B48B0884 /* LocalPublication.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = E97BB170FD3AE2F2B48B0880;
+		};
+		E97BB170FD3AE2F2B48B0881 /* EPUBPublication.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "EPUBPublication.swift";
+			sourceTree = "<group>";
+		};
+		E97BB170FD3AE2F2B48B0885 /* EPUBPublication.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = E97BB170FD3AE2F2B48B0881;
+		};
+		E97BB170FD3AE2F2B48B0882 /* MokuroPublication.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "MokuroPublication.swift";
+			sourceTree = "<group>";
+		};
+		E97BB170FD3AE2F2B48B0886 /* MokuroPublication.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = E97BB170FD3AE2F2B48B0882;
+		};
+		E97BB170FD3AE2F2B48B0883 /* ReaderEntryView.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "ReaderEntryView.swift";
+			sourceTree = "<group>";
+		};
+		E97BB170FD3AE2F2B48B0887 /* ReaderEntryView.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = E97BB170FD3AE2F2B48B0883;
+		};
+		E97BB170FD3AE2F2B48B0888 /* TestReader.epub */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = "TestReader.epub";
+			sourceTree = "<group>";
+		};
+		E97BB170FD3AE2F2B48B088B /* TestReader.epub in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = E97BB170FD3AE2F2B48B0888;
+		};
+		E97BB170FD3AE2F2B48B088E /* TestReader.epub in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = E97BB170FD3AE2F2B48B0888;
+		};
+		E97BB170FD3AE2F2B48B0889 /* TestReader2.epub */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = "TestReader2.epub";
+			sourceTree = "<group>";
+		};
+		E97BB170FD3AE2F2B48B088C /* TestReader2.epub in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = E97BB170FD3AE2F2B48B0889;
+		};
+		E97BB170FD3AE2F2B48B088A /* TestMokuro */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = "TestMokuro";
+			sourceTree = "<group>";
+		};
+		E97BB170FD3AE2F2B48B088D /* TestMokuro in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = E97BB170FD3AE2F2B48B088A;
+		};
+		E97BB170FD3AE2F2B48B0890 /* TestMokuro in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = E97BB170FD3AE2F2B48B088A;
+		};
 		000000000000000000000004 /* BrowlingoApp.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -103,7 +265,15 @@
 		00000000000000000000000C /* App */ = {
 			isa = PBXGroup;
 			children = (
+				E97BB170FD3AE2F2B48B0880,
+				E97BB170FD3AE2F2B48B0881,
+				E97BB170FD3AE2F2B48B0882,
+				E97BB170FD3AE2F2B48B0883,
 				000000000000000000000004,
+				000000000000000000000080,
+				000000000000000000000082,
+				000000000000000000000084,
+				000000000000000000000086,
 				000000000000000000000005,
 				000000000000000000000006,
 				000000000000000000000007,
@@ -133,6 +303,7 @@
 			isa = PBXGroup;
 			children = (
 				00000000000000000000000D,
+				000000000000000000000088,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -208,7 +379,13 @@
 		000000000000000000000015 /* TestFixtures */ = {
 			isa = PBXGroup;
 			children = (
+				E97BB170FD3AE2F2B48B0888,
+				E97BB170FD3AE2F2B48B0889,
+				E97BB170FD3AE2F2B48B088A,
 				000000000000000000000011,
+				00000000000000000000008A,
+				00000000000000000000008C,
+				00000000000000000000008E,
 				000000000000000000000012,
 				000000000000000000000013,
 				000000000000000000000014,
@@ -263,7 +440,13 @@
 				MARKETING_VERSION = 0.1.0;
 				CURRENT_PROJECT_VERSION = 1;
 				EXCLUDED_SOURCE_FILE_NAMES = (
+				TestReader.epub,
+				TestReader2.epub,
+				TestMokuro,
 				TestPage.html,
+				TestReader.pdf,
+				TestSubtitleVideo.mp4,
+				TestSubtitleTrack.vtt,
 				TestDestination.html,
 				TestDictionary.zip,
 				TestJapanesePage.html,
@@ -338,7 +521,15 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E97BB170FD3AE2F2B48B0884,
+				E97BB170FD3AE2F2B48B0885,
+				E97BB170FD3AE2F2B48B0886,
+				E97BB170FD3AE2F2B48B0887,
 				00000000000000000000001D,
+				000000000000000000000081,
+				000000000000000000000083,
+				000000000000000000000085,
+				000000000000000000000087,
 				00000000000000000000001E,
 				00000000000000000000001F,
 				000000000000000000000020,
@@ -396,9 +587,14 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E97BB170FD3AE2F2B48B088E,
+				E97BB170FD3AE2F2B48B0890,
 				000000000000000000000024,
 				00000000000000000000004B,
 				000000000000000000000025,
+				00000000000000000000008B,
+				00000000000000000000008D,
+				00000000000000000000008F,
 				000000000000000000000026,
 				000000000000000000000027,
 				000000000000000000000051,
@@ -486,6 +682,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				00000000000000000000002D,
+				000000000000000000000089,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -532,7 +729,11 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E97BB170FD3AE2F2B48B088B,
+				E97BB170FD3AE2F2B48B088C,
+				E97BB170FD3AE2F2B48B088D,
 				000000000000000000000030,
+				000000000000000000000090,
 				000000000000000000000031,
 				000000000000000000000053,
 				000000000000000000000054,

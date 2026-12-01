@@ -69,6 +69,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var error: String?
     var onLookup: ((LookupRequest?) -> Void)?
 
+    private let publication: PublicationSchemeHandler?
     private let world = WKContentWorld.world(name: "BrowlingoReading")
     private let readingSource: String
     private let pageToolsWorld = WKContentWorld.world(name: "BrowlingoPageTools")
@@ -81,8 +82,14 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var testPages: Set<URL> = []
     #endif
 
-    override init() {
+    init(publication: PublicationSchemeHandler? = nil) {
+        self.publication = publication
         let configuration = WKWebViewConfiguration()
+        if let publication {
+            configuration.setURLSchemeHandler(publication, forURLScheme: PublicationPath.scheme)
+            configuration.websiteDataStore = .nonPersistent()
+            configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        }
         let sourceURL = Bundle.main.url(forResource: "Reading", withExtension: "js")
         readingSource = sourceURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
         pageToolsSource = Bundle.main.url(forResource: "PageAnalysis", withExtension: "js")
@@ -132,6 +139,27 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         canGoBack = webView.canGoBack
         canGoForward = webView.canGoForward
         isLoading = webView.isLoading
+    }
+
+    func preparePublication() async throws {
+        guard publication != nil else { return }
+        let rules = """
+        [
+          {"trigger":{"url-filter":".*"},"action":{"type":"block"}},
+          {"trigger":{"url-filter":"^browlingo-reader://local-publication/"},"action":{"type":"ignore-previous-rules"}}
+        ]
+        """
+        guard let blocker = try await WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: "BrowlingoOfflineReader-v1", encodedContentRuleList: rules
+        ) else { throw PublicationError.networkProtection }
+        webView.configuration.userContentController.add(blocker)
+    }
+
+    func openPublicationPage(_ path: String) {
+        guard let url = PublicationPath.url(path), publication?.permitsPage(url) == true else { return }
+        if mode != .reading { toggleMode() }
+        hasOpenedPage = true
+        webView.load(URLRequest(url: url))
     }
 
     func open(_ address: String, search: SearchSettings?) {
@@ -331,6 +359,12 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if let publication {
+            let allowed = action.targetFrame?.isMainFrame == true && action.request.httpMethod == "GET"
+                && publication.permitsPage(action.request.url)
+            decisionHandler(allowed ? .allow : .cancel)
+            return
+        }
         // Sandboxed web documents such as about:srcdoc may be used within a page.
         if action.targetFrame?.isMainFrame == false {
             decisionHandler(.allow)
@@ -341,6 +375,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard publication == nil else { return nil }
         if action.targetFrame == nil, allowsTopLevel(action.request.url) { webView.load(action.request) }
         return nil
     }

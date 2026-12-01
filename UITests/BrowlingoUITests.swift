@@ -34,6 +34,94 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
+    func testReaderOpensEPUBInSpineOrderAndSavesWordToReview() {
+        let app = startApp()
+        app.tabBars.buttons["Dictionaries"].tap()
+        app.buttons["Import test dictionary"].tap()
+        XCTAssertTrue(app.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 10))
+
+        openReader("readers.publications", in: app)
+        let open = app.buttons["Open test EPUB"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.tap()
+        let web = app.webViews.firstMatch
+        XCTAssertTrue(web.staticTexts["River notes"].waitForExistence(timeout: 10))
+        XCTAssertTrue(web.images["River illustration"].exists)
+        XCTAssertFalse(web.staticTexts["SCRIPT SHOULD NOT RUN"].exists)
+        XCTAssertFalse(web.images["Remote illustration"].exists)
+        XCTAssertFalse(web.links["Remote link"].exists)
+
+        let cedar = web.staticTexts["cedar"]
+        XCTAssertTrue(cedar.waitForExistence(timeout: 5))
+        cedar.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5)).tap()
+        let popup = lookupCard(in: app)
+        XCTAssertTrue(text(in: popup, containing: "An evergreen tree.").waitForExistence(timeout: 5))
+        attach("reader-epub-dictionary")
+        popup.buttons["Save word"].tap()
+        XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
+        popup.buttons["Close definition"].tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+        assertReaderHighlight(in: app)
+        attach("reader-epub-highlights")
+
+        app.buttons["Next page"].tap()
+        XCTAssertTrue(web.staticTexts["Harbor notes"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["reader.position"].label, "2 of 2")
+        app.buttons["Previous page"].tap()
+        XCTAssertTrue(web.staticTexts["River notes"].waitForExistence(timeout: 5))
+        let link = web.links["Go to the harbor"]
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+        XCTAssertTrue(web.staticTexts["Harbor notes"].waitForExistence(timeout: 5))
+
+        app.tabBars.buttons["Learning"].tap()
+        let review = app.buttons["learning.start-review"]
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        review.tap()
+        XCTAssertTrue(learningText(in: app, id: "review.term", label: "cedar").waitForExistence(timeout: 5))
+
+        app.terminate()
+        let relaunched = startApp()
+        openReader("readers.publications", in: relaunched)
+        let resume = relaunched.buttons["reader.resume"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        resume.tap()
+        XCTAssertTrue(relaunched.webViews.firstMatch.staticTexts["Harbor notes"].waitForExistence(timeout: 10))
+        XCTAssertEqual(relaunched.staticTexts["reader.position"].label, "2 of 2")
+    }
+
+    @MainActor
+    func testReaderOpensMokuroAndLooksUpVerticalOCRText() {
+        let app = startApp(language: "ja", servePacks: false)
+        app.tabBars.buttons["Dictionaries"].tap()
+        app.buttons["Import test dictionary"].tap()
+        XCTAssertTrue(app.staticTexts["Browlingo Japanese Fixture"].waitForExistence(timeout: 10))
+
+        openReader("readers.publications", in: app)
+        let open = app.buttons["Open test Mokuro"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.tap()
+        let web = app.webViews.firstMatch
+        let image = web.images["Manga page 1"]
+        XCTAssertTrue(image.waitForExistence(timeout: 10))
+        // The word is painted in the original artwork and aligned with its selectable OCR block.
+        image.coordinate(withNormalizedOffset: CGVector(dx: 0.605, dy: 0.185)).tap()
+        let popup = lookupCard(in: app)
+        XCTAssertTrue(text(in: popup, containing: "To read a book in this fixture.").waitForExistence(timeout: 5))
+        XCTAssertTrue(popup.staticTexts["読む"].exists)
+        attach("reader-mokuro-vertical-dictionary")
+        popup.buttons["Save word"].tap()
+        XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
+        popup.buttons["Close definition"].tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+        assertReaderHighlight(in: app)
+        attach("reader-mokuro-highlights")
+        app.buttons["Next page"].tap()
+        XCTAssertTrue(web.images["Manga page 2"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["reader.position"].label, "2 of 2")
+    }
+
+    @MainActor
     func testReadingModeLooksUpJapaneseInflectionFromStemAndSuffix() {
         let app = startApp(language: "ja")
         installPack(in: app, code: "ja", language: "Japanese")
@@ -384,6 +472,133 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
+    func testPDFReaderLooksUpSelectableTextAndRecognizesImagePage() {
+        let app = startMediaReader("readers.pdf")
+        app.buttons["pdf.test-open"].tap()
+        XCTAssertTrue(app.staticTexts["pdf.page"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.staticTexts["pdf.page"].label, "Page 1 of 2")
+        XCTAssertEqual(app.staticTexts["pdf.text-source"].label, "PDF text")
+
+        let canvas = app.descendants(matching: .any).matching(identifier: "pdf.canvas").firstMatch
+        guard canvas.waitForExistence(timeout: 5) else {
+            XCTFail("The PDF page surface is unavailable")
+            return
+        }
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let popup = lookupCard(in: app)
+        XCTAssertTrue(text(in: popup, containing: "An evergreen tree.").waitForExistence(timeout: 8))
+        popup.buttons["Save word"].tap()
+        XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
+        popup.buttons["Close definition"].tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+        app.buttons["pdf.page-text"].tap()
+        assertSavedReaderWord(app.buttons["cedar"])
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 5))
+        attach("reader-pdf-text")
+
+        app.buttons["Next page"].tap()
+        XCTAssertEqual(app.staticTexts["pdf.page"].label, "Page 2 of 2")
+        let recognize = app.buttons["pdf.recognize"]
+        XCTAssertTrue(recognize.waitForExistence(timeout: 5))
+        recognize.tap()
+        let source = app.staticTexts["pdf.text-source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 35))
+        XCTAssertEqual(source.label, "Recognized on this device")
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(text(in: popup, containing: "A sheltered place for boats.").waitForExistence(timeout: 8))
+        popup.buttons["Save word"].tap()
+        XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
+        popup.buttons["Close definition"].tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+
+        app.buttons["pdf.page-text"].tap()
+        let accessibleWord = app.buttons["harbor"]
+        assertSavedReaderWord(accessibleWord)
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 5))
+        attach("reader-pdf-ocr")
+
+        app.buttons["pdf.page-text"].tap()
+        XCTAssertTrue(accessibleWord.waitForExistence(timeout: 5))
+        accessibleWord.tap()
+        XCTAssertTrue(text(in: popup, containing: "A sheltered place for boats.").waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testVideoPlaybackUpdatesTappableSubtitlesAndSavesWord() {
+        let app = startMediaReader("readers.subtitles")
+        app.buttons["video.test-open"].tap()
+        let current = app.descendants(matching: .any).matching(identifier: "video.current-subtitles").firstMatch
+        XCTAssertTrue(current.buttons["cedar"].waitForExistence(timeout: 10))
+
+        let play = app.buttons["video.play"]
+        XCTAssertTrue(play.exists)
+        play.tap()
+        let harbor = current.buttons["harbor"]
+        XCTAssertTrue(harbor.waitForExistence(timeout: 12))
+        XCTAssertFalse(current.buttons["cedar"].exists)
+        harbor.tap()
+
+        let popup = lookupCard(in: app)
+        XCTAssertTrue(text(in: popup, containing: "A sheltered place for boats.").waitForExistence(timeout: 8))
+        popup.buttons["Save word"].tap()
+        XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
+        popup.buttons["Close definition"].tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+        assertSavedReaderWord(current.buttons["harbor"])
+        attach("reader-video-subtitles")
+    }
+
+    @MainActor
+    func testYouTubeUsesAnExternalLinkAndReadsImportedTranscriptSeparately() {
+        let app = startMediaReader("readers.subtitles")
+        app.buttons["video.sources"].tap()
+        app.buttons["YouTube Link"].tap()
+        let address = app.textFields["video.source-address"]
+        XCTAssertTrue(address.waitForExistence(timeout: 6))
+        address.tap()
+        address.typeText("https://youtu.be/abcDEF123_-")
+        app.buttons["Use link"].tap()
+
+        let externalLink = app.descendants(matching: .any).matching(identifier: "video.open-youtube").firstMatch
+        XCTAssertTrue(externalLink.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["video.unsynchronized"].label.contains("separate transcript"))
+        app.buttons["video.test-transcript"].tap()
+        let word = app.buttons["cedar"]
+        XCTAssertTrue(word.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "video.current-subtitles").firstMatch.exists)
+        attach("reader-youtube-transcript")
+        word.tap()
+        XCTAssertTrue(text(in: lookupCard(in: app), containing: "An evergreen tree.").waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    private func assertSavedReaderWord(_ word: XCUIElement) {
+        XCTAssertTrue(word.waitForExistence(timeout: 5))
+        let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Saved, not reviewed"), object: word)
+        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 5), .completed)
+    }
+
+    @MainActor
+    private func startMediaReader(_ identifier: String) -> XCUIApplication {
+        let app = startApp()
+        app.tabBars.buttons["Dictionaries"].tap()
+        app.buttons["Import test dictionary"].tap()
+        XCTAssertTrue(app.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 10))
+        openReader(identifier, in: app)
+        return app
+    }
+
+    @MainActor
+    private func openReader(_ identifier: String, in app: XCUIApplication) {
+        app.tabBars.buttons["Reader"].tap()
+        let reader = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        XCTAssertTrue(reader.waitForExistence(timeout: 5))
+        reader.tap()
+    }
+
+    @MainActor
     private func profilePicker(in app: XCUIApplication, id: String, value: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "identifier == %@ AND enabled == true AND (value == %@ OR label CONTAINS %@)",
                                          id, value, value)).firstMatch
@@ -397,6 +612,15 @@ final class BrowlingoUITests: XCTestCase {
         let item = app.buttons[option].firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5))
         item.tap()
+    }
+
+    @MainActor
+    private func assertReaderHighlight(in app: XCUIApplication) {
+        app.buttons["reader.highlights"].tap()
+        let marks = app.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@", "highlights.status", "1 highlight visible"
+        )).firstMatch
+        XCTAssertTrue(marks.waitForExistence(timeout: 8))
     }
 
     @MainActor

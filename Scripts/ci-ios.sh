@@ -39,7 +39,9 @@ test -f "$release_app/Reading.js"
 test -f "$release_app/PageAnalysis.js"
 for fixture in TestPage.html TestDestination.html TestDictionary.zip MalformedDictionary.zip \
         TestJapanesePage.html TestJapaneseDictionary.zip TestJapaneseSecondDictionary.zip \
-        TestEnglishInflectionPage.html TestEnglishInflectionDictionary.zip; do
+        TestEnglishInflectionPage.html TestEnglishInflectionDictionary.zip \
+        TestReader.pdf TestSubtitleVideo.mp4 TestSubtitleTrack.vtt \
+        TestReader.epub TestReader2.epub TestMokuro; do
     if [[ -e "$release_app/$fixture" ]]; then
         echo "Unexpected test fixture in Release app ($fixture)."
         exit 1
@@ -111,9 +113,17 @@ expected = {
     "reading-link-destination",
     "reading-japanese-deinflection",
     "reading-english-deinflection",
+    "reader-epub-dictionary",
+    "reader-epub-highlights",
+    "reader-mokuro-vertical-dictionary",
+    "reader-mokuro-highlights",
     "reading-vocabulary-highlights",
     "reading-page-analysis",
     "reading-list-saved-pages",
+    "reader-pdf-text",
+    "reader-pdf-ocr",
+    "reader-video-subtitles",
+    "reader-youtube-transcript",
 }
 screenshots = attachments.parent / "screenshots"
 screenshots.mkdir()
