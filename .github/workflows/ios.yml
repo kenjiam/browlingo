@@ -1,0 +1,41 @@
+name: iOS
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and test on iPhone 17
+        run: bash Scripts/ci-ios.sh
+
+      - name: Export test attachments
+        if: always()
+        run: |
+          if [[ -d Artifacts/Browlingo.xcresult ]]; then
+            mkdir -p Artifacts/attachments
+            xcrun xcresulttool export attachments --path Artifacts/Browlingo.xcresult --output-path Artifacts/attachments
+          fi
+
+      - name: Upload build logs, results and screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browlingo-ios
+          path: Artifacts/
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,593 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		000000000000000000000004 /* BrowlingoApp.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "BrowlingoApp.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000005 /* BrowserController.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "BrowserController.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000006 /* DictionaryArchive.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "DictionaryArchive.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000007 /* LocalLibrary.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "LocalLibrary.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000008 /* ArchiveSupport.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = "ArchiveSupport.h";
+			sourceTree = "<group>";
+		};
+		000000000000000000000009 /* ArchiveSupport.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = "ArchiveSupport.c";
+			sourceTree = "<group>";
+		};
+		00000000000000000000000A /* Reading.js */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.javascript;
+			path = "Reading.js";
+			sourceTree = "<group>";
+		};
+		00000000000000000000000B /* Info.plist */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = "Info.plist";
+			sourceTree = "<group>";
+		};
+		00000000000000000000000C /* App */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000004,
+				000000000000000000000005,
+				000000000000000000000006,
+				000000000000000000000007,
+				000000000000000000000008,
+				000000000000000000000009,
+				00000000000000000000000A,
+				00000000000000000000000B,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		00000000000000000000000D /* LibraryTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "LibraryTests.swift";
+			sourceTree = "<group>";
+		};
+		00000000000000000000000E /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				00000000000000000000000D,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		00000000000000000000000F /* BrowlingoUITests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "BrowlingoUITests.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000010 /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				00000000000000000000000F,
+			);
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		000000000000000000000011 /* TestPage.html */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.html;
+			path = "TestPage.html";
+			sourceTree = "<group>";
+		};
+		000000000000000000000012 /* TestDestination.html */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.html;
+			path = "TestDestination.html";
+			sourceTree = "<group>";
+		};
+		000000000000000000000013 /* TestDictionary.zip */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = archive.zip;
+			path = "TestDictionary.zip";
+			sourceTree = "<group>";
+		};
+		000000000000000000000014 /* MalformedDictionary.zip */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = archive.zip;
+			path = "MalformedDictionary.zip";
+			sourceTree = "<group>";
+		};
+		000000000000000000000015 /* TestFixtures */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000011,
+				000000000000000000000012,
+				000000000000000000000013,
+				000000000000000000000014,
+			);
+			path = TestFixtures;
+			sourceTree = "<group>";
+		};
+		000000000000000000000019 /* Browlingo.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = Browlingo.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		00000000000000000000001A /* Debug for Browlingo */ = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = org.browlingo.browlingo;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				INFOPLIST_FILE = App/Info.plist;
+				SWIFT_OBJC_BRIDGING_HEADER = App/ArchiveSupport.h;
+				OTHER_LDFLAGS = (
+				"-lsqlite3",
+				"-lz",
+			);
+				MARKETING_VERSION = 0.1.0;
+				CURRENT_PROJECT_VERSION = 1;
+			};
+		};
+		00000000000000000000001B /* Release for Browlingo */ = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = org.browlingo.browlingo;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				INFOPLIST_FILE = App/Info.plist;
+				SWIFT_OBJC_BRIDGING_HEADER = App/ArchiveSupport.h;
+				OTHER_LDFLAGS = (
+				"-lsqlite3",
+				"-lz",
+			);
+				MARKETING_VERSION = 0.1.0;
+				CURRENT_PROJECT_VERSION = 1;
+				EXCLUDED_SOURCE_FILE_NAMES = (
+				TestPage.html,
+				TestDestination.html,
+				TestDictionary.zip,
+			);
+			};
+		};
+		00000000000000000000001C /* Configuration list for Browlingo */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00000000000000000000001A,
+				00000000000000000000001B,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		00000000000000000000001D /* BrowlingoApp.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000004;
+		};
+		00000000000000000000001E /* BrowserController.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000005;
+		};
+		00000000000000000000001F /* DictionaryArchive.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000006;
+		};
+		000000000000000000000020 /* LocalLibrary.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000007;
+		};
+		000000000000000000000021 /* ArchiveSupport.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000009;
+		};
+		000000000000000000000022 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				00000000000000000000001D,
+				00000000000000000000001E,
+				00000000000000000000001F,
+				000000000000000000000020,
+				000000000000000000000021,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000023 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000024 /* Reading.js in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000000A;
+		};
+		000000000000000000000025 /* TestPage.html in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000011;
+		};
+		000000000000000000000026 /* TestDestination.html in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000012;
+		};
+		000000000000000000000027 /* TestDictionary.zip in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000013;
+		};
+		000000000000000000000028 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000024,
+				000000000000000000000025,
+				000000000000000000000026,
+				000000000000000000000027,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000016 /* Browlingo */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00000000000000000000001C;
+			buildPhases = (
+				000000000000000000000022,
+				000000000000000000000023,
+				000000000000000000000028,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Browlingo;
+			productName = Browlingo;
+			productReference = 000000000000000000000019;
+			productType = "com.apple.product-type.application";
+		};
+		000000000000000000000029 /* BrowlingoTests.xctest */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = BrowlingoTests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		00000000000000000000002A /* Debug for BrowlingoTests */ = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = org.browlingo.browlingotests;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+				"$(inherited)",
+				"@executable_path/Frameworks",
+				"@loader_path/Frameworks",
+			);
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Browlingo.app/Browlingo";
+				BUNDLE_LOADER = "$(TEST_HOST)";
+			};
+		};
+		00000000000000000000002B /* Release for BrowlingoTests */ = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = org.browlingo.browlingotests;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+				"$(inherited)",
+				"@executable_path/Frameworks",
+				"@loader_path/Frameworks",
+			);
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Browlingo.app/Browlingo";
+				BUNDLE_LOADER = "$(TEST_HOST)";
+			};
+		};
+		00000000000000000000002C /* Configuration list for BrowlingoTests */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00000000000000000000002A,
+				00000000000000000000002B,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		00000000000000000000002D /* LibraryTests.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000000D;
+		};
+		00000000000000000000002E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				00000000000000000000002D,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000002F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000030 /* TestDictionary.zip in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000013;
+		};
+		000000000000000000000031 /* MalformedDictionary.zip in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000014;
+		};
+		000000000000000000000032 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000030,
+				000000000000000000000031,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000033 /* Browlingo target proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000002;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000000000016;
+			remoteInfo = Browlingo;
+		};
+		000000000000000000000034 /* Browlingo target dependency */ = {
+			isa = PBXTargetDependency;
+			target = 000000000000000000000016;
+			targetProxy = 000000000000000000000033;
+		};
+		000000000000000000000017 /* BrowlingoTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00000000000000000000002C;
+			buildPhases = (
+				00000000000000000000002E,
+				00000000000000000000002F,
+				000000000000000000000032,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				000000000000000000000034,
+			);
+			name = BrowlingoTests;
+			productName = BrowlingoTests;
+			productReference = 000000000000000000000029;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		000000000000000000000035 /* BrowlingoUITests.xctest */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = BrowlingoUITests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		000000000000000000000036 /* Debug for BrowlingoUITests */ = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = org.browlingo.browlingouitests;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+				"$(inherited)",
+				"@executable_path/Frameworks",
+				"@loader_path/Frameworks",
+			);
+				TEST_TARGET_NAME = Browlingo;
+			};
+		};
+		000000000000000000000037 /* Release for BrowlingoUITests */ = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = org.browlingo.browlingouitests;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+				"$(inherited)",
+				"@executable_path/Frameworks",
+				"@loader_path/Frameworks",
+			);
+				TEST_TARGET_NAME = Browlingo;
+			};
+		};
+		000000000000000000000038 /* Configuration list for BrowlingoUITests */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000036,
+				000000000000000000000037,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000039 /* BrowlingoUITests.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000000F;
+		};
+		00000000000000000000003A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000039,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000003B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000003C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000003D /* Browlingo target proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000002;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000000000016;
+			remoteInfo = Browlingo;
+		};
+		00000000000000000000003E /* Browlingo target dependency */ = {
+			isa = PBXTargetDependency;
+			target = 000000000000000000000016;
+			targetProxy = 00000000000000000000003D;
+		};
+		000000000000000000000018 /* BrowlingoUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000038;
+			buildPhases = (
+				00000000000000000000003A,
+				00000000000000000000003B,
+				00000000000000000000003C,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				00000000000000000000003E,
+			);
+			name = BrowlingoUITests;
+			productName = BrowlingoUITests;
+			productReference = 000000000000000000000035;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		00000000000000000000003F /* Debug for project */ = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+		};
+		000000000000000000000040 /* Release for project */ = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+		};
+		000000000000000000000041 /* Configuration list for project */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00000000000000000000003F,
+				000000000000000000000040,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000001 /* Main Group */ = {
+			isa = PBXGroup;
+			children = (
+				00000000000000000000000C,
+				00000000000000000000000E,
+				000000000000000000000010,
+				000000000000000000000015,
+				000000000000000000000003,
+			);
+			sourceTree = "<group>";
+		};
+		000000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000019,
+				000000000000000000000029,
+				000000000000000000000035,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		000000000000000000000002 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastSwiftUpdateCheck = 2650;
+				LastUpgradeCheck = 2650;
+				TargetAttributes = {
+					000000000000000000000016 = { CreatedOnToolsVersion = 26.5; };
+					000000000000000000000017 = { CreatedOnToolsVersion = 26.5; TestTargetID = 000000000000000000000016; };
+					000000000000000000000018 = { CreatedOnToolsVersion = 26.5; TestTargetID = 000000000000000000000016; };
+				};
+			};
+			buildConfigurationList = 000000000000000000000041;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 000000000000000000000001;
+			productRefGroup = 000000000000000000000003;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				000000000000000000000016,
+				000000000000000000000017,
+				000000000000000000000018,
+			);
+		};
+	};
+	rootObject = 000000000000000000000002 /* Project object */;
+}
