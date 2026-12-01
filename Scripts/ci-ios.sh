@@ -26,7 +26,9 @@ if [[ "$state" == "Shutdown" ]]; then
     xcrun simctl boot "$udid"
 fi
 xcrun simctl bootstatus "$udid" -b
-xcrun simctl status_bar "$udid" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
+if ! xcrun simctl status_bar "$udid" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100; then
+    echo "Warning: could not override the simulator status bar." >&2
+fi
 
 destination="platform=iOS Simulator,id=$udid"
 common=(-project Browlingo.xcodeproj -scheme Browlingo -destination "$destination" -derivedDataPath "$PWD/DerivedData" CODE_SIGNING_ALLOWED=NO)
