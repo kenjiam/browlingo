@@ -5,7 +5,7 @@ import Vision
 
 struct PDFRecognizedLine: Identifiable, Sendable {
     struct Word: Sendable {
-        let candidates: [String]
+        let request: LookupRequest
         let bounds: CGRect
     }
 
@@ -86,7 +86,8 @@ private final class PDFRecognition: @unchecked Sendable {
                                     width: rect.width * pixels.width, height: rect.height * pixels.height)
                     .applying(inverse).intersection(crop)
                 guard !bounds.isNull, !bounds.isEmpty else { return nil }
-                return .init(candidates: MediaLexicon.candidates(in: candidate.string, words: words, at: index), bounds: bounds)
+                let request = MediaLexicon.lookupRequest(in: candidate.string, words: words, at: index)
+                return .init(request: request, bounds: bounds)
             }
             count += words.count
             if !words.isEmpty {
@@ -245,16 +246,16 @@ struct LocalPDFReader: View {
     }
 
     private func readerLine(_ text: String) -> some View {
-        MediaWords(text: text, statuses: statuses) { terms in
+        MediaWords(text: text, statuses: statuses) { request in
             readingText = false
-            lookup(terms)
+            lookup(request)
         }
     }
 
-    private func lookup(_ terms: [String]) {
-        guard let term = terms.last else { return }
+    private func lookup(_ request: LookupRequest) {
+        guard let term = request.candidates.last else { return }
         selected = term
-        library.lookup(LookupRequest(candidates: terms, upperHalf: true))
+        library.lookup(request)
     }
 
     private func open(_ url: URL) throws {
@@ -327,7 +328,7 @@ private struct PDFReaderSurface: UIViewRepresentable {
     let lines: [PDFRecognizedLine]
     let selected: String
     let statuses: [String: WordStudyStatus]
-    let lookup: ([String]) -> Void
+    let lookup: (LookupRequest) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -395,9 +396,11 @@ private struct PDFReaderSurface: UIViewRepresentable {
                 guard let selection = page.selectionForWord(at: point), let text = selection.string else { return }
                 let words = MediaLexicon.words(in: text, limit: 20)
                 guard !words.isEmpty else { return }
-                source.lookup(MediaLexicon.candidates(in: text, words: words, at: 0))
+                let offset = page.characterIndex(at: point)
+                let japanese = MediaLexicon.japaneseContext(in: source.extracted, utf16Offset: offset)
+                source.lookup(MediaLexicon.lookupRequest(in: text, words: words, at: 0, japanese: japanese))
             } else if let word = source.lines.lazy.flatMap(\.words).first(where: { $0.bounds.contains(point) }) {
-                source.lookup(word.candidates)
+                source.lookup(word.request)
             }
         }
 
@@ -411,11 +414,12 @@ private struct PDFReaderSurface: UIViewRepresentable {
             overlay.isUserInteractionEnabled = false
             overlay.contentMode = .redraw
             overlay.drawMarks = { [weak self, weak view, weak page, weak overlay] context in
-                guard let self, let view, let page, let overlay,
-                      page === source.document.page(at: source.pageIndex) else { return }
+                guard let self, let view, let page, let overlay else { return }
+                let source = self.source
+                guard page === source.document.page(at: source.pageIndex) else { return }
                 for line in source.lines {
                     for word in line.words {
-                        let term = word.candidates.last ?? ""
+                        let term = word.request.candidates.last ?? ""
                         let status = source.statuses[MediaLexicon.key(term)]
                         let box = overlay.convert(view.convert(word.bounds, from: page), from: view)
                         let color: UIColor = term == source.selected ? .systemBlue

@@ -70,7 +70,7 @@ struct MediaVocabularySnapshot {
 struct MediaWords: View {
     let text: String
     let statuses: [String: WordStudyStatus]
-    let lookup: ([String]) -> Void
+    let lookup: (LookupRequest) -> Void
 
     var body: some View {
         let limit = 250
@@ -87,7 +87,7 @@ struct MediaWords: View {
                         : (words.count == limit ? word.range.upperBound : text.endIndex)
                     let label = String(text[start..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
                     Button {
-                        lookup(MediaLexicon.candidates(in: text, words: words, at: index))
+                        lookup(MediaLexicon.lookupRequest(in: text, words: words, at: index))
                     } label: {
                         Text(verbatim: label).underline(status != nil, color: status?.color)
                             .foregroundStyle(.primary)

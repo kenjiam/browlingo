@@ -9,7 +9,7 @@ enum BrowserMode: String {
     case reading = "Reading Mode"
 }
 
-struct LookupRequest {
+struct LookupRequest: Sendable {
     let candidates: [String]
     let upperHalf: Bool
     let japanese: JapaneseTapContext?

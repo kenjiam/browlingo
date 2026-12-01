@@ -56,6 +56,10 @@ struct MediaWord {
 }
 
 enum MediaLexicon {
+    private static let japaneseRun = try? NSRegularExpression(
+        pattern: #"[\p{Han}\p{Hiragana}\p{Katakana}\x{3099}\x{309a}\x{30fc}\x{3005}\x{303b}\x{fe00}-\x{fe0f}\x{e0100}-\x{e01ef}]+"#
+    )
+
     static func key(_ term: String) -> String {
         term.trimmingCharacters(in: .whitespacesAndNewlines)
             .precomposedStringWithCompatibilityMapping
@@ -77,7 +81,33 @@ enum MediaLexicon {
         return words
     }
 
-    static func candidates(in text: String, words: [MediaWord], at index: Int) -> [String] {
+    static func lookupRequest(in text: String, words: [MediaWord], at index: Int,
+                              japanese: JapaneseTapContext? = nil) -> LookupRequest {
+        LookupRequest(candidates: candidates(in: text, words: words, at: index), upperHalf: true,
+                      japanese: japanese ?? japaneseContext(in: text, at: words[index].range.lowerBound))
+    }
+
+    static func japaneseContext(in text: String, utf16Offset: Int) -> JapaneseTapContext? {
+        guard utf16Offset >= 0,
+              let position = text.utf16.index(text.utf16.startIndex, offsetBy: utf16Offset, limitedBy: text.utf16.endIndex),
+              let hit = String.Index(position, within: text), hit < text.endIndex else { return nil }
+        return japaneseContext(in: text, at: hit)
+    }
+
+    private static func japaneseContext(in text: String, at hit: String.Index) -> JapaneseTapContext? {
+        let start = text.index(hit, offsetBy: -12, limitedBy: text.startIndex) ?? text.startIndex
+        let end = text.index(hit, offsetBy: 13, limitedBy: text.endIndex) ?? text.endIndex
+        let window = String(text[start..<end])
+        let range = NSRange(location: 0, length: window.utf16.count)
+        guard range.length <= 64 else { return nil }
+        let offset = text[start..<hit].utf16.count
+        guard let match = japaneseRun?.matches(in: window, range: range)
+            .first(where: { NSLocationInRange(offset, $0.range) }),
+              let run = Range(match.range, in: window) else { return nil }
+        return JapaneseTapContext(text: String(window[run]), offset: offset - match.range.location)
+    }
+
+    private static func candidates(in text: String, words: [MediaWord], at index: Int) -> [String] {
         let word = words[index]
         guard word.term.range(of: #"[\p{Han}\p{Hiragana}\p{Katakana}]"#, options: .regularExpression) != nil else {
             return [word.term]

@@ -38,14 +38,14 @@ private final class SubtitlePlayback {
             forInterval: CMTime(value: 1, timescale: 8), queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                guard let self, observation != nil else { return }
-                updateTime(player.currentTime().seconds)
+                guard let self, self.observation != nil else { return }
+                self.updateTime(self.player.currentTime().seconds)
             }
         }
         observer.rate = player.observe(\.rate, options: [.new, .initial]) { [weak self] _, _ in
             Task { @MainActor in
-                guard let self, observation != nil else { return }
-                playing = player.rate != 0
+                guard let self, self.observation != nil else { return }
+                self.playing = self.player.rate != 0
             }
         }
         observation = observer
@@ -92,8 +92,8 @@ private final class SubtitlePlayback {
         itemObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             let failed = item.status == .failed
             Task { @MainActor in
-                guard let self, player.currentItem === item, failed else { return }
-                issue = "This source could not be played. Use a compatible file or direct HTTPS video address."
+                guard let self, self.player.currentItem === item, failed else { return }
+                self.issue = "This source could not be played. Use a compatible file or direct HTTPS video address."
             }
         }
     }
@@ -129,8 +129,8 @@ private final class SubtitlePlayback {
         player.seek(to: position, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             guard finished else { return }
             Task { @MainActor in
-                guard let self, player.currentItem === item else { return }
-                updateTime(player.currentTime().seconds)
+                guard let self, self.player.currentItem === item else { return }
+                self.updateTime(self.player.currentTime().seconds)
             }
         }
     }
@@ -394,9 +394,9 @@ struct SubtitleReader: View {
         }
     }
 
-    private func lookUp(_ terms: [String]) {
+    private func lookUp(_ request: LookupRequest) {
         playback.pause()
-        library.lookup(LookupRequest(candidates: terms, upperHalf: true))
+        library.lookup(request)
     }
 
     #if DEBUG

@@ -69,7 +69,26 @@ final class MediaReaderTests: XCTestCase {
         XCTAssertEqual(words.map(\.term), ["A", "CEDAR", "near", "the", "harbor"])
         XCTAssertEqual(String(text[words[1].range]), "CEDAR")
         XCTAssertEqual(MediaLexicon.key(" ＣＥＤＡＲ "), "cedar")
-        XCTAssertEqual(MediaLexicon.candidates(in: text, words: words, at: 1), ["CEDAR"])
+        let request = MediaLexicon.lookupRequest(in: text, words: words, at: 1)
+        XCTAssertEqual(request.candidates, ["CEDAR"])
+        XCTAssertNil(request.japanese)
+    }
+
+    func testMediaLookupCarriesJapaneseContextAtTappedSuffix() throws {
+        let text = "🌿 学に行った。cedar"
+        let suffix = try XCTUnwrap(text.range(of: "った"))
+        let word = MediaWord(range: suffix, term: "った")
+        let request = MediaLexicon.lookupRequest(in: text, words: [word], at: 0)
+        XCTAssertEqual(request.candidates, ["った"])
+        let context = try XCTUnwrap(request.japanese)
+        XCTAssertEqual(context.text, "学に行った")
+        XCTAssertEqual(context.offset, 3)
+        XCTAssertTrue(context.nearbySpans().contains("行った"))
+
+        let pdfOffset = text[..<suffix.lowerBound].utf16.count
+        XCTAssertEqual(MediaLexicon.japaneseContext(in: text, utf16Offset: pdfOffset)?.offset, 3)
+        XCTAssertNil(MediaLexicon.japaneseContext(in: text, utf16Offset: -1))
+        XCTAssertNil(MediaLexicon.japaneseContext(in: text, utf16Offset: text.utf16.count))
     }
 
     func testHighestActiveProfileStatusWinsForEquivalentTerms() {
