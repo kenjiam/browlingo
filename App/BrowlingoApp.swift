@@ -23,6 +23,11 @@ struct LookupPanel {
 final class LibraryModel {
     private let directory: URL
     private let catalog: LocalLibrary
+    private let packStore: LanguagePackStore
+    private(set) var installedPacks: [InflectionLanguage: InflectionPack] = [:]
+    private(set) var packOperation: InflectionLanguage?
+    private(set) var checkingPackCatalog = false
+    private(set) var catalogLanguages: [InflectionLanguage] = []
     private(set) var storage: LocalLibrary
     private(set) var profiles: [StudyProfile] = []
     private(set) var activeProfile: StudyProfile?
@@ -39,8 +44,9 @@ final class LibraryModel {
     @ObservationIgnored private var lookupTask: Task<Void, Never>?
     @ObservationIgnored private var learningRefresh = 0
 
-    init(directory: URL) {
+    init(directory: URL, packStore: LanguagePackStore) {
         self.directory = directory
+        self.packStore = packStore
         let catalog = LocalLibrary(directory: directory)
         self.catalog = catalog
         storage = catalog
@@ -49,6 +55,7 @@ final class LibraryModel {
     var profileControlsDisabled: Bool { changingProfile || importing || changingDeck || updatingDictionaries }
 
     func start() async {
+        await refreshPacks()
         do {
             try await loadProfiles()
             await refresh()
@@ -68,6 +75,53 @@ final class LibraryModel {
         guard settings != activeProfile?.search else { return }
         let storage = storage
         await changeProfile { try await storage.setSearch(settings) }
+    }
+
+    func refreshPacks() async {
+        installedPacks = await packStore.installed()
+    }
+
+    var inflectionChoices: [InflectionLanguage] {
+        var choices = Set(InflectionLanguage.initialChoices + catalogLanguages + Array(installedPacks.keys))
+        if let active = activeProfile?.inflectionLanguage { choices.insert(active) }
+        return choices.sorted { $0.rawValue < $1.rawValue }
+    }
+
+    func checkPackCatalog() async {
+        guard !checkingPackCatalog, packOperation == nil else { return }
+        checkingPackCatalog = true
+        defer { checkingPackCatalog = false }
+        do { catalogLanguages = try await packStore.catalog().packs.map(\.language) }
+        catch { self.error = error.localizedDescription }
+    }
+
+    func installPack(_ language: InflectionLanguage) async {
+        guard packOperation == nil, !checkingPackCatalog else { return }
+        packOperation = language
+        defer { packOperation = nil }
+        do {
+            try await packStore.install(language)
+            if activeProfile?.inflectionLanguage == language { lookup(nil) }
+            await refreshPacks()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func removePack(_ language: InflectionLanguage) async {
+        guard packOperation == nil, !checkingPackCatalog else { return }
+        packOperation = language
+        defer { packOperation = nil }
+        do {
+            try await packStore.remove(language)
+            if activeProfile?.inflectionLanguage == language { lookup(nil) }
+            await refreshPacks()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func setInflectionLanguage(_ language: InflectionLanguage?) async {
+        guard language != activeProfile?.inflectionLanguage else { return }
+        lookup(nil)
+        let storage = storage
+        await changeProfile { try await storage.setInflectionLanguage(language) }
     }
 
     private func changeProfile(_ update: () async throws -> Void) async {
@@ -189,6 +243,11 @@ final class LibraryModel {
         await changeDictionaries { try await storage.setDictionary(id, enabled: enabled) }
     }
 
+    func assignDictionaryLanguage(_ id: Int64, language: InflectionLanguage?) async {
+        let storage = storage
+        await changeDictionaries { try await storage.assignDictionaryLanguage(id, language: language) }
+    }
+
     func moveDictionary(_ id: Int64, up: Bool) async {
         let storage = storage
         await changeDictionaries { try await storage.moveDictionary(id, up: up) }
@@ -210,9 +269,10 @@ final class LibraryModel {
         guard let request, !changingProfile, activeProfile != nil else { return }
         popup = LookupPanel(request: request)
         let storage = storage
+        let pack = activeProfile?.inflectionLanguage.flatMap { installedPacks[$0] }
         lookupTask = Task {
             do {
-                let definitions = try await storage.lookup(request.candidates, japanese: request.japanese)
+                let definitions = try await storage.lookup(request.candidates, japanese: request.japanese, pack: pack)
                 let savedDecks = try await storage.savedDecks(for: definitions)
                 guard !Task.isCancelled else { return }
                 popup?.savedDecks = savedDecks
@@ -263,7 +323,7 @@ private struct RootView: View {
     @State private var showingImporter = false
     private let testSession: UUID?
     #if DEBUG
-    private let japaneseTestFixture: Bool
+    private let inflectionTestFixture: InflectionLanguage?
     #endif
 
     init() {
@@ -272,14 +332,28 @@ private struct RootView: View {
         let session = process.arguments.contains("--ui-testing")
             ? process.environment["BROWLINGO_TEST_LIBRARY"].flatMap(UUID.init(uuidString:))
             : nil
-        japaneseTestFixture = session != nil && process.environment["BROWLINGO_TEST_JAPANESE"] == "1"
+        inflectionTestFixture = session == nil ? nil : process.environment["BROWLINGO_TEST_LANGUAGE"]
+            .flatMap { InflectionLanguage(rawValue: $0) }
         #else
         let session: UUID? = nil
         #endif
         testSession = session
         let directory = URL.applicationSupportDirectory.appending(path: "Browlingo", directoryHint: .isDirectory)
         let location = session.map { URL.temporaryDirectory.appending(path: "Browlingo-UI-\($0.uuidString)") } ?? directory
-        _library = State(initialValue: LibraryModel(directory: location))
+        let packs: LanguagePackStore
+        #if DEBUG
+        if session != nil {
+            let files = ["catalog.json": "BROWLINGO_TEST_PACK_CATALOG", "ja-v1.json": "BROWLINGO_TEST_PACK_JA",
+                         "en-v1.json": "BROWLINGO_TEST_PACK_EN"]
+            let assets = files.compactMapValues { process.environment[$0].flatMap { Data(base64Encoded: $0) } }
+            packs = LanguagePackStore(directory: location, transport: OfflineFixturePackTransport(assets: assets))
+        } else {
+            packs = .production
+        }
+        #else
+        packs = .production
+        #endif
+        _library = State(initialValue: LibraryModel(directory: location, packStore: packs))
     }
 
     var body: some View {
@@ -309,7 +383,11 @@ private struct RootView: View {
                         #if DEBUG
                         if testSession != nil {
                             Button("Import test dictionary") {
-                                let name = japaneseTestFixture ? "TestJapaneseDictionary" : "TestDictionary"
+                                let name = switch inflectionTestFixture?.rawValue {
+                                case "ja": "TestJapaneseDictionary"
+                                case "en": "TestEnglishInflectionDictionary"
+                                default: "TestDictionary"
+                                }
                                 guard let url = Bundle.main.url(forResource: name, withExtension: "zip")
                                 else { return }
                                 Task { await library.importDictionary(url) }
@@ -356,7 +434,12 @@ private struct RootView: View {
             await library.start()
             #if DEBUG
             if testSession != nil {
-                browser.openTestPage(named: japaneseTestFixture ? "TestJapanesePage" : "TestPage")
+                let name = switch inflectionTestFixture?.rawValue {
+                case "ja": "TestJapanesePage"
+                case "en": "TestEnglishInflectionPage"
+                default: "TestPage"
+                }
+                browser.openTestPage(named: name)
             }
             #endif
         }

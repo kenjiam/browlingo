@@ -210,6 +210,15 @@ actor LocalLibrary {
                     PRAGMA user_version = 4;
                     """)
             }
+            if version < 5 {
+                try db.execute("""
+                    ALTER TABLE dictionaries ADD COLUMN source_language TEXT NOT NULL DEFAULT '';
+                    ALTER TABLE study_profiles ADD COLUMN inflection_language TEXT NOT NULL DEFAULT '';
+                    ALTER TABLE profile_dictionaries ADD COLUMN inflection_language TEXT NOT NULL DEFAULT '';
+                    ALTER TABLE definitions ADD COLUMN inflection_tags TEXT NOT NULL DEFAULT '';
+                    PRAGMA user_version = 5;
+                    """)
+            }
             try Self.ensureLearningProfile(learningProfile, in: db)
         }
         database = db
@@ -253,11 +262,13 @@ actor LocalLibrary {
         let db = try connection()
         return try db.transaction {
             let id = try db.evaluate("""
-                INSERT INTO dictionaries(title, revision, count) VALUES (?, ?, 0)
-                ON CONFLICT(title) DO UPDATE SET revision = excluded.revision RETURNING id
+                INSERT INTO dictionaries(title, revision, count, source_language) VALUES (?, ?, 0, ?)
+                ON CONFLICT(title) DO UPDATE SET revision = excluded.revision,
+                    source_language = excluded.source_language RETURNING id
                 """) { statement in
                 try Database.bind(title, to: 1, in: statement)
                 try Database.bind(index.revision, to: 2, in: statement)
+                try Database.bind(index.termLanguage, to: 3, in: statement)
                 try Database.check(sqlite3_step(statement), SQLITE_ROW)
                 let id = sqlite3_column_int64(statement, 0)
                 try Database.check(sqlite3_step(statement), SQLITE_DONE)
@@ -270,7 +281,7 @@ actor LocalLibrary {
             var count = 0
             var examined = 0
             try db.evaluate("""
-                INSERT INTO definitions(dictionary_id, term, reading, term_key, reading_key, text, score, inflection_classes)
+                INSERT INTO definitions(dictionary_id, term, reading, term_key, reading_key, text, score, inflection_tags)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """) { statement in
                 for bank in archive.banks {
@@ -290,7 +301,7 @@ actor LocalLibrary {
                             try Database.bind(Self.key(row.reading), to: 5, in: statement)
                             try Database.bind(row.text, to: 6, in: statement)
                             try Database.check(sqlite3_bind_double(statement, 7, row.score))
-                            try Database.bind(row.wordClasses.rawValue, to: 8, in: statement)
+                            try Database.bind(row.inflectionTags, to: 8, in: statement)
                             try Database.check(sqlite3_step(statement), SQLITE_DONE)
                             try Database.check(sqlite3_reset(statement))
                             count += 1
@@ -309,17 +320,15 @@ actor LocalLibrary {
         }
     }
 
-    func lookup(_ candidates: [String], japanese: JapaneseTapContext? = nil) throws -> [Definition] {
+    func lookup(_ candidates: [String], japanese: JapaneseTapContext? = nil,
+                pack: InflectionPack? = nil) throws -> [Definition] {
         let db = try connection()
         var tried = Set<String>()
         let keys = candidates.prefix(20).filter { $0.utf8.count <= 512 }.map(Self.key)
         let normalized = keys.filter { !$0.isEmpty && tried.insert($0).inserted }
-        if japanese != nil || normalized.contains(where: { $0.last.map(JapaneseInflection.isJapanese) == true }) {
-            let surfaces = japanese.map { JapaneseInflection.surfaces(at: $0, existing: normalized) }
-                ?? normalized.map { JapaneseInflection.Surface(word: $0, analyses: JapaneseInflection.analyses(of: $0)) }
-            if surfaces.contains(where: { !$0.analyses.isEmpty }) {
-                return try lookupJapanese(surfaces, in: db)
-            }
+        if let pack {
+            let probes = Self.lookupProbes(normalized, japanese: japanese, pack: pack)
+            if probes.contains(where: { !$0.exact }) { return try lookupInflections(probes, language: pack.language, in: db) }
         }
         return try db.evaluate("""
             SELECT d.id, d.term, d.reading, d.text, b.title
@@ -342,48 +351,72 @@ actor LocalLibrary {
     private struct LookupProbe: Encodable {
         let word: String
         let span: Int
-        let classes: Int64
-        let suruNoun: Bool
+        let exact: Bool
+        let tags: [String]
+        let bit: Int64
+        let alternate: Bool
     }
 
-    private func lookupJapanese(_ surfaces: [JapaneseInflection.Surface], in db: Database) throws -> [Definition] {
+    private static func lookupProbes(_ words: [String], japanese: JapaneseTapContext?, pack: InflectionPack) -> [LookupProbe] {
+        var surfaces = words.map { (word: $0, analyses: pack.analyses(of: $0)) }
+        if pack.language == .japanese, let japanese {
+            var seen = Set(words)
+            var recovered: [(word: String, analyses: [InflectionPack.Lemma])] = []
+            for raw in japanese.nearbySpans() {
+                let word = key(raw)
+                guard seen.insert(word).inserted else { continue }
+                let analyses = pack.analyses(of: word)
+                if !analyses.isEmpty { recovered.append((word, analyses)) }
+            }
+            surfaces += recovered.sorted { $0.word.count > $1.word.count }.prefix(48)
+            surfaces.sort { $0.word.count > $1.word.count }
+        }
         var probes: [LookupProbe] = []
         for (rank, surface) in surfaces.enumerated() {
-            probes.append(LookupProbe(word: surface.word, span: rank, classes: 0, suruNoun: false))
-            var classes: [String: JapaneseWordClass] = [:]
+            probes.append(LookupProbe(word: surface.word, span: rank, exact: true, tags: [], bit: 0, alternate: false))
             for lemma in surface.analyses {
-                classes[lemma.word, default: []].formUnion(lemma.wordClass)
-            }
-            for (word, mask) in classes {
-                let suruNoun = mask == .suru && !word.hasSuffix("する")
-                probes.append(LookupProbe(word: word, span: rank, classes: mask.rawValue, suruNoun: suruNoun))
+                guard let entry = pack.classes[lemma.wordClass] else { continue }
+                probes.append(LookupProbe(word: lemma.word, span: rank, exact: false, tags: entry.tags,
+                                          bit: entry.legacyBit ?? 0, alternate: lemma.alternate))
             }
         }
+        return probes
+    }
+
+    private func lookupInflections(_ probes: [LookupProbe], language: InflectionLanguage, in db: Database) throws -> [Definition] {
         let payload = String(decoding: try JSONEncoder().encode(probes), as: UTF8.self)
         return try db.evaluate("""
-            WITH probes(word, span, classes, suru_noun) AS (
+            WITH probes(word, span, exact, tags, bit, alternate) AS (
                 SELECT json_extract(value, '$.word'), json_extract(value, '$.span'),
-                       json_extract(value, '$.classes'), json_extract(value, '$.suruNoun')
+                       json_extract(value, '$.exact'), json_extract(value, '$.tags'),
+                       json_extract(value, '$.bit'), json_extract(value, '$.alternate')
                 FROM json_each(?1)
             ),
             matches AS MATERIALIZED (
                 SELECT d.id, d.term, d.reading, d.text, b.title, probes.span,
-                       probes.classes = 0 AS exact, d.term_key = probes.word AS headword,
-                       p.position, d.score, probes.suru_noun
+                       probes.exact, d.term_key = probes.word AS headword,
+                       p.position, d.score, probes.alternate
                 FROM probes
                 JOIN definitions d ON d.term_key = probes.word OR d.reading_key = probes.word
                 JOIN dictionaries b ON b.id = d.dictionary_id
                 JOIN profile_dictionaries p ON p.dictionary_id = b.id AND p.profile_key = ?2 AND p.enabled = 1
-                WHERE probes.classes = 0 OR (d.inflection_classes & probes.classes) != 0
+                WHERE probes.exact OR (
+                    COALESCE(NULLIF(b.source_language, ''), p.inflection_language) = ?3
+                    AND EXISTS (SELECT 1 FROM study_profiles WHERE id = ?2 AND inflection_language = ?3)
+                    AND ((d.inflection_classes & probes.bit) != 0 OR EXISTS (
+                        SELECT 1 FROM json_each(probes.tags) tag WHERE instr(d.inflection_tags, ' ' || tag.value || ' ') > 0
+                    ))
+                )
             ),
             best AS (SELECT span, exact FROM matches ORDER BY span, exact DESC LIMIT 1)
             SELECT m.id, m.term, m.reading, m.text, m.title
             FROM matches m JOIN best ON m.span = best.span AND m.exact = best.exact
             GROUP BY m.id
-            ORDER BY MAX(m.headword) DESC, m.position, MIN(m.suru_noun), m.score DESC, m.id LIMIT 8
+            ORDER BY MAX(m.headword) DESC, m.position, MIN(m.alternate), m.score DESC, m.id LIMIT 8
             """) { statement in
             try Database.bind(payload, to: 1, in: statement)
             try Database.bind(learningProfile, to: 2, in: statement)
+            try Database.bind(language.rawValue, to: 3, in: statement)
             return try Database.rows(statement) { Self.definition(from: statement) }
         }
     }
@@ -436,13 +469,14 @@ extension LocalLibrary {
 
     func profiles() throws -> ProfileOverview {
         let rows = try connection().evaluate("""
-            SELECT p.id, p.name, p.engine, p.language, p.id = a.profile_key
+            SELECT p.id, p.name, p.engine, p.language, p.id = a.profile_key, p.inflection_language
             FROM study_profiles p CROSS JOIN active_study_profile a ORDER BY p.rowid
             """) { statement in
             try Database.rows(statement) {
                 let search = SearchSettings(engine: SearchEngine(rawValue: Database.text(statement, 2)) ?? .google,
                                             language: SearchLanguage(rawValue: Database.text(statement, 3)) ?? .automatic)
-                let profile = StudyProfile(id: Database.text(statement, 0), name: Database.text(statement, 1), search: search)
+                let profile = StudyProfile(id: Database.text(statement, 0), name: Database.text(statement, 1), search: search,
+                                           inflectionLanguage: InflectionLanguage(rawValue: Database.text(statement, 5)))
                 return (profile: profile, active: sqlite3_column_int(statement, 4) == 1)
             }
         }
@@ -517,13 +551,41 @@ extension LocalLibrary {
         }
     }
 
+    func setInflectionLanguage(_ language: InflectionLanguage?) throws {
+        try connection().evaluate("UPDATE study_profiles SET inflection_language = ? WHERE id = ? RETURNING id") { statement in
+            try Database.bind(language?.rawValue ?? "", to: 1, in: statement)
+            try Database.bind(learningProfile, to: 2, in: statement)
+            let result = sqlite3_step(statement)
+            guard result != SQLITE_DONE else { throw ProfileError.unavailable }
+            try Database.check(result, SQLITE_ROW)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+    }
+
+    func assignDictionaryLanguage(_ id: Int64, language: InflectionLanguage?) throws {
+        try connection().evaluate("""
+            UPDATE profile_dictionaries SET inflection_language = ?1
+            WHERE profile_key = ?2 AND dictionary_id = ?3
+                  AND EXISTS (SELECT 1 FROM dictionaries WHERE id = ?3 AND source_language = '')
+            RETURNING dictionary_id
+            """) { statement in
+            try Database.bind(language?.rawValue ?? "", to: 1, in: statement)
+            try Database.bind(learningProfile, to: 2, in: statement)
+            try Database.bind(id, to: 3, in: statement)
+            let result = sqlite3_step(statement)
+            guard result != SQLITE_DONE else { throw ProfileError.dictionaryUnavailable }
+            try Database.check(result, SQLITE_ROW)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+    }
+
     func profileDictionaries() throws -> [ProfileDictionary] {
         try profileDictionaries(in: connection())
     }
 
     private func profileDictionaries(in db: Database) throws -> [ProfileDictionary] {
         try db.evaluate("""
-            SELECT d.id, d.title, d.revision, d.count, p.enabled
+            SELECT d.id, d.title, d.revision, d.count, p.enabled, d.source_language, p.inflection_language
             FROM profile_dictionaries p JOIN dictionaries d ON d.id = p.dictionary_id
             WHERE p.profile_key = ? ORDER BY p.position, d.id
             """) { statement in
@@ -531,7 +593,10 @@ extension LocalLibrary {
             return try Database.rows(statement) {
                 let dictionary = DictionaryInfo(id: sqlite3_column_int64(statement, 0), title: Database.text(statement, 1),
                                                 revision: Database.text(statement, 2), count: Int(sqlite3_column_int64(statement, 3)))
-                return ProfileDictionary(dictionary: dictionary, enabled: sqlite3_column_int(statement, 4) == 1)
+                let declared = Database.text(statement, 5)
+                return ProfileDictionary(dictionary: dictionary, enabled: sqlite3_column_int(statement, 4) == 1,
+                                         sourceLanguage: declared.isEmpty ? nil : declared,
+                                         assignedLanguage: InflectionLanguage(rawValue: Database.text(statement, 6)))
             }
         }
     }
@@ -923,6 +988,16 @@ private struct DictionaryIndex: Decodable {
     let revision: String
     let format: Int?
     let version: Int?
+    let sourceLanguage: String?
+
+    var termLanguage: String {
+        guard let sourceLanguage, !sourceLanguage.isEmpty else { return "" }
+        let primary = sourceLanguage.lowercased().split(separator: "-").first.map(String.init) ?? ""
+        if primary == "jpn" { return "ja" }
+        if primary == "eng" { return "en" }
+        // Retain a declaration outside the supported languages so it cannot be relabelled as missing.
+        return (2...3).contains(primary.utf8.count) && primary.utf8.allSatisfy { (97...122).contains($0) } ? primary : "und"
+    }
 }
 
 private struct DictionaryRow {
@@ -930,7 +1005,7 @@ private struct DictionaryRow {
     let reading: String
     let text: String
     let score: Double
-    let wordClasses: JapaneseWordClass
+    let inflectionTags: String
 
     init?(_ value: Any) throws {
         guard let row = value as? [Any], row.count == 8,
@@ -964,7 +1039,10 @@ private struct DictionaryRow {
         self.reading = reading
         self.text = pieces.joined(separator: "\n")
         self.score = score.doubleValue
-        self.wordClasses = rules.utf8.count <= 1_024 ? JapaneseWordClass(dictionaryRules: rules) : []
+        let metadata = rules.isEmpty ? (row[2] as? String ?? "") : rules
+        let tags = metadata.utf8.count <= 1_024
+            ? metadata.split(whereSeparator: \.isWhitespace).prefix(32).map(String.init).filter(PackJSON.identifier) : []
+        self.inflectionTags = tags.isEmpty ? "" : " " + tags.joined(separator: " ") + " "
     }
 
     private static func append(_ text: String, to result: inout String, budget: inout Int) {

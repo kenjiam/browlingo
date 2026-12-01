@@ -4,23 +4,45 @@ final class BrowlingoUITests: XCTestCase {
     private var libraryID = UUID().uuidString
 
     @MainActor
-    private func startApp(japanese: Bool = false) -> XCUIApplication {
+    private func startApp(language: String? = nil, servePacks: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing"]
         app.launchEnvironment["BROWLINGO_TEST_LIBRARY"] = libraryID
-        if japanese { app.launchEnvironment["BROWLINGO_TEST_JAPANESE"] = "1" }
+        if let language {
+            app.launchEnvironment["BROWLINGO_TEST_LANGUAGE"] = language
+            if servePacks {
+                let bundle = Bundle(for: BrowlingoUITests.self)
+                for (name, environment) in [("catalog", "BROWLINGO_TEST_PACK_CATALOG"),
+                                            ("\(language)-v1", "BROWLINGO_TEST_PACK_\(language.uppercased())")] {
+                    if let url = bundle.url(forResource: name, withExtension: "json"),
+                       let data = try? Data(contentsOf: url) {
+                        app.launchEnvironment[environment] = data.base64EncodedString()
+                    } else {
+                        XCTFail("Missing local test resource \(name)")
+                    }
+                }
+            }
+        }
         app.launch()
-        let title = japanese ? "Japanese reading fixture" : "Reading fixture"
+        let title = switch language {
+        case "ja": "Japanese reading fixture"
+        case "en": "English inflection fixture"
+        default: "Reading fixture"
+        }
         XCTAssertTrue(app.webViews.staticTexts[title].waitForExistence(timeout: 10))
         return app
     }
 
     @MainActor
     func testReadingModeLooksUpJapaneseInflectionFromStemAndSuffix() {
-        let app = startApp(japanese: true)
+        let app = startApp(language: "ja")
+        installPack(in: app, code: "ja", language: "Japanese")
         app.tabBars.buttons["Dictionaries"].tap()
         app.buttons["Import test dictionary"].tap()
         XCTAssertTrue(app.staticTexts["Browlingo Japanese Fixture"].waitForExistence(timeout: 5))
+        chooseProfileOption(in: app, picker: "dictionary.language.Browlingo Japanese Fixture", option: "Japanese")
+        XCTAssertTrue(profilePicker(in: app, id: "dictionary.language.Browlingo Japanese Fixture", value: "Japanese")
+            .waitForExistence(timeout: 5))
         app.tabBars.buttons["Browser"].tap()
         app.buttons["browser.mode"].tap()
 
@@ -48,6 +70,60 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(text(in: popup, containing: "To eat a meal in this fixture.").exists)
         XCTAssertTrue(negative.exists)
         attach("reading-japanese-deinflection")
+    }
+
+    @MainActor
+    func testEnglishPackIsDeliberateAndWorksAfterOfflineRelaunch() {
+        let app = startApp(language: "en")
+        app.tabBars.buttons["Dictionaries"].tap()
+        app.buttons["Import test dictionary"].tap()
+        XCTAssertTrue(app.staticTexts["Browlingo English Fixture"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Browser"].tap()
+        app.buttons["browser.mode"].tap()
+        let went = app.webViews.staticTexts["went"]
+        XCTAssertTrue(went.waitForExistence(timeout: 5))
+        went.tap()
+        let initial = lookupCard(in: app)
+        XCTAssertTrue(initial.staticTexts["No definition found."].waitForExistence(timeout: 5))
+        XCTAssertFalse(initial.staticTexts["go"].exists)
+
+        installPack(in: app, code: "en", language: "English", capture: true)
+        app.terminate()
+        let offline = startApp(language: "en", servePacks: false)
+        let mode = offline.buttons["browser.mode"]
+        XCTAssertEqual(mode.label, "Browsing Mode")
+        mode.tap()
+        let source = offline.webViews.staticTexts["went"]
+        source.tap()
+        let popup = lookupCard(in: offline)
+        XCTAssertTrue(popup.staticTexts["go"].waitForExistence(timeout: 5))
+        XCTAssertTrue(text(in: popup, containing: "To travel in this fixture.").exists)
+        XCTAssertTrue(source.exists)
+        attach("reading-english-deinflection")
+        popup.buttons["Close definition"].tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+        offline.webViews.staticTexts["children"].tap()
+        XCTAssertTrue(popup.staticTexts["child"].waitForExistence(timeout: 5))
+        XCTAssertTrue(text(in: popup, containing: "A young person in this fixture.").exists)
+    }
+
+    @MainActor
+    private func installPack(in app: XCUIApplication, code: String, language: String, capture: Bool = false) {
+        app.tabBars.buttons["Profiles"].tap()
+        let link = app.buttons["profile.language-packs"]
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+        let status = app.staticTexts["pack.status.\(code)"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertEqual(status.label, "Not installed")
+        app.buttons["pack.download.\(code)"].tap()
+        let installed = app.staticTexts.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@",
+                                                             "pack.status.\(code)", "Available offline")).firstMatch
+        XCTAssertTrue(installed.waitForExistence(timeout: 10))
+        if capture { attach("language-pack-management") }
+        app.navigationBars["Language packs"].buttons["Profiles"].tap()
+        chooseProfileOption(in: app, picker: "profile.inflection-language", option: language)
+        XCTAssertTrue(profilePicker(in: app, id: "profile.inflection-language", value: language).waitForExistence(timeout: 5))
     }
 
     @MainActor

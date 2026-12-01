@@ -10,6 +10,7 @@ struct StudyProfile: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let search: SearchSettings
+    var inflectionLanguage: InflectionLanguage? = nil
 }
 
 struct ProfileOverview: Sendable {
@@ -20,6 +21,8 @@ struct ProfileOverview: Sendable {
 struct ProfileDictionary: Identifiable, Equatable, Sendable {
     let dictionary: DictionaryInfo
     let enabled: Bool
+    var sourceLanguage: String? = nil
+    var assignedLanguage: InflectionLanguage? = nil
 
     var id: Int64 { dictionary.id }
 }

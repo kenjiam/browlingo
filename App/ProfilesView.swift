@@ -24,6 +24,29 @@ struct ProfilesView: View {
                         .accessibilityIdentifier("profile.active")
                     }
                     Section {
+                        Picker("Inflected lookup", selection: Binding(
+                            get: { active.inflectionLanguage },
+                            set: { language in Task { await library.setInflectionLanguage(language) } }
+                        )) {
+                            Text("Exact matches only").tag(nil as InflectionLanguage?)
+                            ForEach(library.inflectionChoices) { language in
+                                if library.installedPacks[language] != nil || active.inflectionLanguage == language {
+                                    Text(library.installedPacks[language] == nil ? "\(language.title) (pack missing)" : language.title)
+                                        .tag(Optional(language))
+                                }
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .accessibilityValue(Text(verbatim: active.inflectionLanguage?.title ?? "Exact matches only"))
+                        .accessibilityIdentifier("profile.inflection-language")
+                        NavigationLink("Language packs") { LanguagePacksView(library: library) }
+                            .accessibilityIdentifier("profile.language-packs")
+                    } header: {
+                        Text("Dictionary lookup")
+                    } footer: {
+                        Text("Use one installed pack for inflected forms in this profile. Exact lookup works with all enabled dictionaries.")
+                    }
+                    Section {
                         Picker("Search engine", selection: Binding(
                             get: { active.search.engine },
                             set: { engine in
@@ -114,6 +137,24 @@ struct ProfileDictionaryRow: View {
                 ))
                 .labelsHidden()
                 .accessibilityIdentifier("dictionary.use.\(dictionary.title)")
+            }
+            if let source = preference.sourceLanguage {
+                Text(InflectionLanguage(rawValue: source)?.title ?? "Dictionary language: \(source)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Picker("Term language", selection: Binding(
+                    get: { preference.assignedLanguage },
+                    set: { language in Task { await library.assignDictionaryLanguage(dictionary.id, language: language) } }
+                )) {
+                    Text("Unspecified").tag(nil as InflectionLanguage?)
+                    ForEach(library.inflectionChoices) { language in
+                        Text(language.title).tag(Optional(language))
+                    }
+                }
+                .pickerStyle(.menu)
+                .accessibilityValue(Text(verbatim: preference.assignedLanguage?.title ?? "Unspecified"))
+                .accessibilityIdentifier("dictionary.language.\(dictionary.title)")
             }
             HStack(spacing: 12) {
                 priorityButton(up: true, disabled: library.dictionaries.first?.id == dictionary.id)

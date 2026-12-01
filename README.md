@@ -43,13 +43,17 @@ Analysis works on rendered main-document text, with limits of 12,000 nodes, 120,
 
 Dictionary format references are the published [index schema](https://github.com/yomidevs/yomitan/blob/master/ext/data/schemas/dictionary-index-schema.json) and [term bank v3 schema](https://github.com/yomidevs/yomitan/blob/master/ext/data/schemas/dictionary-term-bank-v3-schema.json). The importer and fixtures were written independently.
 
-### Japanese inflected forms
+### Inflected forms and language packs
 
-Reading Mode can find dictionary forms from common Japanese verb and i-adjective inflections, including 食べなかった → 食べる, 行った → 行く, and 高くなかった → 高い. It handles common polite, negative, past and て forms, some conditionals, potential, passive and causative combinations, and ている progressives. Classes from the term bank validate each proposed dictionary form. A suru compound can also match its noun entry when the dictionary marks that entry as taking する.
+Exact lookup works by default. To enable inflected lookup, open **Profiles → Language packs**, download Japanese or English, and select it under **Inflected lookup** in the current profile. Packs contain language rules. Import dictionaries separately for definitions. An installed pack works offline, including after relaunch. Updates are checked deliberately. If an update fails, the installed version stays available. Packs can be removed from the same screen.
 
-Reimport dictionaries installed before this feature to read their inflection metadata. Exact lookup, dictionary settings, saved definitions and review dates are preserved. Entries without a supported class still support exact lookup. The search considers a bounded span in one text node and can find several valid homophones. Additional auxiliaries, dialects, and forms split across HTML elements have limited coverage.
+The selected pack applies only to enabled dictionaries for that language. Browlingo uses the dictionary’s declared term language. For dictionaries without a declaration, use **Term language** on the Dictionaries tab to assign it in the current profile. Exact matches remain available across all enabled dictionaries. A proposed lemma requires a compatible term-bank class, or compatible definition tags when the rules field is empty.
 
-Yomitan’s [public description of dictionary-form lookup](https://github.com/yomidevs/yomitan/blob/master/docs/development/language-features.md) and the term bank format describe the expected behavior and input. Browlingo’s Swift rules and synthetic examples are independent and use standard Japanese conjugation. [Japan Foundation grammar notes](https://marugoto.jpf.go.jp/assets/docs/teacher/resource/elementary2_c/elementary2_competences_teachers_notes.pdf)
+Japanese supports common verb and i-adjective forms, including 食べなかった → 食べる and 行った → 行く, plus some progressive, passive and causative chains. English supports common verbs and plurals, including went → go, running → run and children → child. Ambiguous forms can match more than one entry. Japanese tap recovery is limited to a bounded span within one text node. Entries without usable class metadata still support exact lookup.
+
+Older builds that saved Japanese class bits can reuse them after you enable the Japanese pack and assign unlabeled dictionaries. Dictionaries from builds that discarded class metadata need reimporting for inflected lookup. Existing dictionary settings, saved definitions and review schedules are retained. Pack requests contain a fixed catalog or asset path. Lookup terms and page text stay on the device.
+
+The Swift evaluator and rule assets were authored independently. [Pack format and publication](LanguagePacks/README.md) · [Yomitan’s documented lookup behavior](https://github.com/yomidevs/yomitan/blob/master/docs/development/language-features.md) · [Japan Foundation grammar notes](https://marugoto.jpf.go.jp/assets/docs/teacher/resource/elementary2_c/elementary2_competences_teachers_notes.pdf) · [Cambridge English noun forms](https://dictionary.cambridge.org/us/grammar/british-grammar/nouns-form)
 
 ## Tests
 
@@ -59,7 +63,7 @@ In Xcode, choose **Product → Test**. To reproduce CI on macOS with Xcode 26.5 
 bash Scripts/ci-ios.sh
 ```
 
-The GitHub Actions workflow runs on pushes, pull requests and manual dispatch. It builds Release, verifies the Release bundle excludes test fixtures, and runs unit and UI tests on an iPhone 17 with iOS 26.5. Tests use local fixtures to check dictionary import, link gestures, Japanese inflected lookup, saving to a deck, review and profile settings across relaunches. The `browlingo-ios` artifact includes logs, the `.xcresult` and named PNGs under `run.*/screenshots/`. The Japanese lookup screenshot is `reading-japanese-deinflection.png`. The UI tests use a Debug-only import button that calls the same importer as the Files picker.
+The GitHub Actions workflow builds Release, checks that the app bundle excludes packs and fixtures, and runs unit and UI tests on an iPhone 17 with iOS 26.5. The simulator tests use local fixtures for pack delivery and exercise Japanese and English lookups, including offline relaunch. The `browlingo-ios` artifact includes logs, the `.xcresult` and named PNGs under `run.*/screenshots/` for pack management and each lookup example. The UI tests use a Debug-only import button that calls the same importer as the Files picker.
 
 Run the reading and page analysis tests with Node:
 
