@@ -168,17 +168,182 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(ReviewRating.easy.interval(after: 365 * 86_400), 365 * 86_400)
     }
 
+    func testVersionOneLibraryKeepsDefaultDictionariesAndScheduledCards() async throws {
+        try await withLibrary { directory, library in
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try seedVersionOneLibrary(at: directory.appending(path: "library.sqlite"))
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+            let migrated = try await library.profiles()
+            XCTAssertEqual(migrated.profiles.map(\.id), [LocalLibrary.defaultLearningProfile])
+            XCTAssertEqual(migrated.active.name, "Default")
+            let original = try await library.profileDictionaries()
+            XCTAssertEqual(original.map(\.enabled), [true, true])
+            let first = try await library.lookup(["cedar"])
+            XCTAssertEqual(first.map(\.text), ["A cedar from First.", "A cedar from Second.", "A reading from First."])
+            let learning = try await library.learningOverview(now: now)
+            XCTAssertEqual(learning.selectedDeck?.name, "Previously selected")
+            XCTAssertEqual(learning.selectedDeck?.cardCount, 1)
+            XCTAssertEqual(learning.selectedDeck?.dueCount, 0)
+            XCTAssertEqual(learning.selectedDeck?.nextReview, now.addingTimeInterval(3_600))
+
+            try await library.moveDictionary(original[1].id, up: true)
+            let reordered = try await library.lookup(["cedar"])
+            XCTAssertEqual(reordered.map(\.text), ["A cedar from Second.", "A cedar from First.", "A reading from First."])
+            try await library.setDictionary(original[1].id, enabled: false)
+            let filtered = try await library.lookup(["cedar"])
+            XCTAssertEqual(filtered.map(\.text), ["A cedar from First.", "A reading from First."])
+
+            try await library.createProfile("  日本語  ")
+            let created = try await library.profiles()
+            XCTAssertEqual(created.active.name, "日本語")
+            let japanese = LocalLibrary(directory: directory, learningProfile: created.active.id)
+            let japaneseDictionaries = try await japanese.profileDictionaries()
+            XCTAssertEqual(japaneseDictionaries.map(\.enabled), [false, false])
+            let withoutDictionaries = try await japanese.lookup(["cedar"])
+            XCTAssertTrue(withoutDictionaries.isEmpty)
+            let independent = try await japanese.learningOverview(now: now)
+            XCTAssertEqual(independent.selectedDeck?.name, "General")
+            XCTAssertEqual(independent.selectedDeck?.cardCount, 0)
+            let settings = SearchSettings(engine: .google, language: .japanese)
+            try await japanese.setSearch(settings)
+            try await japanese.setDictionary(original[1].id, enabled: true)
+            let isolatedResults = try await japanese.lookup(["cedar"])
+            XCTAssertEqual(isolatedResults.map(\.text), ["A cedar from Second."])
+
+            let reopened = LocalLibrary(directory: directory)
+            let persisted = try await reopened.profiles()
+            XCTAssertEqual(persisted.active.id, created.active.id)
+            XCTAssertEqual(persisted.active.search, settings)
+            try await reopened.selectProfile(migrated.active.id)
+            let restored = try await reopened.profiles()
+            XCTAssertEqual(restored.active.search, SearchSettings(engine: .google, language: .automatic))
+            let priorities = try await reopened.profileDictionaries()
+            XCTAssertEqual(priorities.map(\.id), [original[1].id, original[0].id])
+            XCTAssertEqual(priorities.map(\.enabled), [false, true])
+            let restoredLearning = try await reopened.learningOverview(now: now)
+            XCTAssertEqual(restoredLearning.selectedDeck, learning.selectedDeck)
+        }
+    }
+
+    func testNewImportEnablesOnlyImportingProfileAndReimportKeepsChoices() async throws {
+        try await withLibrary { directory, library in
+            try await library.createProfile("Island study")
+            do {
+                try await library.createProfile("ISLAND STUDY")
+                XCTFail("Expected a duplicate profile name to be rejected.")
+            } catch ProfileError.duplicateName {}
+            let profiles = try await library.profiles()
+            let island = LocalLibrary(directory: directory, learningProfile: profiles.active.id)
+            let archive = try fixture("TestDictionary")
+            let imported = try await island.importArchive(at: archive)
+            let enabled = try await island.profileDictionaries()
+            let inactive = try await library.profileDictionaries()
+            XCTAssertEqual(enabled, [ProfileDictionary(dictionary: imported, enabled: true)])
+            XCTAssertEqual(inactive, [ProfileDictionary(dictionary: imported, enabled: false)])
+            let reimported = try await library.importArchive(at: archive)
+            XCTAssertEqual(reimported.id, imported.id)
+            let unchanged = try await library.profileDictionaries()
+            XCTAssertEqual(unchanged, inactive)
+            let noDefinition = try await library.lookup(["cedar"])
+            XCTAssertTrue(noDefinition.isEmpty)
+            let definition = try await island.lookup(["cedar"])
+            XCTAssertEqual(definition.first?.term, "cedar")
+        }
+    }
+
+    func testAddressFieldPreservesExplicitAndBareWebAddresses() throws {
+        let search = SearchSettings(engine: .naver, language: .automatic)
+        for (input, expected) in [
+            (" http://example.invalid:8080/a?q=b#c ", "http://example.invalid:8080/a?q=b#c"),
+            ("example.invalid/read?q=cedar#note", "https://example.invalid/read?q=cedar#note"),
+            ("//example.invalid/path", "https://example.invalid/path"),
+            ("[::1]:8080/read", "https://[::1]:8080/read"),
+            ("localhost:8080/read", "https://localhost:8080/read"),
+            ("intranet:8080/read", "https://intranet:8080/read"),
+        ] {
+            XCTAssertEqual(try BrowserAddress.resolve(input, search: search)?.absoluteString, expected, input)
+        }
+        XCTAssertNotNil(try BrowserAddress.resolve("https://例え.テスト/辞書", search: nil))
+        XCTAssertNil(try BrowserAddress.resolve("   ", search: search))
+        for invalid in ["file:///private/data", "javascript: alert(1)", "data:text/plain,hello", "https:",
+                        "https:80", "https://", "https://user:pass@example.invalid", "/private/file", "foo\nbar"] {
+            XCTAssertThrowsError(try BrowserAddress.resolve(invalid, search: search), invalid)
+        }
+        XCTAssertThrowsError(try BrowserAddress.resolve("cedar tree", search: nil))
+    }
+
+    func testKeywordSearchEncodesMultilingualTermsAndUsesProfileEngine() throws {
+        let query = "辞書 + 바다 & می‌روم#"
+        let examples: [(SearchSettings, String, String, String, String?)] = [
+            (SearchSettings(engine: .google, language: .japanese), "www.google.com", "/search", "q", "lang_ja"),
+            (SearchSettings(engine: .google, language: .simplifiedChinese), "www.google.com", "/search", "q", "lang_zh-CN"),
+            (SearchSettings(engine: .naver, language: .japanese), "m.search.naver.com", "/search.naver", "query", nil),
+            (SearchSettings(engine: .baidu, language: .automatic), "www.baidu.com", "/s", "wd", nil),
+        ]
+        for (search, host, path, parameter, language) in examples {
+            let url = try XCTUnwrap(BrowserAddress.resolve(query, search: search))
+            let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+            XCTAssertEqual(parts.scheme, "https")
+            XCTAssertEqual(parts.host, host)
+            XCTAssertEqual(parts.path, path)
+            XCTAssertNil(parts.fragment)
+            XCTAssertEqual(parts.queryItems?.first(where: { $0.name == parameter })?.value, query)
+            XCTAssertEqual(parts.queryItems?.first(where: { $0.name == "lr" })?.value, language)
+            XCTAssertEqual(parts.queryItems?.count, language == nil ? 1 : 2)
+            XCTAssertTrue(parts.percentEncodedQuery?.contains("%2B") == true)
+        }
+    }
+
     private func seedLegacyLibrary(at url: URL) throws {
-        var database: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(url.path, &database), SQLITE_OK)
-        let handle = try XCTUnwrap(database)
-        defer { sqlite3_close(handle) }
-        XCTAssertEqual(sqlite3_exec(handle, """
+        try seedLibrary(at: url, sql: """
             CREATE TABLE saved(
                 id INTEGER PRIMARY KEY, term TEXT NOT NULL, reading TEXT NOT NULL, text TEXT NOT NULL,
                 dictionary TEXT NOT NULL, UNIQUE(term, reading, text, dictionary)
             );
             INSERT INTO saved VALUES (7, 'cedar', 'see-der', 'An evergreen tree.', 'Legacy Fixture');
-            """, nil, nil, nil), SQLITE_OK)
+            """)
+    }
+
+    private func seedVersionOneLibrary(at url: URL) throws {
+        try seedLegacyLibrary(at: url)
+        try seedLibrary(at: url, sql: """
+            CREATE TABLE dictionaries(id INTEGER PRIMARY KEY, title TEXT NOT NULL UNIQUE, revision TEXT NOT NULL, count INTEGER NOT NULL);
+            INSERT INTO dictionaries VALUES (7, 'First Fixture', '1', 2), (9, 'Second Fixture', '1', 1);
+            CREATE TABLE definitions(
+                id INTEGER PRIMARY KEY, dictionary_id INTEGER NOT NULL REFERENCES dictionaries(id) ON DELETE CASCADE,
+                term TEXT NOT NULL, reading TEXT NOT NULL, term_key TEXT NOT NULL, reading_key TEXT NOT NULL,
+                text TEXT NOT NULL, score REAL NOT NULL
+            );
+            INSERT INTO definitions VALUES
+                (1, 7, 'cedar', '', 'cedar', '', 'A cedar from First.', 1),
+                (2, 7, 'alder', 'cedar', 'alder', 'cedar', 'A reading from First.', 10),
+                (3, 9, 'cedar', '', 'cedar', '', 'A cedar from Second.', 99);
+            CREATE TABLE learning_decks(
+                id INTEGER PRIMARY KEY, profile_key TEXT NOT NULL, name TEXT NOT NULL, name_key TEXT NOT NULL,
+                UNIQUE(profile_key, name_key)
+            );
+            CREATE TABLE learning_selection(
+                profile_key TEXT PRIMARY KEY, deck_id INTEGER NOT NULL REFERENCES learning_decks(id)
+            );
+            CREATE TABLE learning_cards(
+                deck_id INTEGER NOT NULL REFERENCES learning_decks(id) ON DELETE CASCADE,
+                word_id INTEGER NOT NULL REFERENCES saved(id) ON DELETE CASCADE,
+                due_at REAL NOT NULL, interval_seconds INTEGER NOT NULL DEFAULT 0,
+                revision INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(deck_id, word_id)
+            );
+            INSERT INTO learning_decks VALUES (1, 'default', 'General', 'general'), (2, 'default', 'Previously selected', 'previously selected');
+            INSERT INTO learning_selection VALUES ('default', 2);
+            INSERT INTO learning_cards VALUES (2, 7, 1800003600, 86400, 3);
+            PRAGMA user_version = 1;
+            """)
+    }
+
+    private func seedLibrary(at url: URL, sql: String) throws {
+        var database: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &database), SQLITE_OK)
+        let handle = try XCTUnwrap(database)
+        defer { sqlite3_close(handle) }
+        XCTAssertEqual(sqlite3_exec(handle, sql, nil, nil, nil), SQLITE_OK)
     }
 }

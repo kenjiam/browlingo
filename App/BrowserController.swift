@@ -113,17 +113,15 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         isLoading = webView.isLoading
     }
 
-    func open(_ address: String) {
-        let value = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return }
-        let address = value.contains("://") ? value : "https://" + value
-        guard let url = URL(string: address), Self.isWebURL(url) else {
-            error = "Enter an HTTP or HTTPS address."
-            return
+    func open(_ address: String, search: SearchSettings?) {
+        do {
+            guard let url = try BrowserAddress.resolve(address, search: search) else { return }
+            hasOpenedPage = true
+            error = nil
+            webView.load(URLRequest(url: url))
+        } catch {
+            self.error = error.localizedDescription
         }
-        hasOpenedPage = true
-        error = nil
-        webView.load(URLRequest(url: url))
     }
 
     nonisolated static func isWebURL(_ url: URL) -> Bool {

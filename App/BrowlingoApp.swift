@@ -21,40 +21,102 @@ struct LookupPanel {
 @MainActor
 @Observable
 final class LibraryModel {
-    let storage: LocalLibrary
-    private(set) var dictionaries: [DictionaryInfo] = []
+    private let directory: URL
+    private let catalog: LocalLibrary
+    private(set) var storage: LocalLibrary
+    private(set) var profiles: [StudyProfile] = []
+    private(set) var activeProfile: StudyProfile?
+    private(set) var dictionaries: [ProfileDictionary] = []
     private(set) var learning: LearningOverview?
     private(set) var popup: LookupPanel?
     private(set) var importing = false
     private(set) var changingDeck = false
+    private(set) var changingProfile = false
+    private(set) var updatingDictionaries = false
     var error: String?
     @ObservationIgnored private var lookupTask: Task<Void, Never>?
     @ObservationIgnored private var learningRefresh = 0
 
     init(directory: URL) {
-        storage = LocalLibrary(directory: directory)
+        self.directory = directory
+        let catalog = LocalLibrary(directory: directory)
+        self.catalog = catalog
+        storage = catalog
+    }
+
+    var profileControlsDisabled: Bool { changingProfile || importing || changingDeck || updatingDictionaries }
+
+    func start() async {
+        do {
+            try await loadProfiles()
+            await refresh()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func createProfile(_ name: String) async {
+        await changeProfile { try await catalog.createProfile(name) }
+    }
+
+    func selectProfile(_ id: String) async {
+        guard id != activeProfile?.id else { return }
+        await changeProfile { try await catalog.selectProfile(id) }
+    }
+
+    func setSearch(_ settings: SearchSettings) async {
+        guard settings != activeProfile?.search else { return }
+        let storage = storage
+        await changeProfile { try await storage.setSearch(settings) }
+    }
+
+    private func changeProfile(_ update: () async throws -> Void) async {
+        guard activeProfile != nil, !profileControlsDisabled else { return }
+        changingProfile = true
+        defer { changingProfile = false }
+        do {
+            try await update()
+            try await loadProfiles()
+            await refresh()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func loadProfiles() async throws {
+        let overview = try await catalog.profiles()
+        profiles = overview.profiles
+        let previous = activeProfile?.id ?? LocalLibrary.defaultLearningProfile
+        if previous != overview.active.id {
+            lookup(nil)
+            storage = overview.active.id == LocalLibrary.defaultLearningProfile
+                ? catalog : LocalLibrary(directory: directory, learningProfile: overview.active.id)
+            dictionaries = []
+            learning = nil
+        }
+        activeProfile = overview.active
     }
 
     func refresh() async {
+        let storage = storage
         do {
-            dictionaries = try await storage.dictionaries()
+            let current = try await storage.profileDictionaries()
+            if self.storage === storage { dictionaries = current }
         } catch { self.error = error.localizedDescription }
         await refreshLearning()
     }
 
     func refreshLearning() async {
+        guard activeProfile != nil else { return }
         learningRefresh += 1
         let request = learningRefresh
+        let storage = storage
         do {
             let current = try await storage.learningOverview()
-            if learningRefresh == request { learning = current }
+            if self.storage === storage, learningRefresh == request { learning = current }
         } catch {
-            if learningRefresh == request { self.error = error.localizedDescription }
+            if self.storage === storage, learningRefresh == request { self.error = error.localizedDescription }
         }
     }
 
     func createDeck(_ name: String) async {
-        guard !changingDeck else { return }
+        guard !changingDeck, !changingProfile else { return }
         changingDeck = true
         defer { changingDeck = false }
         do {
@@ -64,7 +126,7 @@ final class LibraryModel {
     }
 
     func selectDeck(_ id: Int64) async {
-        guard !changingDeck, id != learning?.selectedDeckID else { return }
+        guard !changingDeck, !changingProfile, id != learning?.selectedDeckID else { return }
         changingDeck = true
         defer { changingDeck = false }
         do {
@@ -74,7 +136,7 @@ final class LibraryModel {
     }
 
     func importDictionary(_ url: URL) async {
-        guard !importing else { return }
+        guard activeProfile != nil, !importing, !changingProfile, !updatingDictionaries else { return }
         importing = true
         defer { importing = false }
         do {
@@ -83,11 +145,32 @@ final class LibraryModel {
         } catch { self.error = error.localizedDescription }
     }
 
+    func setDictionary(_ id: Int64, enabled: Bool) async {
+        let storage = storage
+        await changeDictionaries { try await storage.setDictionary(id, enabled: enabled) }
+    }
+
+    func moveDictionary(_ id: Int64, up: Bool) async {
+        let storage = storage
+        await changeDictionaries { try await storage.moveDictionary(id, up: up) }
+    }
+
+    private func changeDictionaries(_ update: () async throws -> Void) async {
+        guard !changingProfile, !updatingDictionaries, !importing else { return }
+        updatingDictionaries = true
+        defer { updatingDictionaries = false }
+        do {
+            try await update()
+            dictionaries = try await storage.profileDictionaries()
+        } catch { self.error = error.localizedDescription }
+    }
+
     func lookup(_ request: LookupRequest?) {
         lookupTask?.cancel()
         popup = nil
-        guard let request else { return }
+        guard let request, !changingProfile, activeProfile != nil else { return }
         popup = LookupPanel(request: request)
+        let storage = storage
         lookupTask = Task {
             do {
                 let definitions = try await storage.lookup(request.candidates)
@@ -96,9 +179,13 @@ final class LibraryModel {
                 popup?.savedDecks = savedDecks
                 popup?.definitions = definitions
                 if definitions.isEmpty {
-                    popup?.message = dictionaries.isEmpty
-                        ? "Import a dictionary from the Dictionaries tab."
-                        : "No definition found."
+                    if dictionaries.isEmpty {
+                        popup?.message = "Import a dictionary from the Dictionaries tab."
+                    } else if !dictionaries.contains(where: \.enabled) {
+                        popup?.message = "Enable a dictionary for this profile in the Dictionaries tab."
+                    } else {
+                        popup?.message = "No definition found."
+                    }
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -113,9 +200,11 @@ final class LibraryModel {
     }
 
     func save(_ definition: Definition) async {
-        guard let deckID = learning?.selectedDeckID else { return }
+        guard !changingProfile, let deckID = learning?.selectedDeckID else { return }
+        let storage = storage
         do {
             try await storage.save(definition, to: deckID)
+            guard self.storage === storage else { return }
             if popup?.definitions?.contains(definition) == true {
                 popup?.savedDecks[definition.id, default: []].insert(deckID)
             }
@@ -126,7 +215,7 @@ final class LibraryModel {
 
 @MainActor
 private struct RootView: View {
-    private enum Section { case browser, learning, dictionaries }
+    private enum Section { case browser, learning, dictionaries, profile }
 
     @State private var browser = BrowserController()
     @State private var library: LibraryModel
@@ -157,17 +246,21 @@ private struct RootView: View {
             }
             Tab("Learning", systemImage: "bookmark", value: .learning) {
                 LearningView(library: library, isActive: section == .learning)
+                    .id(library.activeProfile?.id)
             }
             Tab("Dictionaries", systemImage: "books.vertical", value: .dictionaries) {
                 NavigationStack {
                     List {
                         if library.importing { ProgressView("Importing dictionary…") }
-                        ForEach(library.dictionaries) { dictionary in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(dictionary.title).font(.headline)
-                                Text("\(dictionary.count) entries · \(dictionary.revision)")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
+                        if let profile = library.activeProfile, !library.dictionaries.isEmpty {
+                            SwiftUI.Section {
+                                ForEach(library.dictionaries) { preference in
+                                    ProfileDictionaryRow(preference: preference, library: library)
+                                }
+                            } header: {
+                                Text("Dictionaries for \(profile.name)")
+                            } footer: {
+                                Text("Enabled dictionaries are searched from highest to lowest priority.")
                             }
                         }
                         #if DEBUG
@@ -177,7 +270,7 @@ private struct RootView: View {
                                 else { return }
                                 Task { await library.importDictionary(url) }
                             }
-                            .disabled(library.importing)
+                            .disabled(library.importing || library.changingProfile || library.activeProfile == nil)
                         }
                         #endif
                     }
@@ -191,23 +284,29 @@ private struct RootView: View {
                     .toolbar {
                         ToolbarItem(placement: .primaryAction) {
                             Button("Import ZIP", systemImage: "square.and.arrow.down") { showingImporter = true }
-                                .disabled(library.importing)
+                                .disabled(library.importing || library.changingProfile || library.updatingDictionaries || library.activeProfile == nil)
                         }
                     }
                 }
+            }
+            Tab("Profiles", systemImage: "person.crop.circle", value: .profile) {
+                ProfilesView(library: library)
             }
         }
         .onChange(of: section) { _, selection in
             if selection != .browser { browser.resetReading() }
         }
+        .onChange(of: library.activeProfile?.id) { previous, _ in
+            if previous != nil { browser.resetReading() }
+        }
         .task {
             guard !initialized else { return }
             initialized = true
             browser.onLookup = { [weak library] request in library?.lookup(request) }
+            await library.start()
             #if DEBUG
             if testSession != nil { browser.openTestPage() }
             #endif
-            await library.refresh()
         }
         .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.zip]) { result in
             switch result {
@@ -236,14 +335,15 @@ private struct BrowserView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
-                    TextField("Website address", text: $address)
-                        .keyboardType(.URL)
+                    TextField("Address or search", text: $address)
+                        .keyboardType(.webSearch)
                         .textContentType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .submitLabel(.go)
                         .focused($editingAddress)
                         .onSubmit(submitAddress)
+                        .accessibilityIdentifier("browser.address")
                         .padding(.leading, 14)
                     Button(action: browser.reloadOrStop) {
                         Image(systemName: browser.isLoading ? "xmark" : "arrow.clockwise")
@@ -272,7 +372,7 @@ private struct BrowserView: View {
                         .overlay {
                             if !browser.hasOpenedPage {
                                 ContentUnavailableView("Open a website", systemImage: "safari",
-                                                       description: Text("Enter a URL to start reading."))
+                                                       description: Text("Enter an address or search to start reading."))
                             }
                         }
                         .overlay(alignment: library.popup?.request.upperHalf == false ? .top : .bottom) {
@@ -310,7 +410,8 @@ private struct BrowserView: View {
 
     private func submitAddress() {
         editingAddress = false
-        browser.open(address)
+        let search = library.changingProfile ? nil : library.activeProfile?.search
+        browser.open(address, search: search)
     }
 
     private func lookupCard(_ popup: LookupPanel) -> some View {

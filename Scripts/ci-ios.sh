@@ -76,6 +76,8 @@ expected = {
     "learning-decks",
     "learning-review-back",
     "learning-review-front",
+    "profile-dictionary-settings",
+    "profiles-search-settings",
     "reading-dictionary-popup",
     "reading-link-destination",
 }

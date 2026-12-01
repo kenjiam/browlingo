@@ -202,6 +202,7 @@ actor LocalLibrary {
                 return sqlite3_column_int(statement, 0)
             }
             if version == 0 { try Self.migrateLearning(in: db) }
+            if version < 2 { try Self.migrateProfiles(in: db) }
             try Self.ensureLearningProfile(learningProfile, in: db)
         }
         database = db
@@ -295,6 +296,7 @@ actor LocalLibrary {
                 try Database.check(sqlite3_bind_int64(statement, 2, id))
                 try Database.check(sqlite3_step(statement), SQLITE_DONE)
             }
+            try addDictionaryToProfiles(id, in: db)
             return DictionaryInfo(id: id, title: title, revision: index.revision, count: count)
         }
     }
@@ -304,9 +306,11 @@ actor LocalLibrary {
         return try db.evaluate("""
             SELECT d.id, d.term, d.reading, d.text, b.title
             FROM definitions d JOIN dictionaries b ON d.dictionary_id = b.id
+            JOIN profile_dictionaries p ON p.dictionary_id = b.id AND p.profile_key = ?2 AND p.enabled = 1
             WHERE d.term_key = ?1 OR d.reading_key = ?1
-            ORDER BY (d.term_key = ?1) DESC, d.dictionary_id, d.score DESC, d.id LIMIT 8
+            ORDER BY (d.term_key = ?1) DESC, p.position, d.score DESC, d.id LIMIT 8
             """) { statement in
+            try Database.bind(learningProfile, to: 2, in: statement)
             var tried = Set<String>()
             for candidate in candidates.prefix(20) where candidate.utf8.count <= 512 {
                 let key = Self.key(candidate)
@@ -328,6 +332,190 @@ actor LocalLibrary {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
             .precomposedStringWithCompatibilityMapping
             .folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+    }
+}
+
+extension LocalLibrary {
+    private static func migrateProfiles(in db: Database) throws {
+        try db.execute("""
+            CREATE TABLE study_profiles(
+                id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
+                engine TEXT NOT NULL DEFAULT 'google', language TEXT NOT NULL DEFAULT 'automatic'
+            );
+            CREATE TABLE active_study_profile(
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                profile_key TEXT NOT NULL REFERENCES study_profiles(id)
+            );
+            CREATE TABLE profile_dictionaries(
+                profile_key TEXT NOT NULL REFERENCES study_profiles(id),
+                dictionary_id INTEGER NOT NULL REFERENCES dictionaries(id) ON DELETE CASCADE,
+                enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+                position INTEGER NOT NULL, PRIMARY KEY(profile_key, dictionary_id)
+            );
+            """)
+        try db.evaluate("INSERT INTO study_profiles(id, name, name_key) VALUES (?, 'Default', 'default')") { statement in
+            try Database.bind(defaultLearningProfile, to: 1, in: statement)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+        try selectProfile(defaultLearningProfile, in: db)
+        try db.evaluate("""
+            INSERT INTO profile_dictionaries(profile_key, dictionary_id, enabled, position)
+            SELECT ?, id, 1, id FROM dictionaries
+            """) { statement in
+            try Database.bind(defaultLearningProfile, to: 1, in: statement)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+        try db.execute("PRAGMA user_version = 2")
+    }
+
+    func profiles() throws -> ProfileOverview {
+        let rows = try connection().evaluate("""
+            SELECT p.id, p.name, p.engine, p.language, p.id = a.profile_key
+            FROM study_profiles p CROSS JOIN active_study_profile a ORDER BY p.rowid
+            """) { statement in
+            try Database.rows(statement) {
+                let search = SearchSettings(engine: SearchEngine(rawValue: Database.text(statement, 2)) ?? .google,
+                                            language: SearchLanguage(rawValue: Database.text(statement, 3)) ?? .automatic)
+                let profile = StudyProfile(id: Database.text(statement, 0), name: Database.text(statement, 1), search: search)
+                return (profile: profile, active: sqlite3_column_int(statement, 4) == 1)
+            }
+        }
+        guard let active = rows.first(where: { $0.active }) else { throw ProfileError.unavailable }
+        return ProfileOverview(profiles: rows.map(\.profile), active: active.profile)
+    }
+
+    func createProfile(_ name: String) throws {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 60, name.utf8.count <= 512,
+              !name.containsControlCode else { throw ProfileError.invalidName }
+        let id = UUID().uuidString
+        let db = try connection()
+        try db.transaction {
+            try db.evaluate("""
+                INSERT INTO study_profiles(id, name, name_key) VALUES (?, ?, ?)
+                ON CONFLICT(name_key) DO NOTHING RETURNING id
+                """) { statement in
+                try Database.bind(id, to: 1, in: statement)
+                try Database.bind(name, to: 2, in: statement)
+                try Database.bind(Self.key(name), to: 3, in: statement)
+                let result = sqlite3_step(statement)
+                guard result != SQLITE_DONE else { throw ProfileError.duplicateName }
+                try Database.check(result, SQLITE_ROW)
+                try Database.check(sqlite3_step(statement), SQLITE_DONE)
+            }
+            try Self.ensureLearningProfile(id, in: db)
+            try addExistingDictionaries(to: id, in: db)
+            try Self.selectProfile(id, in: db)
+        }
+    }
+
+    private func addExistingDictionaries(to id: String, in db: Database) throws {
+        try db.evaluate("""
+            INSERT INTO profile_dictionaries(profile_key, dictionary_id, enabled, position)
+            SELECT ?, id, 0, id FROM dictionaries
+            """) { statement in
+            try Database.bind(id, to: 1, in: statement)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+    }
+
+    func selectProfile(_ id: String) throws {
+        try Self.selectProfile(id, in: connection())
+    }
+
+    private static func selectProfile(_ id: String, in db: Database) throws {
+        try db.evaluate("""
+            INSERT INTO active_study_profile(singleton, profile_key)
+            SELECT 1, id FROM study_profiles WHERE id = ?
+            ON CONFLICT(singleton) DO UPDATE SET profile_key = excluded.profile_key RETURNING profile_key
+            """) { statement in
+            try Database.bind(id, to: 1, in: statement)
+            let result = sqlite3_step(statement)
+            guard result != SQLITE_DONE else { throw ProfileError.unavailable }
+            try Database.check(result, SQLITE_ROW)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+    }
+
+    func setSearch(_ settings: SearchSettings) throws {
+        try connection().evaluate("""
+            UPDATE study_profiles SET engine = ?, language = ? WHERE id = ? RETURNING id
+            """) { statement in
+            try Database.bind(settings.engine.rawValue, to: 1, in: statement)
+            try Database.bind(settings.language.rawValue, to: 2, in: statement)
+            try Database.bind(learningProfile, to: 3, in: statement)
+            let result = sqlite3_step(statement)
+            guard result != SQLITE_DONE else { throw ProfileError.unavailable }
+            try Database.check(result, SQLITE_ROW)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+    }
+
+    func profileDictionaries() throws -> [ProfileDictionary] {
+        try profileDictionaries(in: connection())
+    }
+
+    private func profileDictionaries(in db: Database) throws -> [ProfileDictionary] {
+        try db.evaluate("""
+            SELECT d.id, d.title, d.revision, d.count, p.enabled
+            FROM profile_dictionaries p JOIN dictionaries d ON d.id = p.dictionary_id
+            WHERE p.profile_key = ? ORDER BY p.position, d.id
+            """) { statement in
+            try Database.bind(learningProfile, to: 1, in: statement)
+            return try Database.rows(statement) {
+                let dictionary = DictionaryInfo(id: sqlite3_column_int64(statement, 0), title: Database.text(statement, 1),
+                                                revision: Database.text(statement, 2), count: Int(sqlite3_column_int64(statement, 3)))
+                return ProfileDictionary(dictionary: dictionary, enabled: sqlite3_column_int(statement, 4) == 1)
+            }
+        }
+    }
+
+    func setDictionary(_ id: Int64, enabled: Bool) throws {
+        try connection().evaluate("""
+            UPDATE profile_dictionaries SET enabled = ? WHERE profile_key = ? AND dictionary_id = ? RETURNING dictionary_id
+            """) { statement in
+            try Database.bind(enabled ? Int64(1) : 0, to: 1, in: statement)
+            try Database.bind(learningProfile, to: 2, in: statement)
+            try Database.bind(id, to: 3, in: statement)
+            let result = sqlite3_step(statement)
+            guard result != SQLITE_DONE else { throw ProfileError.dictionaryUnavailable }
+            try Database.check(result, SQLITE_ROW)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+    }
+
+    func moveDictionary(_ id: Int64, up: Bool) throws {
+        let db = try connection()
+        try db.transaction {
+            var order = try profileDictionaries(in: db).map(\.id)
+            guard let index = order.firstIndex(of: id) else { throw ProfileError.dictionaryUnavailable }
+            let other = index + (up ? -1 : 1)
+            guard order.indices.contains(other) else { return }
+            order.swapAt(index, other)
+            try db.evaluate("UPDATE profile_dictionaries SET position = ?1 WHERE profile_key = ?2 AND dictionary_id = ?3") { statement in
+                try Database.bind(learningProfile, to: 2, in: statement)
+                for (position, id) in order.enumerated() {
+                    try Database.bind(Int64(position), to: 1, in: statement)
+                    try Database.bind(id, to: 3, in: statement)
+                    try Database.check(sqlite3_step(statement), SQLITE_DONE)
+                    try Database.check(sqlite3_reset(statement))
+                }
+            }
+        }
+    }
+
+    private func addDictionaryToProfiles(_ id: Int64, in db: Database) throws {
+        try db.evaluate("""
+            INSERT INTO profile_dictionaries(profile_key, dictionary_id, enabled, position)
+            SELECT s.id, ?1, s.id = ?2, COALESCE(MAX(p.position) + 1, 0)
+            FROM study_profiles s LEFT JOIN profile_dictionaries p ON p.profile_key = s.id
+            GROUP BY s.id
+            ON CONFLICT(profile_key, dictionary_id) DO NOTHING
+            """) { statement in
+            try Database.bind(id, to: 1, in: statement)
+            try Database.bind(learningProfile, to: 2, in: statement)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
     }
 }
 

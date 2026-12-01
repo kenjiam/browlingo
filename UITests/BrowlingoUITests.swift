@@ -135,6 +135,77 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
+    func testProfilesPersistSearchSettingsAndDictionaryUse() {
+        let app = startApp()
+        app.tabBars.buttons["Dictionaries"].tap()
+        app.buttons["Import test dictionary"].tap()
+        let title = "Browlingo Test Dictionary"
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 5))
+        let dictionary = app.switches["dictionary.use.\(title)"]
+        XCTAssertTrue(dictionary.waitForExistence(timeout: 5))
+        XCTAssertEqual(dictionary.value as? String, "1")
+
+        app.tabBars.buttons["Profiles"].tap()
+        XCTAssertTrue(profilePicker(in: app, id: "profile.active", value: "Default").waitForExistence(timeout: 5))
+        app.buttons["profile.new"].tap()
+        let form = app.alerts["New profile"]
+        let name = form.textFields["Profile name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Island Study")
+        form.buttons["Create"].tap()
+        XCTAssertTrue(profilePicker(in: app, id: "profile.active", value: "Island Study").waitForExistence(timeout: 5))
+        chooseProfileOption(in: app, picker: "profile.results-language", option: "English")
+        XCTAssertTrue(profilePicker(in: app, id: "profile.results-language", value: "English").waitForExistence(timeout: 5))
+        chooseProfileOption(in: app, picker: "profile.search-engine", option: "Naver")
+        XCTAssertTrue(profilePicker(in: app, id: "profile.search-engine", value: "Naver").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Provider default"].exists)
+        chooseProfileOption(in: app, picker: "profile.search-engine", option: "Google")
+        XCTAssertTrue(profilePicker(in: app, id: "profile.results-language", value: "English").waitForExistence(timeout: 5))
+        attach("profiles-search-settings")
+
+        app.tabBars.buttons["Dictionaries"].tap()
+        XCTAssertTrue(dictionary.waitForExistence(timeout: 5))
+        XCTAssertEqual(dictionary.value as? String, "0")
+        attach("profile-dictionary-settings")
+        dictionary.tap()
+        let enabledDictionary = app.switches.matching(NSPredicate(
+            format: "identifier == %@ AND value == %@", "dictionary.use.\(title)", "1"
+        )).firstMatch
+        XCTAssertTrue(enabledDictionary.waitForExistence(timeout: 5))
+
+        app.terminate()
+        let relaunched = startApp()
+        relaunched.tabBars.buttons["Profiles"].tap()
+        XCTAssertTrue(profilePicker(in: relaunched, id: "profile.active", value: "Island Study").waitForExistence(timeout: 5))
+        XCTAssertTrue(profilePicker(in: relaunched, id: "profile.results-language", value: "English").exists)
+        chooseProfileOption(in: relaunched, picker: "profile.active", option: "Default")
+        XCTAssertTrue(profilePicker(in: relaunched, id: "profile.results-language", value: "Automatic").waitForExistence(timeout: 5))
+        chooseProfileOption(in: relaunched, picker: "profile.active", option: "Island Study")
+        XCTAssertTrue(profilePicker(in: relaunched, id: "profile.results-language", value: "English").waitForExistence(timeout: 5))
+        relaunched.tabBars.buttons["Dictionaries"].tap()
+        let restored = relaunched.switches["dictionary.use.\(title)"]
+        XCTAssertTrue(restored.waitForExistence(timeout: 5))
+        XCTAssertEqual(restored.value as? String, "1")
+    }
+
+    @MainActor
+    private func profilePicker(in app: XCUIApplication, id: String, value: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier == %@ AND enabled == true AND (value == %@ OR label CONTAINS %@)",
+                                         id, value, value)).firstMatch
+    }
+
+    @MainActor
+    private func chooseProfileOption(in app: XCUIApplication, picker: String, option: String) {
+        let button = app.buttons.matching(NSPredicate(format: "identifier == %@ AND enabled == true", picker)).firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        button.tap()
+        let item = app.buttons[option].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.tap()
+    }
+
+    @MainActor
     private func lookupCard(in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", "lookup.card")).firstMatch
     }

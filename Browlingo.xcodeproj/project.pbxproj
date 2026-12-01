@@ -58,6 +58,18 @@
 			path = LearningView.swift;
 			sourceTree = "<group>";
 		};
+		000000000000000000000044 /* StudyProfile.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = StudyProfile.swift;
+			sourceTree = "<group>";
+		};
+		000000000000000000000045 /* ProfilesView.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ProfilesView.swift;
+			sourceTree = "<group>";
+		};
 		00000000000000000000000C /* App */ = {
 			isa = PBXGroup;
 			children = (
@@ -70,6 +82,8 @@
 				00000000000000000000000A,
 				00000000000000000000000B,
 				000000000000000000000042,
+				000000000000000000000044,
+				000000000000000000000045,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -218,6 +232,14 @@
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000042;
 		};
+		000000000000000000000046 /* StudyProfile.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000044;
+		};
+		000000000000000000000047 /* ProfilesView.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000045;
+		};
 		000000000000000000000022 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -228,6 +250,8 @@
 				000000000000000000000020,
 				000000000000000000000021,
 				000000000000000000000043,
+				000000000000000000000046,
+				000000000000000000000047,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
