@@ -12,15 +12,24 @@ function reader() {
   let currentText;
   let currentOffset = 0;
   const messages = [];
+  const activations = [];
 
   class Element {
     constructor(selector = "") { this.selector = selector; }
     matches(selectors) { return selectors.split(", ").includes(this.selector); }
     contains(node) { return this === node || node.target === this; }
     getAttribute() { return null; }
+    dispatchEvent(event) {
+      const { prevented } = dispatch(event.type, this, this.textContent ?? "", 0, event);
+      if (!prevented) activations.push({ target: this, event });
+      return !prevented;
+    }
   }
   const plainText = new Element();
   class Stylesheet { replaceSync() {} }
+  class MouseEvent {
+    constructor(type, options) { Object.assign(this, { type, isTrusted: false }, options); }
+  }
   const document = {
     adoptedStyleSheets: [],
     caretRangeFromPoint() { return { startContainer: currentText, startOffset: currentOffset }; },
@@ -46,8 +55,7 @@ function reader() {
     },
   };
   const context = vm.createContext({
-    window, document, Element, Node: { TEXT_NODE: 3 }, CSSStyleSheet: Stylesheet,
-    performance: { now: () => clock },
+    window, document, Element, MouseEvent, Node: { TEXT_NODE: 3 }, CSSStyleSheet: Stylesheet,
   });
   vm.runInContext(source, context);
   function dispatch(type, target, text, offset, props = {}) {
@@ -81,18 +89,25 @@ function reader() {
     anchor.textContent = textContent;
     return anchor;
   }
-  return { click, touch, link, plainText, Element, setTime: ms => { clock = ms; },
-    setMode: context.browlingoSetReading, messages, document };
+  function tap(anchor, offset = 1, props) {
+    touch("pointerdown", anchor, anchor.textContent, offset, props);
+    return touch("pointerup", anchor, anchor.textContent, offset, props);
+  }
+  return { click, touch, tap, link, plainText, Element, setTime: ms => { clock = ms; },
+    setMode: context.browlingoSetReading, activations, messages, document };
 }
 
 test("Browsing Mode preserves the original link event", () => {
   const browser = reader();
   const anchor = browser.link("Find cedar here");
-  assert.equal(browser.click(anchor, anchor.textContent, 6).prevented, undefined);
+  browser.tap(anchor, 6);
+  browser.tap(anchor, 6);
+  assert.equal(browser.click(anchor, anchor.textContent, 6, { pointerType: "touch" }).prevented, undefined);
   assert.deepEqual(browser.messages, []);
+  assert.deepEqual(browser.activations, []);
 });
 
-test("Reading Mode looks up the tapped word and only releases a quick second tap on the same link", () => {
+test("Reading Mode looks up the word on the first mouse click and releases the second click on the same link", () => {
   const browser = reader();
   const first = browser.link("Find cedar here");
   const sameLabelDifferentLink = browser.link(first.textContent);
@@ -219,17 +234,97 @@ test("Touch tracking leaves interactive page elements and consumed gestures alon
   assert.deepEqual(browser.messages, []);
 });
 
-test("A touch on a link still lets native clicks handle Reading Mode navigation", () => {
+test("Two short touches activate the same link once even if WebKit omits compatibility clicks", () => {
+  for (const clicks of [[false, false], [false, true], [true, false], [true, true]]) {
+    const browser = reader();
+    const anchor = browser.link("Find cedar here");
+    browser.setMode(true, 1);
+    for (const [index, producesClick] of clicks.entries()) {
+      const up = browser.tap(anchor, 6);
+      assert.equal(up.prevented, undefined);
+      assert.equal(up.stopped, undefined);
+      assert.equal(browser.activations.length, index);
+      if (producesClick) {
+        // WebKit can retarget a touch's mouse click to another point on the anchor.
+        const click = browser.click(anchor, anchor.textContent, 2, { pointerType: "mouse" });
+        assert.equal(click.prevented, true);
+        assert.equal(click.stopped, true);
+      }
+      browser.setTime(100);
+    }
+    assert.deepEqual(browser.messages.map(message => message.kind), ["lookup", "dismiss"]);
+    assert.deepEqual(browser.messages[0].candidates, ["cedar"]);
+    assert.equal(browser.activations[0].target, anchor);
+    assert.equal(browser.activations[0].event.type, "click");
+    assert.equal(browser.activations[0].event.bubbles, true);
+  }
+});
+
+test("Touch navigation requires the same anchor within the double-tap window", () => {
+  const browser = reader();
+  const first = browser.link("cedar");
+  const second = browser.link("cedar");
+  browser.setMode(true, 1);
+  browser.tap(first);
+  browser.setTime(100);
+  browser.tap(second);
+  browser.setTime(700);
+  browser.tap(second);
+  assert.deepEqual(browser.activations, []);
+  assert.deepEqual(browser.messages.map(message => message.kind), ["lookup", "lookup", "lookup"]);
+  browser.setTime(850);
+  browser.tap(second);
+  assert.equal(browser.activations[0].target, second);
+});
+
+test("A scroll, long press, or second finger on a link cannot finish a pair of taps", () => {
+  for (const interruption of ["scroll", "pointermove", "pointercancel", "contextmenu", "long press", "second finger"]) {
+    const browser = reader();
+    const anchor = browser.link("cedar");
+    browser.setMode(true, 1);
+    browser.tap(anchor);
+    browser.setTime(100);
+    browser.touch("pointerdown", anchor, "cedar", 1);
+    if (interruption === "long press") {
+      browser.setTime(490);
+    } else if (interruption === "second finger") {
+      browser.touch("pointerdown", anchor, "cedar", 1, { pointerId: 2, isPrimary: false });
+      browser.touch("pointerup", anchor, "cedar", 1, { pointerId: 2, isPrimary: false });
+    } else {
+      browser.touch(interruption, anchor, "cedar", interruption === "pointermove" ? 3 : 1);
+    }
+    browser.touch("pointerup", anchor, "cedar", 1);
+    const compatibilityClick = browser.click(anchor, "cedar", 1, { pointerType: "touch" });
+    assert.equal(compatibilityClick.prevented, true, interruption);
+    assert.deepEqual(browser.activations, [], interruption);
+    assert.equal(browser.messages.length, 1, interruption);
+    browser.tap(anchor);
+    assert.deepEqual(browser.activations, [], interruption);
+    assert.equal(browser.messages.length, 2, interruption);
+  }
+});
+
+test("Modified link interactions keep ordinary event handling", () => {
   const browser = reader();
   const anchor = browser.link("cedar");
   browser.setMode(true, 1);
-  for (const expected of [true, undefined]) {
-    browser.touch("pointerdown", anchor, "cedar");
-    browser.touch("pointerup", anchor, "cedar");
-    const beforeClick = browser.messages.length;
-    assert.equal(browser.click(anchor, "cedar", 2, { pointerType: "touch" }).prevented, expected);
-    assert.equal(browser.messages.length, beforeClick + 1);
-    browser.setTime(100);
+  for (const key of ["altKey", "ctrlKey", "metaKey", "shiftKey"]) {
+    const props = { [key]: true };
+    browser.tap(anchor, 1, props);
+    assert.equal(browser.click(anchor, "cedar", 1, { ...props, pointerType: "touch" }).prevented, undefined);
+    assert.equal(browser.click(anchor, "cedar", 1, { ...props, pointerType: "mouse" }).prevented, undefined);
   }
-  assert.deepEqual(browser.messages.map(message => message.kind), ["lookup", "dismiss"]);
+  assert.deepEqual(browser.messages, []);
+  assert.deepEqual(browser.activations, []);
+});
+
+test("A mouse click cannot be the second tap of a touch pair", () => {
+  const browser = reader();
+  const anchor = browser.link("cedar");
+  browser.setMode(true, 1);
+  browser.tap(anchor);
+  browser.touch("pointerdown", anchor, "cedar", 1, { pointerType: "mouse" });
+  assert.equal(browser.click(anchor, "cedar", 1, { pointerType: "mouse" }).prevented, true);
+  assert.deepEqual(browser.activations, []);
+  assert.deepEqual(browser.messages.map(message => message.kind), ["lookup", "lookup"]);
 });

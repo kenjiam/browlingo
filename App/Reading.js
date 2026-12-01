@@ -20,8 +20,7 @@
   const segmentation = new Intl.Segmenter(undefined, { granularity: "word" });
   let reading = false;
   let revision = 0;
-  let previousLink = null;
-  let previousTime = 0;
+  let pendingLinkTap = null;
   let touchStyles;
   let touchTap = null;
   let recentTouchEnd = null;
@@ -34,7 +33,7 @@
     if (nextRevision < revision) return;
     reading = enabled;
     revision = nextRevision;
-    previousLink = null;
+    pendingLinkTap = null;
     touchPointers.clear();
     touchTap = null;
     recentTouchEnd = null;
@@ -122,17 +121,19 @@
     if (!reading || !event.isTrusted) return;
     if (event.pointerType !== "touch") {
       recentTouchEnd = null;
+      if (pendingLinkTap?.source === "touch") pendingLinkTap = null;
       return;
     }
 
     touchPointers.add(event.pointerId);
+    const previous = pendingLinkTap;
+    pendingLinkTap = null;
+    touchTap = null;
     const elements = elementsOf(event);
     const link = elements.find(element => element.matches(linkSelector));
-    if (link !== previousLink || touchPointers.size > 1) previousLink = null;
-    touchTap = null;
     if (!event.isPrimary || touchPointers.size !== 1 || event.button !== 0 || isModified(event) ||
-        link || !elements[0] || elements.some(isControl)) return;
-    touchTap = { target: elements[0], x: event.clientX, y: event.clientY, time: event.timeStamp };
+        !elements[0] || elements.some(link ? isEditor : isControl)) return;
+    touchTap = { target: elements[0], link, previous, x: event.clientX, y: event.clientY, time: event.timeStamp };
   }, passiveCapture);
 
   window.addEventListener("pointermove", event => {
@@ -144,44 +145,62 @@
     if (!reading || !event.isTrusted || event.pointerType !== "touch" || !touchPointers.delete(event.pointerId)) return;
     const elements = elementsOf(event);
     const target = elements[0];
-    recentTouchEnd = { target, x: event.clientX, y: event.clientY, time: event.timeStamp };
+    const link = elements.find(element => element.matches(linkSelector));
+    recentTouchEnd = { target, link, x: event.clientX, y: event.clientY, time: event.timeStamp };
     const start = touchTap;
     touchTap = null;
-    if (event.type === "pointercancel") {
-      previousLink = null;
-      return;
-    }
-    if (!start || !event.isPrimary || touchPointers.size ||
-        isModified(event) || target !== start.target || event.timeStamp - start.time > tapDuration ||
-        distance(event, start) > tapSlop ||
-        elements.some(element => element.matches(linkSelector) || isControl(element))) return;
-    eligibleTouchEnds.set(event, target);
+    if (event.type !== "pointerup" || !start || !event.isPrimary || touchPointers.size ||
+        isModified(event) || target !== start.target || link !== start.link ||
+        event.timeStamp - start.time > tapDuration || distance(event, start) > tapSlop ||
+        elements.some(link ? isEditor : isControl)) return;
+    eligibleTouchEnds.set(event, start);
   }
 
   window.addEventListener("pointerup", finishTouch, passiveCapture);
   window.addEventListener("pointercancel", finishTouch, passiveCapture);
-  // Finish tracking in capture, but let the page handle the gesture before looking up a word.
+  // Finish tracking in capture, but let the page handle the pointer event first.
   window.addEventListener("pointerup", event => {
-    const target = eligibleTouchEnds.get(event);
-    if (eligibleTouchEnds.delete(event) && reading && !event.defaultPrevented) {
-      reportLookup(event, target, null);
+    const tap = eligibleTouchEnds.get(event);
+    if (!eligibleTouchEnds.delete(event) || !reading || event.defaultPrevented) return;
+    if (tap.link && completesLinkTap(tap.link, event.timeStamp, "touch", tap.previous)) {
+      // iOS WebKit can omit one or both compatibility clicks during a double tap.
+      // Dispatch a single activation on the original target so the link and page handlers run.
+      tap.target.dispatchEvent(new MouseEvent("click", {
+        bubbles: true, cancelable: true, composed: true, view: window, detail: 1,
+        clientX: event.clientX, clientY: event.clientY,
+      }));
+    } else {
+      reportLookup(event, tap.target, tap.link);
     }
   }, { passive: true });
 
   function interruptTouch(event) {
     if (!reading || !event.isTrusted) return;
     touchTap = null;
-    previousLink = null;
+    pendingLinkTap = null;
   }
   window.addEventListener("scroll", interruptTouch, passiveCapture);
   window.addEventListener("contextmenu", interruptTouch, passiveCapture);
 
-  function followsTouch(event, target) {
+  function followsTouch(event, target, link) {
     if (event.pointerType === "touch" || event.sourceCapabilities?.firesTouchEvents) return true;
-    // Some WebKit click events do not identify their touch source.
-    if (!recentTouchEnd?.target || event.detail === 0 || event.timeStamp - recentTouchEnd.time > compatibilityWindow ||
-        distance(event, recentTouchEnd) > 2) return false;
-    return recentTouchEnd.target.contains(target) || target.contains(recentTouchEnd.target);
+    // WebKit can report a touch compatibility click as a mouse event, adjusted to its link.
+    if (!recentTouchEnd?.target || event.detail === 0 || event.timeStamp - recentTouchEnd.time > compatibilityWindow) {
+      return false;
+    }
+    if (link) return link === recentTouchEnd.link;
+    return distance(event, recentTouchEnd) <= 2 &&
+      (recentTouchEnd.target.contains(target) || target.contains(recentTouchEnd.target));
+  }
+
+  function completesLinkTap(link, time, source, previous) {
+    if (previous?.link === link && previous.source === source && time - previous.time <= doubleTapInterval) {
+      pendingLinkTap = null;
+      send({ kind: "dismiss" });
+      return true;
+    }
+    pendingLinkTap = { link, time, source };
+    return false;
   }
 
   window.addEventListener("click", event => {
@@ -190,33 +209,31 @@
     const elements = elementsOf(event);
     const target = elements[0];
     if (!target || elements.some(isEditor)) {
-      previousLink = null;
+      pendingLinkTap = null;
       send({ kind: "dismiss" });
       return;
     }
 
     const link = elements.find(element => element.matches(linkSelector));
-    if (!link) {
-      previousLink = null;
-      if (followsTouch(event, target)) return;
+    if (followsTouch(event, target, link)) {
+      if (link) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+      return;
+    }
+
+    if (link) {
+      if (completesLinkTap(link, event.timeStamp, "click", pendingLinkTap)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    } else {
+      pendingLinkTap = null;
       if (elements.some(isControl)) {
         send({ kind: "dismiss" });
         return;
       }
     }
-    if (link && link === previousLink && performance.now() - previousTime <= doubleTapInterval) {
-      previousLink = null;
-      send({ kind: "dismiss" });
-      return; // The original event reaches the page and WebKit on the second tap.
-    }
-
-    previousLink = link;
-    previousTime = performance.now();
-    if (link) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }
-
     reportLookup(event, target, link);
   }, { capture: true, passive: false });
 })();
