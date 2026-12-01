@@ -2,8 +2,8 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-artifacts="$PWD/Artifacts"
-mkdir -p "$artifacts"
+mkdir -p "$PWD/Artifacts"
+artifacts="$(mktemp -d "$PWD/Artifacts/run.XXXXXX")"
 exec > >(tee "$artifacts/runner.log") 2>&1
 
 xcodebuild -version
@@ -44,7 +44,55 @@ for fixture in TestPage.html TestDestination.html TestDictionary.zip MalformedDi
 done
 
 result="$artifacts/Browlingo.xcresult"
-if [[ -e "$result" ]]; then
-    result="$(mktemp -d "$artifacts/run.XXXXXX")/Browlingo.xcresult"
+test_status=0
+xcodebuild "${common[@]}" -parallel-testing-enabled NO -resultBundlePath "$result" test 2>&1 | tee "$artifacts/test.log" || test_status=$?
+
+attachments="$artifacts/attachments"
+export_status=0
+if [[ -d "$result" ]]; then
+    mkdir -p "$attachments"
+    xcrun xcresulttool export attachments --path "$result" --output-path "$attachments" || export_status=$?
 fi
-xcodebuild "${common[@]}" -parallel-testing-enabled NO -resultBundlePath "$result" test 2>&1 | tee "$artifacts/test.log"
+(( test_status == 0 )) || exit "$test_status"
+(( export_status == 0 )) || exit "$export_status"
+
+python3 - "$attachments" <<'PY'
+import json
+import re
+import shutil
+import sys
+from pathlib import Path
+
+attachments = Path(sys.argv[1])
+manifest = attachments / "manifest.json"
+if not manifest.is_file():
+    sys.exit("Missing xcresult attachment manifest.")
+
+expected = {
+    "browsing-link-destination",
+    "learning-after-relaunch",
+    "reading-dictionary-popup",
+    "reading-link-destination",
+}
+screenshots = attachments.parent / "screenshots"
+screenshots.mkdir()
+found = set()
+for group in json.loads(manifest.read_text(encoding="utf-8")):
+    for attachment in group.get("attachments", []):
+        name = attachment.get("suggestedHumanReadableName") or ""
+        scene = re.split(r"[._\s]", name, maxsplit=1)[0]
+        if scene not in expected:
+            continue
+        source = attachments / attachment["exportedFileName"]
+        if not source.is_file():
+            sys.exit(f"Missing exported screenshot for {scene}: {source.name}")
+        with source.open("rb") as image:
+            if image.read(8) != b"\x89PNG\r\n\x1a\n":
+                sys.exit(f"Invalid PNG screenshot for {scene}: {source.name}")
+        shutil.copyfile(source, screenshots / f"{scene}.png")
+        found.add(scene)
+
+if missing := expected - found:
+    sys.exit("Missing required PNG screenshots: " + ", ".join(sorted(missing)))
+print(f"Verified {len(found)} named PNG screenshots in {screenshots}")
+PY
