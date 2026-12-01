@@ -297,7 +297,7 @@ private struct BrowserView: View {
                 Text(popup.definitions?.first?.term ?? popup.request.candidates[0])
                     .font(.headline)
                     .lineLimit(2)
-                    .accessibilityIdentifier("lookup.term")
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Close definition", systemImage: "xmark", action: browser.resetReading)
                     .labelStyle(.iconOnly)
@@ -337,6 +337,8 @@ private struct BrowserView: View {
         .padding(14)
         .frame(maxWidth: 520, alignment: .leading)
         .glassEffect(in: .rect(cornerRadius: 24))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Dictionary lookup")
         .accessibilityIdentifier("lookup.card")
     }
 }

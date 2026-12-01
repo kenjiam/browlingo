@@ -28,30 +28,36 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertEqual(mode.label, "Reading Mode")
 
         let link = app.webViews.links["Find cedar here"]
+        let popup = lookupCard(in: app)
         XCTAssertTrue(link.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["lookup.term"].exists)
+        XCTAssertFalse(popup.exists)
         attach("browser-reading-page")
         link.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50)).tap()
-        let definition = text(in: app, containing: "An evergreen tree.")
+        XCTAssertTrue(popup.waitForExistence(timeout: 5))
+        let definition = text(in: popup, containing: "An evergreen tree.")
         XCTAssertTrue(definition.waitForExistence(timeout: 5))
-        XCTAssertEqual(app.staticTexts["lookup.term"].label, "cedar")
+        XCTAssertTrue(popup.staticTexts["cedar"].exists)
         XCTAssertTrue(app.webViews.staticTexts["Reading fixture"].exists)
         XCTAssertFalse(app.webViews.staticTexts["Linked destination"].exists)
         attach("reading-dictionary-popup")
 
-        app.buttons["Save word"].tap()
-        XCTAssertTrue(app.buttons["Saved"].waitForExistence(timeout: 5))
-        app.buttons["Close definition"].tap()
+        popup.buttons["Save word"].tap()
+        XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
+        popup.buttons["Close definition"].tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
 
         let word = app.webViews.staticTexts["harbor"]
         XCTAssertTrue(word.waitForExistence(timeout: 5))
         word.tap()
-        XCTAssertTrue(text(in: app, containing: "A sheltered place for boats.").waitForExistence(timeout: 5))
-        app.buttons["Close definition"].tap()
+        XCTAssertTrue(popup.waitForExistence(timeout: 5))
+        XCTAssertTrue(text(in: popup, containing: "A sheltered place for boats.").waitForExistence(timeout: 5))
+        XCTAssertTrue(popup.staticTexts["harbor"].exists)
+        popup.buttons["Close definition"].tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
 
         link.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50)).doubleTap()
         XCTAssertTrue(app.webViews.staticTexts["Linked destination"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["lookup.term"].exists)
+        XCTAssertFalse(popup.exists)
         attach("reading-link-destination")
 
         app.terminate()
@@ -72,13 +78,18 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertEqual(app.buttons["browser.mode"].label, "Browsing Mode")
         link.tap()
         XCTAssertTrue(app.webViews.staticTexts["Linked destination"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["lookup.term"].exists)
+        XCTAssertFalse(lookupCard(in: app).exists)
         attach("browsing-link-destination")
     }
 
     @MainActor
-    private func text(in app: XCUIApplication, containing value: String) -> XCUIElement {
-        app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", value)).firstMatch
+    private func lookupCard(in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", "lookup.card")).firstMatch
+    }
+
+    @MainActor
+    private func text(in element: XCUIElement, containing value: String) -> XCUIElement {
+        element.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", value)).firstMatch
     }
 
     @MainActor
