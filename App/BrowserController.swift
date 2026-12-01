@@ -53,7 +53,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
         let messages = ReadingMessages()
         messages.browser = self
-        webView.configuration.userContentController.addScriptMessageHandler(messages, contentWorld: world, name: "browlingo")
+        webView.configuration.userContentController.add(messages, contentWorld: world, name: "browlingo")
         updateUserScript()
         webView.navigationDelegate = self
         webView.uiDelegate = self

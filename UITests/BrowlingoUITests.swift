@@ -19,6 +19,7 @@ final class BrowlingoUITests: XCTestCase {
         app.tabBars.buttons["Dictionaries"].tap()
         app.buttons["Import test dictionary"].tap()
         XCTAssertTrue(app.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 10))
+        attach("dictionaries-after-import")
         app.tabBars.buttons["Browser"].tap()
 
         let mode = app.buttons["browser.mode"]
@@ -28,6 +29,8 @@ final class BrowlingoUITests: XCTestCase {
 
         let link = app.webViews.links["Find cedar here"]
         XCTAssertTrue(link.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["lookup.term"].exists)
+        attach("browser-reading-page")
         link.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50)).tap()
         let definition = text(in: app, containing: "An evergreen tree.")
         XCTAssertTrue(definition.waitForExistence(timeout: 5))

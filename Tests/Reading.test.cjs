@@ -7,17 +7,19 @@ const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "..", "App", "Reading.js"), "utf8");
 
 function reader() {
-  let onClick;
+  const listeners = new Map();
   let clock = 0;
   let currentText;
   let currentOffset = 0;
   const messages = [];
 
   class Element {
-    constructor(link = null) { this.link = link; }
-    closest(selector) { return selector.includes("a[href]") ? this.link : null; }
+    constructor(selector = "") { this.selector = selector; }
+    matches(selectors) { return selectors.split(", ").includes(this.selector); }
+    contains(node) { return this === node || node.target === this; }
     getAttribute() { return null; }
   }
+  const plainText = new Element();
   class Stylesheet { replaceSync() {} }
   const document = {
     adoptedStyleSheets: [],
@@ -37,9 +39,10 @@ function reader() {
       browlingo: { postMessage: data => messages.push(JSON.parse(JSON.stringify(data))) },
     } },
     addEventListener(name, callback, options) {
-      assert.equal(name, "click");
-      assert.equal(options.capture, true);
-      onClick = callback;
+      if (name.startsWith("pointer")) assert.equal(options.passive, true);
+      const callbacks = listeners.get(name) ?? [];
+      callbacks.push({ callback, capture: Boolean(options.capture) });
+      listeners.set(name, callbacks);
     },
   };
   const context = vm.createContext({
@@ -47,23 +50,39 @@ function reader() {
     performance: { now: () => clock },
   });
   vm.runInContext(source, context);
-  function click(link, text, offset, props = {}) {
-    currentText = { nodeType: 3, data: text, link };
+  function dispatch(type, target, text, offset, props = {}) {
+    currentText = { nodeType: 3, data: text, target };
     currentOffset = offset;
+    const pointer = type.startsWith("pointer");
     const event = {
-      button: 0, isTrusted: true, detail: 1, clientX: offset * 10 + 5, clientY: 10,
-      composedPath: () => [new Element(link)],
-      preventDefault() { this.prevented = true; },
+      type, timeStamp: clock, button: 0, isTrusted: true, detail: pointer ? 0 : 1,
+      pointerType: pointer ? "touch" : undefined, pointerId: 1, isPrimary: true,
+      clientX: offset * 10 + 5, clientY: 10,
+      composedPath: () => [target],
+      preventDefault() { this.defaultPrevented = this.prevented = true; },
       stopImmediatePropagation() { this.stopped = true; },
       ...props,
     };
-    onClick(event);
+    const callbacks = listeners.get(type) ?? [];
+    for (const { callback } of callbacks.filter(entry => entry.capture)) callback(event);
+    if (!event.stopped && !event.stoppedByPage) {
+      for (const { callback } of callbacks.filter(entry => !entry.capture)) callback(event);
+    }
     return event;
   }
-  function link(textContent) {
-    return { textContent, getAttribute: () => null, contains(node) { return node.link === this; } };
+  function click(target, text, offset, props) {
+    return dispatch("click", target ?? plainText, text, offset, props);
   }
-  return { click, link, setTime: ms => { clock = ms; }, setMode: context.browlingoSetReading, messages, document };
+  function touch(type, target = plainText, text = "harbor", offset = 2, props) {
+    return dispatch(type, target, text, offset, props);
+  }
+  function link(textContent) {
+    const anchor = new Element("a[href]");
+    anchor.textContent = textContent;
+    return anchor;
+  }
+  return { click, touch, link, plainText, Element, setTime: ms => { clock = ms; },
+    setMode: context.browlingoSetReading, messages, document };
 }
 
 test("Browsing Mode preserves the original link event", () => {
@@ -116,4 +135,101 @@ test("Mode revision resets the tap and removes the Reading Mode stylesheet", () 
   assert.equal(browser.click(anchor, "cedar", 1, { isTrusted: false }).prevented, undefined);
   assert.equal(browser.click(anchor, "cedar", 1).prevented, true);
   assert.equal(browser.messages.at(-1).revision, 4);
+});
+
+test("A short touch on plain text looks it up with or without a compatibility click", () => {
+  const browser = reader();
+  browser.touch("pointerdown");
+  browser.touch("pointerup");
+  assert.deepEqual(browser.messages, []);
+
+  browser.setMode(true, 1);
+  const anchor = browser.link("cedar");
+  assert.equal(browser.click(anchor, "cedar", 1).prevented, true);
+  browser.touch("pointerdown");
+  browser.setTime(75);
+  const up = browser.touch("pointerup");
+  assert.equal(up.prevented, undefined);
+  assert.equal(up.stopped, undefined);
+  assert.deepEqual(browser.messages.at(-1).candidates, ["harbor"]);
+
+  const count = browser.messages.length;
+  for (const properties of [{ pointerType: "touch" }, {}]) {
+    const compatibilityClick = browser.click(null, "harbor", 2, properties);
+    assert.equal(compatibilityClick.prevented, undefined);
+    assert.equal(compatibilityClick.stopped, undefined);
+    assert.equal(browser.messages.length, count);
+  }
+
+  browser.touch("pointerdown", browser.plainText, "harbor", 2, { pointerType: "mouse" });
+  browser.click(null, "harbor", 2, { pointerType: "mouse" });
+  assert.equal(browser.messages.length, count + 1);
+  assert.equal(browser.click(anchor, "cedar", 1).prevented, true);
+});
+
+test("Dragging, scrolling, a context menu, or canceling a touch does not look up text", () => {
+  for (const interrupt of ["pointermove", "scroll", "contextmenu", "pointercancel"]) {
+    const browser = reader();
+    browser.setMode(true, 1);
+    browser.touch("pointerdown");
+    browser.setTime(25);
+    browser.touch(interrupt, browser.plainText, "harbor", interrupt === "pointermove" ? 4 : 2);
+    browser.setTime(50);
+    browser.touch("pointerup");
+    browser.click(null, "harbor", 2);
+    assert.deepEqual(browser.messages, [], interrupt);
+  }
+});
+
+test("Long presses and multi-finger gestures do not look up text", () => {
+  const browser = reader();
+  browser.setMode(true, 1);
+  browser.touch("pointerdown");
+  browser.setTime(600);
+  browser.touch("pointerup");
+  browser.click(null, "harbor", 2);
+  assert.deepEqual(browser.messages, []);
+
+  browser.touch("pointerdown");
+  browser.touch("pointerdown", browser.plainText, "harbor", 3, { pointerId: 2, isPrimary: false });
+  browser.touch("pointerup", browser.plainText, "harbor", 3, { pointerId: 2, isPrimary: false });
+  browser.touch("pointerup");
+  assert.deepEqual(browser.messages, []);
+  browser.touch("pointerdown");
+  browser.touch("pointerup");
+  assert.deepEqual(browser.messages.at(-1).candidates, ["harbor"]);
+});
+
+test("Touch tracking leaves interactive page elements and consumed gestures alone", () => {
+  const browser = reader();
+  browser.setMode(true, 1);
+  for (const selector of ["button", "summary", '[role~="button"]', "[onclick]"]) {
+    const control = new browser.Element(selector);
+    browser.touch("pointerdown", control);
+    const up = browser.touch("pointerup", control);
+    assert.equal(up.prevented, undefined);
+    assert.equal(up.stopped, undefined);
+    assert.equal(browser.click(control, "harbor", 2).prevented, undefined);
+  }
+  for (const props of [{ defaultPrevented: true }, { stoppedByPage: true }]) {
+    browser.touch("pointerdown");
+    browser.touch("pointerup", browser.plainText, "harbor", 2, props);
+    browser.click(null, "harbor", 2);
+  }
+  assert.deepEqual(browser.messages, []);
+});
+
+test("A touch on a link still lets native clicks handle Reading Mode navigation", () => {
+  const browser = reader();
+  const anchor = browser.link("cedar");
+  browser.setMode(true, 1);
+  for (const expected of [true, undefined]) {
+    browser.touch("pointerdown", anchor, "cedar");
+    browser.touch("pointerup", anchor, "cedar");
+    const beforeClick = browser.messages.length;
+    assert.equal(browser.click(anchor, "cedar", 2, { pointerType: "touch" }).prevented, expected);
+    assert.equal(browser.messages.length, beforeClick + 1);
+    browser.setTime(100);
+  }
+  assert.deepEqual(browser.messages.map(message => message.kind), ["lookup", "dismiss"]);
 });

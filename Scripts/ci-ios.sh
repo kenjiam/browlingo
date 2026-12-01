@@ -69,7 +69,9 @@ if not manifest.is_file():
     sys.exit("Missing xcresult attachment manifest.")
 
 expected = {
+    "browser-reading-page",
     "browsing-link-destination",
+    "dictionaries-after-import",
     "learning-after-relaunch",
     "reading-dictionary-popup",
     "reading-link-destination",
