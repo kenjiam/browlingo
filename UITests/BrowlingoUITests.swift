@@ -534,6 +534,11 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
+    private func tapProfileValue(_ switcher: XCUIElement) {
+        switcher.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.5)).tap()
+    }
+
+    @MainActor
     func testProfilesPersistSearchSettingsAndDictionaryUse() {
         let app = startApp(language: "ja")
         showSettingsHome(in: app)
@@ -553,18 +558,47 @@ final class BrowlingoUITests: XCTestCase {
         showSettingsHome(in: app)
         XCTAssertTrue(profilePicker(in: app, id: "profile.active", value: "Default").waitForExistence(timeout: 5))
         createProfile("Island Study", in: app)
-        app.buttons["profile.active"].tap()
+        let switcher = profilePicker(in: app, id: "profile.active", value: "Island Study")
+        let switcherFrame = switcher.frame
+        XCTAssertGreaterThan(switcherFrame.minX, app.frame.midX)
+        attach("settings-profile-switch-closed")
+
+        let labelPosition = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+            dx: app.frame.width * 0.16, dy: switcherFrame.midY - app.frame.minY
+        ))
+        labelPosition.tap()
+        let defaultChoice = app.buttons["Default"]
+        XCTAssertFalse(defaultChoice.exists)
+        tapProfileValue(switcher)
         let currentChoice = app.buttons["Island Study"]
         XCTAssertTrue(currentChoice.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Default"].isHittable)
+        XCTAssertTrue(defaultChoice.isHittable)
+        XCTAssertGreaterThan(currentChoice.frame.union(defaultChoice.frame).midX, app.frame.midX)
         let managementInMenu = app.buttons.matching(NSPredicate(
             format: "label == %@ AND identifier != %@", "Manage Profiles", "settings.profiles"
         )).firstMatch
         XCTAssertFalse(managementInMenu.exists)
         attach("settings-profile-menu")
+        labelPosition.tap()
+        XCTAssertTrue(defaultChoice.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(switcher.isHittable)
+        tapProfileValue(switcher)
+        XCTAssertTrue(defaultChoice.waitForExistence(timeout: 5))
+        defaultChoice.tap()
+        let defaultSwitcher = profilePicker(in: app, id: "profile.active", value: "Default")
+        XCTAssertTrue(defaultSwitcher.waitForExistence(timeout: 5))
+        tapProfileValue(defaultSwitcher)
+        XCTAssertTrue(currentChoice.waitForExistence(timeout: 5))
         currentChoice.tap()
+        XCTAssertTrue(switcher.waitForExistence(timeout: 5))
+
         verifyLanguageSearchSettings(in: app)
         installPack(in: app, code: "ja", language: "Japanese")
+        let inflected = profilePicker(in: app, id: "profile.inflection-language", value: "Japanese")
+        inflected.tap()
+        XCTAssertTrue(app.buttons["Exact matches only"].waitForExistence(timeout: 5))
+        attach("settings-inflected-lookup-menu")
+        app.buttons["Japanese"].tap()
         chooseProfileOption(in: app, picker: "profile.results-language", option: "English")
         XCTAssertTrue(profilePicker(in: app, id: "profile.results-language", value: "English").waitForExistence(timeout: 5))
         chooseProfileOption(in: app, picker: "profile.search-engine", option: "Naver")
