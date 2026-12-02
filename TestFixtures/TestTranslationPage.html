@@ -4,16 +4,70 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Translation fixture</title>
 <style>
-  :root { color-scheme: light dark; font: 20px system-ui; }
-  body { margin: 30px 14px; }
-  p, button { margin: 15px 0; }
+  :root { color-scheme: light dark; font: 18px/1.4 system-ui; color: #242722; background: #fcfbf6; }
+  @media (prefers-color-scheme: dark) {
+    :root { color: #ebeee8; background: #181b17; }
+    a { color: #95caff; }
+  }
+  body { max-width: 44rem; margin: 24px auto; padding: 0 16px 75px; }
+  h1 { font-size: 1.5rem; }
+  h2 { font-size: 1.2rem; margin: 1.7em 0 .45em; }
+  p, button { margin: .75em 0; }
+  ol { padding-inline-start: 1.5em; }
+  li { margin: .3em 0; }
+  table { width: 100%; border-collapse: collapse; }
+  caption { text-align: start; font-weight: bold; margin-bottom: .3em; }
+  th, td { vertical-align: top; text-align: start; padding: .3em .45em; border: 1px solid currentColor; }
+  .message { display: flex; align-items: start; gap: .5em; border-block-start: 1px solid currentColor; padding-block: .6em; }
+  .message header { flex: none; font-weight: bold; }
+  .message button { flex: none; margin: 0; }
+  .message .body { flex: 1; min-width: 0; }
+  .message p { margin: 0 0 .65em; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; }
 </style>
-<h1>Translation fixture</h1>
-<p>The cedar is an evergreen tree with green needles.</p>
+<body>
+<header><h1>Translation fixture</h1></header>
+<p id="intro">The <strong>cedar</strong> grows beside <a href="#structure">the harbor</a>, where <em>boats rest</em>.</p>
 <p><span id="selected">harbor</span></p>
 <p>Boats will find safe shelter from the wind here.</p>
-<p><a href="TestDestination.html" aria-label="cedar">cedar</a></p>
+<p><a id="destination" href="TestDestination.html" aria-label="cedar" data-intent="reading">cedar</a></p>
 <button id="select">Select harbor in fixture</button>
+<h2 id="structure">List and table</h2>
+<ol id="routes">
+  <li id="outer-route">Follow the <strong>outer trail</strong>.
+    <ol><li id="inner-route">Take the inner path.</li></ol>
+  </li>
+  <li>Return by the shore.</li>
+</ol>
+<table id="tides">
+  <caption>Harbor conditions</caption>
+  <thead><tr><th scope="col">Morning</th><th scope="col">Evening</th></tr></thead>
+  <tbody><tr><td id="tide">The tide is <em>low</em>.</td><td>Wind from the west.</td></tr></tbody>
+</table>
+<h2 id="discussion">Discussion</h2>
+<article id="message" class="message">
+  <header>Mina</header>
+  <div id="message-body" class="body">
+    <p id="post">The <a id="post-link" href="#structure" data-intent="table">tide chart</a> makes a <em>big difference</em> today.</p>
+    <article id="reply" class="message">
+      <header>Sol</header>
+      <div class="body"><p id="reply-text">The lower trail is still dry.</p></div>
+      <button aria-label="React to reply" id="react" type="button">Like</button>
+    </article>
+  </div>
+  <button type="button">Reply</button>
+</article>
+<blockquote id="quote">The harbor is calm at dawn.</blockquote>
+<figure><figcaption id="photo-label">A view of the northern shore.</figcaption></figure>
+<dl><dt>Slack tide</dt><dd>The water is nearly still.</dd></dl>
+<div class="grid" id="grid"><div id="forecast">A <span style="display:inline">bright</span> outlook.</div><div>Clear around noon.</div></div>
+<div style="display:contents"><section id="contents">The path leads back to town.</section></div>
+<div id="lines">First line<br>Second line<br><br>New group</div>
+<div id="mixed">Set out early <span style="display:block"><em>Check the wind.</em></span> Wait until daylight.</div>
+<pre><code>doNotTranslateCode()</code></pre>
+<p hidden>Hidden annotation</p>
+<form><label for="fixture-input">Private note</label><input id="fixture-input" value="Draft contents"></form>
+<div contenteditable>My draft reply</div>
 <script>
 document.getElementById("select").addEventListener("click", () => {
   const range = document.createRange();
@@ -22,5 +76,9 @@ document.getElementById("select").addEventListener("click", () => {
   selection.removeAllRanges();
   selection.addRange(range);
 });
+document.getElementById("react").addEventListener("click", event => {
+  event.currentTarget.dataset.reacted = "true";
+});
 </script>
+</body>
 </html>

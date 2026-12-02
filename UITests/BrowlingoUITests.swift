@@ -372,10 +372,25 @@ final class BrowlingoUITests: XCTestCase {
         requestFixtureTranslation("Translate Page", in: app)
         XCTAssertTrue(status.waitForExistence(timeout: 8))
         XCTAssertTrue(harbor.exists)
+        let web = app.webViews.firstMatch
+        let paragraph = web.staticTexts["[Fixture ja] The cedar grows beside the harbor, where boats rest."]
+        XCTAssertTrue(paragraph.waitForExistence(timeout: 5))
         attach("browser-page-translation")
 
-        let link = app.webViews.links["cedar"]
-        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        let table = web.staticTexts["[Fixture ja] The tide is low."]
+        revealTranslationContent(table, scrollingDown: true, in: web)
+        XCTAssertTrue(table.isHittable)
+        attach("browser-page-translation-structure")
+
+        let reply = web.staticTexts["[Fixture ja] The lower trail is still dry."]
+        revealTranslationContent(reply, scrollingDown: true, in: web)
+        XCTAssertTrue(reply.isHittable)
+        XCTAssertTrue(web.staticTexts["[Fixture ja] The tide chart makes a big difference today."].exists)
+        attach("browser-page-translation-discussion")
+
+        let link = web.links["cedar"]
+        revealTranslationContent(link, scrollingDown: false, in: web)
+        XCTAssertTrue(link.isHittable)
         link.tap()
         let lookup = lookupCard(in: app)
         XCTAssertTrue(text(in: lookup, containing: "An evergreen tree.").waitForExistence(timeout: 5))
@@ -391,6 +406,16 @@ final class BrowlingoUITests: XCTestCase {
         app.tabBars.buttons["Browser"].tap()
         XCTAssertTrue(status.waitForExistence(timeout: 8))
         XCTAssertTrue(app.webViews.staticTexts["Linked destination"].exists)
+    }
+
+    @MainActor
+    private func revealTranslationContent(_ element: XCUIElement, scrollingDown: Bool, in web: XCUIElement) {
+        for _ in 0..<6 {
+            if element.exists, element.isHittable { return }
+            let start = web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: scrollingDown ? 0.75 : 0.3))
+            let finish = web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: scrollingDown ? 0.3 : 0.75))
+            start.press(forDuration: 0.05, thenDragTo: finish)
+        }
     }
 
     @MainActor
