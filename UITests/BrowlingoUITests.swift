@@ -403,9 +403,14 @@ final class BrowlingoUITests: XCTestCase {
         let web = app.webViews.firstMatch
         let pageHeading = web.staticTexts["Translation fixture"]
         XCTAssertTrue(pageHeading.isHittable)
-        web.swipeUp()
+        let scrollStart = web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
+        let scrollEnd = scrollStart.withOffset(CGVector(dx: 0, dy: -144))
+        scrollStart.press(forDuration: 0.06, thenDragTo: scrollEnd,
+                          withVelocity: .slow, thenHoldForDuration: 0.25)
         XCTAssertFalse(pageHeading.isHittable)
+        XCTAssertTrue(web.staticTexts["Boats will find safe shelter from the wind here."].isHittable)
         attach("browser-scroll-edges")
+        web.swipeDown()
         revealTranslationContent(harbor, scrollingDown: false, in: web)
         XCTAssertTrue(harbor.isHittable)
 

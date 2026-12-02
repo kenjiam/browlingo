@@ -675,6 +675,7 @@ private struct BrowserView: View {
     let isActive: Bool
     @State private var lookupInput = ""
     @State private var address = ""
+    @State private var browserBarHeight: CGFloat = 0
     @State private var sheet: PageSheet?
     @State private var showingLookupDetails = false
     @State private var estimate: PageEstimate?
@@ -689,9 +690,10 @@ private struct BrowserView: View {
 
     private var saveAddress: URL? { browser.page.flatMap { browser.savedAddress(for: $0) } }
 
-    private var showsSoftTopEdge: Bool {
-        isActive && sheet == nil && !editingAddress && browser.hasOpenedPage && !browser.isProtectedVideoPage &&
-            translation.status == nil && browser.error == nil && session.error == nil
+    private var browserTopOverlap: CGFloat {
+        guard isActive, sheet == nil, !editingAddress, browser.page != nil, !browser.isProtectedVideoPage,
+              translation.status == nil, browser.error == nil, session.error == nil else { return 0 }
+        return browserBarHeight
     }
 
     private var isPageSaved: Bool {
@@ -703,6 +705,14 @@ private struct BrowserView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 browserBar
+                    .background {
+                        if browserTopOverlap > 0 {
+                            BrowserTopEdgeHost(scrollView: browser.webView.scrollView)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { browserBarHeight = $0 }
+                    .zIndex(1)
                 translationNotice
 
                 if let error = browser.error ?? session.error {
@@ -723,7 +733,7 @@ private struct BrowserView: View {
                 PageWordHighlights(browser: browser, library: library,
                                    enabled: browser.mode == .reading && highlightsEnabled && !browser.isProtectedVideoPage,
                                    isActive: isActive && sheet == nil && !editingAddress) { marks in
-                    WebContent(view: browser.webView, browserSoftTopEdge: showsSoftTopEdge)
+                    BrowserWebViewport(webView: browser.webView, topOverlap: browserTopOverlap)
                         .overlay {
                             if !marks.isEmpty {
                                 PageHighlightOverlay(marks: marks)
@@ -751,6 +761,7 @@ private struct BrowserView: View {
                             }
                         }
                 }
+                .padding(.top, -browserTopOverlap)
             }
             .toolbar(.hidden, for: .navigationBar)
             .onAppear(perform: updateAddress)
@@ -1423,17 +1434,92 @@ struct LookupPlacement: Layout {
 }
 
 @MainActor
+private struct BrowserTopEdgeHost: UIViewRepresentable {
+    let scrollView: UIScrollView
+
+    func makeUIView(context: Context) -> UIView {
+        let host = UIView()
+        host.isUserInteractionEnabled = false
+        let interaction = UIScrollEdgeElementContainerInteraction()
+        interaction.edge = .top
+        interaction.scrollView = scrollView
+        host.addInteraction(interaction)
+        return host
+    }
+
+    func updateUIView(_ host: UIView, context: Context) {}
+}
+
+@MainActor
+private struct BrowserWebViewport: UIViewControllerRepresentable {
+    let webView: WKWebView
+    let topOverlap: CGFloat
+
+    func makeUIViewController(context: Context) -> Container {
+        let container = Container(webView: webView)
+        container.applyTopOverlap(topOverlap)
+        return container
+    }
+
+    func updateUIViewController(_ container: Container, context: Context) {
+        container.applyTopOverlap(topOverlap)
+    }
+
+    static func dismantleUIViewController(_ container: Container, coordinator: ()) {
+        guard container.webView.superview === container.view else { return }
+        container.applyTopOverlap(0)
+        container.webView.removeFromSuperview()
+    }
+
+    final class Container: UIViewController {
+        let webView: WKWebView
+        private let viewport = ViewportView()
+
+        init(webView: WKWebView) {
+            self.webView = webView
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("Use init(webView:)") }
+
+        override func loadView() {
+            view = viewport
+            webView.translatesAutoresizingMaskIntoConstraints = false
+            viewport.addSubview(webView)
+            NSLayoutConstraint.activate([
+                webView.topAnchor.constraint(equalTo: viewport.topAnchor),
+                webView.leadingAnchor.constraint(equalTo: viewport.leadingAnchor),
+                webView.trailingAnchor.constraint(equalTo: viewport.trailingAnchor),
+                webView.bottomAnchor.constraint(equalTo: viewport.bottomAnchor)
+            ])
+        }
+
+        func applyTopOverlap(_ overlap: CGFloat) {
+            viewport.coveredTop = overlap
+            // Give WebKit a top safe area for the controls while retaining its own scroll insets.
+            if additionalSafeAreaInsets.top != overlap {
+                additionalSafeAreaInsets.top = overlap
+            }
+            let effect = webView.scrollView.topEdgeEffect
+            if effect.style != .soft { effect.style = .soft }
+            if effect.isHidden != (overlap == 0) { effect.isHidden = overlap == 0 }
+        }
+    }
+
+    private final class ViewportView: UIView {
+        var coveredTop: CGFloat = 0
+
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            point.y >= bounds.minY + coveredTop && super.point(inside: point, with: event)
+        }
+    }
+}
+
+@MainActor
 struct WebContent: UIViewRepresentable {
     let view: WKWebView
-    var browserSoftTopEdge: Bool? = nil
 
     func makeUIView(context: Context) -> WKWebView { view }
-
-    func updateUIView(_ view: WKWebView, context: Context) {
-        guard let browserSoftTopEdge else { return }
-        // Apply the native effect at the web viewport edge. The system tab bar handles its own edge.
-        let effect = view.scrollView.topEdgeEffect
-        if effect.style != .soft { effect.style = .soft }
-        if effect.isHidden == browserSoftTopEdge { effect.isHidden = !browserSoftTopEdge }
-    }
+    func updateUIView(_ view: WKWebView, context: Context) {}
 }
