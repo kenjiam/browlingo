@@ -297,9 +297,9 @@ final class LibraryModel {
                 popup?.definitions = definitions
                 if definitions.isEmpty {
                     if dictionaries.isEmpty {
-                        popup?.message = "Import a dictionary in Settings → Dictionaries."
+                        popup?.message = String(localized: "Add a dictionary in Settings → Import Dictionary…")
                     } else if !dictionaries.contains(where: \.enabled) {
-                        popup?.message = "Enable a dictionary for this profile in the Dictionaries tab."
+                        popup?.message = String(localized: "Enable a dictionary for this profile in Settings → Dictionary Assignments.")
                     } else {
                         popup?.message = "No definition found."
                     }

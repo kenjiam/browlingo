@@ -30,6 +30,8 @@
 "Import Dictionary…" = "辞書をインポート…";
 "Importing dictionary…" = "辞書をインポート中…";
 "No dictionaries" = "辞書がありません";
+"Add a dictionary in Settings → Import Dictionary…" = "「設定」→「辞書をインポート…」で辞書を追加してください。";
+"Enable a dictionary for this profile in Settings → Dictionary Assignments." = "「設定」→「使用する辞書」で、このプロファイルで使う辞書を有効にしてください。";
 "Import a Yomitan format 3 dictionary ZIP." = "Yomitan 形式3の辞書 ZIP を選択してください。";
 "Language packs" = "言語パック";
 "Installed packs supply offline inflection rules and are shared on this device. Choose a pack for each profile in Settings." = "インストール済みの活用ルールはこの端末で共有され、オフラインで使えます。設定でプロファイルごとに使うパックを選びます。";
