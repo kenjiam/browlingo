@@ -58,7 +58,10 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(cedar.waitForExistence(timeout: 5))
         cedar.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5)).tap()
         let popup = lookupCard(in: app)
-        XCTAssertTrue(text(in: popup, containing: "An evergreen tree.").waitForExistence(timeout: 5))
+        guard text(in: popup, containing: "An evergreen tree.").waitForExistence(timeout: 5) else {
+            XCTFail("A tap on cedar did not open its dictionary definition in the EPUB.")
+            return
+        }
         attach("reader-epub-dictionary")
         popup.buttons["Save word"].tap()
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
@@ -297,7 +300,10 @@ final class BrowlingoUITests: XCTestCase {
         attach("learning-after-relaunch")
 
         relaunched.buttons["learning.start-review"].tap()
-        XCTAssertTrue(learningText(in: relaunched, id: "review.term", label: "cedar").waitForExistence(timeout: 5))
+        guard learningText(in: relaunched, id: "review.term", label: "cedar").waitForExistence(timeout: 5) else {
+            XCTFail("Review now did not open the saved cedar card.")
+            return
+        }
         XCTAssertFalse(relaunched.staticTexts["review.answer"].exists)
         XCTAssertFalse(relaunched.buttons["review.rating.good"].exists)
         attach("learning-review-front")
@@ -445,14 +451,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(profilePicker(in: app, id: "profile.results-language", value: "English").waitForExistence(timeout: 5))
         chooseProfileOption(in: app, picker: "profile.search-engine", option: "Naver")
         XCTAssertTrue(profilePicker(in: app, id: "profile.search-engine", value: "Naver").waitForExistence(timeout: 5))
-        let providerDefault = app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier == %@ AND label == %@ AND value == %@",
-            "profile.provider-language", "Results language", "Provider default"
-        )).firstMatch
-        XCTAssertTrue(providerDefault.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier == %@", "profile.results-language"
-        )).firstMatch.exists)
+        assertProviderDefaultLanguage(in: app)
         chooseProfileOption(in: app, picker: "profile.search-engine", option: "Google")
         XCTAssertTrue(profilePicker(in: app, id: "profile.results-language", value: "English").waitForExistence(timeout: 5))
         attach("profiles-search-settings")
@@ -788,7 +787,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(profilePicker(in: app, id: "profile.active", value: name).waitForExistence(timeout: 5))
         chooseProfileOption(in: app, picker: "profile.search-engine", option: provider)
         XCTAssertTrue(profilePicker(in: app, id: "profile.search-engine", value: provider).waitForExistence(timeout: 5))
-        XCTAssertTrue(profilePicker(in: app, id: "profile.provider-language", value: "Provider default").exists)
+        assertProviderDefaultLanguage(in: app)
         XCTAssertTrue(profilePicker(in: app, id: "profile.inflection-language", value: "Exact matches only").exists)
 
         openSettings("Dictionaries", in: app)
@@ -921,6 +920,17 @@ final class BrowlingoUITests: XCTestCase {
     private func profilePicker(in app: XCUIApplication, id: String, value: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "identifier == %@ AND enabled == true AND (value == %@ OR label CONTAINS %@)",
                                          id, value, value)).firstMatch
+    }
+
+    @MainActor
+    private func assertProviderDefaultLanguage(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let providerDefault = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND label == %@ AND value == %@",
+            "profile.provider-language", "Results language", "Provider default"
+        )).firstMatch
+        XCTAssertTrue(providerDefault.waitForExistence(timeout: 5), file: file, line: line)
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "profile.results-language").firstMatch.exists,
+                       file: file, line: line)
     }
 
     @MainActor

@@ -26,6 +26,8 @@
   let revision = 0;
   let pendingLinkTap = null;
   let usesNativeDoubleTap = false;
+  let usesNativePublicationTap = false;
+  let lastPublicationTap = null;
   let deferredLookup;
   let lastLinkActivation = null;
   let touchStyles;
@@ -36,11 +38,13 @@
     window.webkit.messageHandlers.browlingo.postMessage({ revision, ...message });
   }
 
-  globalThis.browlingoSetReading = (enabled, nextRevision, hasNativeDoubleTap = false) => {
+  globalThis.browlingoSetReading = (enabled, nextRevision, hasNativeDoubleTap = false, hasNativePublicationTap = false) => {
     if (nextRevision < revision) return;
     reading = enabled;
     revision = nextRevision;
     usesNativeDoubleTap = hasNativeDoubleTap;
+    usesNativePublicationTap = hasNativePublicationTap;
+    lastPublicationTap = null;
     pendingLinkTap = null;
     lastLinkActivation = null;
     cancelDeferredLookup();
@@ -113,7 +117,7 @@
     return { candidates: label ? [...new Set([label, ...wordCandidates(label, 0)])] : [] };
   }
 
-  function reportLookup(event, target, link, deferForDoubleTap = false) {
+  function reportLookup(event, target, link, deferForDoubleTap = false, publicationSource) {
     cancelDeferredLookup();
     const pointBased = event.type !== "click" || event.detail !== 0;
     const lookup = candidatesAt(event, target, link, pointBased);
@@ -121,6 +125,14 @@
     const message = lookup.candidates.length
       ? { kind: "lookup", ...lookup, upperHalf: y <= window.innerHeight / 2 }
       : { kind: "dismiss" };
+    if (publicationSource) {
+      const time = performance.now();
+      const sameTap = lastPublicationTap?.source !== publicationSource && lastPublicationTap?.target === target &&
+        time - lastPublicationTap.time <= compatibilityWindow && distance(event, lastPublicationTap) <= tapSlop;
+      if (sameTap && (lastPublicationTap.found || !lookup.candidates.length)) return;
+      lastPublicationTap = { source: publicationSource, target, time, x: event.clientX, y: event.clientY,
+        found: lookup.candidates.length > 0 };
+    }
     if (deferForDoubleTap) {
       // Mount the native dictionary card once the second tap has had a chance to arrive.
       deferredLookup = setTimeout(() => send(message), doubleTapInterval);
@@ -202,7 +214,8 @@
     if (tap.link && completesLinkTap(tap.link, event.timeStamp, "touch", tap.previous)) {
       activateTouchLink(tap.link, tap.target, event.clientX, event.clientY);
     } else if (!tap.link || !recentlyActivated(tap.link)) {
-      reportLookup(event, tap.target, tap.link, Boolean(tap.link && usesNativeDoubleTap));
+      reportLookup(event, tap.target, tap.link, Boolean(tap.link && usesNativeDoubleTap),
+        !tap.link && usesNativePublicationTap ? "dom" : undefined);
     }
   }, { passive: true });
 
@@ -226,7 +239,9 @@
     }));
   }
 
-  function linkHit(point) {
+  function elementHit(point) {
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) ||
+        point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1) return null;
     const viewport = window.visualViewport;
     const clientX = (viewport?.offsetLeft ?? 0) + point.x * (viewport?.width ?? window.innerWidth);
     const clientY = (viewport?.offsetTop ?? 0) + point.y * (viewport?.height ?? window.innerHeight);
@@ -236,6 +251,13 @@
       if (!child || child === target) break;
       target = child;
     }
+    return target ? { target, clientX, clientY } : null;
+  }
+
+  function linkHit(point) {
+    const hit = elementHit(point);
+    if (!hit) return null;
+    const { target, clientX, clientY } = hit;
     let link;
     for (let scope = target; scope && !link; scope = scope.getRootNode().host) {
       if (scope.isContentEditable || scope.closest(editorSelector)) return null;
@@ -254,6 +276,19 @@
         (observed?.source !== "touch" || observed.link === first.link)) {
       activateTouchLink(second.link, second.target, second.clientX, second.clientY);
     }
+  };
+
+  // A publication tap still works if WKWebView omits the DOM pointer sequence.
+  globalThis.browlingoLookUpPublicationTap = (point, gestureRevision) => {
+    if (!reading || !usesNativePublicationTap || gestureRevision !== revision) return;
+    const hit = elementHit(point);
+    if (!hit) return;
+    for (let scope = hit.target; scope; scope = scope.getRootNode().host) {
+      if (scope.isContentEditable || scope.closest(linkSelector) || scope.closest(editorSelector) ||
+          scope.closest(controlSelector)) return;
+    }
+    const { target, clientX, clientY } = hit;
+    reportLookup({ type: "pointerup", clientX, clientY }, target, null, false, "native");
   };
 
   function interruptTouch(event) {

@@ -118,7 +118,8 @@ function reader() {
   return {
     click, touch, tap, link, plainText, Element, setTime, activations, messages, document,
     setHitTest: callback => { hitTest = callback; },
-    followDoubleTap: context.browlingoFollowDoubleTap, setMode: context.browlingoSetReading,
+    followDoubleTap: context.browlingoFollowDoubleTap, lookUpPublicationTap: context.browlingoLookUpPublicationTap,
+    setMode: context.browlingoSetReading,
   };
 }
 
@@ -474,6 +475,44 @@ test("Native double taps ignore different anchors, stale pages and Browsing Mode
   browser.followDoubleTap([left, left], 3);
   assert.deepEqual(browser.activations, []);
   assert.deepEqual(browser.messages, []);
+});
+
+test("A native publication touch looks up text without a DOM touch end", () => {
+  const browser = reader();
+  browser.setHitTest(() => browser.plainText);
+  browser.setMode(true, 1, true, true);
+  browser.touch("pointerdown", browser.plainText, "cedar", 2);
+  browser.lookUpPublicationTap({ x: 0.05, y: 0.02 }, 1);
+  assert.deepEqual(browser.messages.map(message => message.candidates), [["cedar"]]);
+});
+
+test("A publication emits one lookup when UIKit and the DOM report the same touch", () => {
+  for (const order of ["native first", "DOM first"]) {
+    const browser = reader();
+    browser.setHitTest(() => browser.plainText);
+    browser.setMode(true, 1, true, true);
+    browser.touch("pointerdown", browser.plainText, "cedar", 2);
+    if (order === "native first") browser.lookUpPublicationTap({ x: 0.05, y: 0.02 }, 1);
+    browser.touch("pointerup", browser.plainText, "cedar", 2);
+    if (order === "DOM first") browser.lookUpPublicationTap({ x: 0.05, y: 0.02 }, 1);
+    assert.deepEqual(browser.messages.map(message => message.candidates), [["cedar"]], order);
+  }
+});
+
+test("The native publication fallback stays out of links, controls, ordinary pages and stale revisions", () => {
+  const browser = reader();
+  const point = { x: 0.05, y: 0.02 };
+  browser.setMode(true, 1, true);
+  browser.setHitTest(() => browser.plainText);
+  browser.lookUpPublicationTap(point, 1);
+  browser.setMode(true, 2, true, true);
+  browser.lookUpPublicationTap(point, 1);
+  browser.setHitTest(() => browser.link("cedar"));
+  browser.lookUpPublicationTap(point, 2);
+  browser.setHitTest(() => new browser.Element("button"));
+  browser.lookUpPublicationTap(point, 2);
+  assert.deepEqual(browser.messages, []);
+  assert.deepEqual(browser.activations, []);
 });
 
 test("leaves YouTube-family documents alone before installing any browser hooks", () => {

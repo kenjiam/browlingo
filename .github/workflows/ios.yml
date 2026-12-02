@@ -11,7 +11,7 @@ permissions:
 jobs:
   simulator:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
 
@@ -24,6 +24,7 @@ jobs:
         run: node --test Tests/Reading.test.cjs Tests/PageAnalysis.test.cjs
 
       - name: Build, test and export screenshots on iPhone 17
+        timeout-minutes: 37
         run: bash Scripts/ci-ios.sh
 
       - name: Upload build logs, results and screenshots

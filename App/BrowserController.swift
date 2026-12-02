@@ -25,20 +25,36 @@ private final class ReadingMessages: NSObject, WKScriptMessageHandler {
 }
 
 @MainActor
-private final class ReadingDoubleTapRecognizer: UITapGestureRecognizer {
+private final class ReadingTapRecognizer: UITapGestureRecognizer {
     private(set) var tapLocations: [CGPoint] = []
+    private var singleTapStart: (point: CGPoint, time: TimeInterval)?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard event.modifierFlags.intersection([.alternate, .command, .control, .shift]).isEmpty else {
             state = .failed
             return
         }
+        if numberOfTapsRequired == 1 {
+            guard singleTapStart == nil, touches.count == 1, let touch = touches.first, let view else {
+                state = .failed
+                return
+            }
+            singleTapStart = (touch.location(in: view), touch.timestamp)
+        }
         super.touchesBegan(touches, with: event)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         if touches.count == 1, let touch = touches.first, let view {
-            tapLocations.append(touch.location(in: view))
+            let point = touch.location(in: view)
+            if let start = singleTapStart {
+                let movement = hypot(point.x - start.point.x, point.y - start.point.y)
+                guard touch.timestamp - start.time <= 0.35, movement <= 10 else {
+                    state = .failed
+                    return
+                }
+            }
+            tapLocations.append(point)
         }
         super.touchesEnded(touches, with: event)
     }
@@ -50,6 +66,7 @@ private final class ReadingDoubleTapRecognizer: UITapGestureRecognizer {
     override func reset() {
         super.reset()
         tapLocations.removeAll(keepingCapacity: true)
+        singleTapStart = nil
     }
 }
 
@@ -80,7 +97,8 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let readingSource: String
     private let pageToolsWorld = WKContentWorld.world(name: "BrowlingoPageTools")
     private let pageToolsSource: String?
-    private let readingDoubleTap = ReadingDoubleTapRecognizer(target: nil, action: nil)
+    private let readingDoubleTap = ReadingTapRecognizer(target: nil, action: nil)
+    private let publicationWordTap: ReadingTapRecognizer?
     private var revision = 0
     private var pageIsCommitted = false
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
@@ -95,6 +113,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     init(publication: PublicationSchemeHandler? = nil, websiteDataStore: WKWebsiteDataStore? = nil) {
         self.publication = publication
+        publicationWordTap = publication == nil ? nil : ReadingTapRecognizer(target: nil, action: nil)
         let configuration = WKWebViewConfiguration()
         if let publication {
             configuration.setURLSchemeHandler(publication, forURLScheme: PublicationPath.scheme)
@@ -118,15 +137,10 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
-        readingDoubleTap.numberOfTapsRequired = 2
-        readingDoubleTap.numberOfTouchesRequired = 1
-        readingDoubleTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-        readingDoubleTap.cancelsTouchesInView = false
-        readingDoubleTap.delaysTouchesBegan = false
-        readingDoubleTap.delaysTouchesEnded = false
-        readingDoubleTap.isEnabled = false
-        readingDoubleTap.addTarget(self, action: #selector(followReadingDoubleTap(_:)))
-        webView.addGestureRecognizer(readingDoubleTap)
+        installReadingGesture(readingDoubleTap, taps: 2, action: #selector(followReadingDoubleTap(_:)))
+        if let publicationWordTap {
+            installReadingGesture(publicationWordTap, taps: 1, action: #selector(lookUpPublicationTap(_:)))
+        }
         observations = [
             webView.observe(\.url) { [weak self] _, _ in
                 Task { @MainActor in
@@ -326,9 +340,22 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    private func installReadingGesture(_ recognizer: ReadingTapRecognizer, taps: Int, action: Selector) {
+        recognizer.numberOfTapsRequired = taps
+        recognizer.numberOfTouchesRequired = 1
+        recognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        recognizer.cancelsTouchesInView = false
+        recognizer.delaysTouchesBegan = false
+        recognizer.delaysTouchesEnded = false
+        recognizer.isEnabled = false
+        recognizer.addTarget(self, action: action)
+        webView.addGestureRecognizer(recognizer)
+    }
+
     private func syncReadingRecognizer() {
         let enabled = mode == .reading && !Self.isProtectedVideoURL(webView.url)
         if readingDoubleTap.isEnabled != enabled { readingDoubleTap.isEnabled = enabled }
+        if let publicationWordTap, publicationWordTap.isEnabled != enabled { publicationWordTap.isEnabled = enabled }
     }
 
     func toggleMode() {
@@ -344,17 +371,9 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         synchronizePage()
     }
 
-    @objc private func followReadingDoubleTap(_ recognizer: ReadingDoubleTapRecognizer) {
-        guard mode == .reading, pageIsCommitted, !Self.isProtectedVideoURL(webView.url), recognizer.state == .recognized,
-              recognizer.tapLocations.count == 2 else { return }
-
-        let viewport = webView.bounds.inset(by: webView.scrollView.adjustedContentInset)
-        let taps = recognizer.tapLocations
-        guard viewport.width > 0, viewport.height > 0, taps.allSatisfy({ viewport.contains($0) }) else { return }
-        let points = taps.map { point in
-            ["x": Double((point.x - viewport.minX) / viewport.width),
-             "y": Double((point.y - viewport.minY) / viewport.height)]
-        }
+    @objc private func followReadingDoubleTap(_ recognizer: ReadingTapRecognizer) {
+        guard recognizer.tapLocations.count == 2,
+              let points = readingPoints(from: recognizer) else { return }
         webView.callAsyncJavaScript(
             "globalThis.browlingoFollowDoubleTap?.(points, revision);",
             arguments: ["points": points, "revision": revision],
@@ -362,8 +381,30 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         )
     }
 
+    @objc private func lookUpPublicationTap(_ recognizer: ReadingTapRecognizer) {
+        guard publication != nil, recognizer.tapLocations.count == 1,
+              let point = readingPoints(from: recognizer)?.first else { return }
+        webView.callAsyncJavaScript(
+            "globalThis.browlingoLookUpPublicationTap?.(point, revision);",
+            arguments: ["point": point, "revision": revision],
+            in: nil, in: world, completionHandler: nil
+        )
+    }
+
+    private func readingPoints(from recognizer: ReadingTapRecognizer) -> [[String: Double]]? {
+        guard mode == .reading, pageIsCommitted, !Self.isProtectedVideoURL(webView.url),
+              recognizer.state == .recognized else { return nil }
+        let viewport = webView.bounds.inset(by: webView.scrollView.adjustedContentInset)
+        let taps = recognizer.tapLocations
+        guard viewport.width > 0, viewport.height > 0, taps.allSatisfy({ viewport.contains($0) }) else { return nil }
+        return taps.map { point in
+            ["x": Double((point.x - viewport.minX) / viewport.width),
+             "y": Double((point.y - viewport.minY) / viewport.height)]
+        }
+    }
+
     private var readingSetup: String {
-        "globalThis.browlingoSetReading?.(\(mode == .reading), \(revision), true);"
+        "globalThis.browlingoSetReading?.(\(mode == .reading), \(revision), true, \(publicationWordTap != nil));"
     }
 
     private func updateUserScript() {

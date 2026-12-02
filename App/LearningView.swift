@@ -7,7 +7,6 @@ struct LearningView: View {
     let isActive: Bool
     var testIndexRows = false
     @Environment(\.scenePhase) private var scenePhase
-    @State private var reviewDeck: LearningDeck?
     @State private var showsNewDeck = false
     @State private var deckName = ""
     #if DEBUG
@@ -51,9 +50,6 @@ struct LearningView: View {
                     let name = deckName
                     Task { await library.createDeck(name) }
                 }
-            }
-            .navigationDestination(item: $reviewDeck) { deck in
-                ReviewView(deck: deck, library: library)
             }
         }
         .task(id: isActive && scenePhase == .active) {
@@ -106,10 +102,14 @@ struct LearningView: View {
             }
             #endif
             if deck.dueCount > 0 {
-                Button("Review now", systemImage: "play.fill") { reviewDeck = deck }
-                    .buttonStyle(.glassProminent)
-                    .disabled(library.changingDeck)
-                    .accessibilityIdentifier("learning.start-review")
+                NavigationLink {
+                    ReviewView(deck: deck, library: library)
+                } label: {
+                    Label("Review now", systemImage: "play.fill")
+                }
+                .buttonStyle(.glassProminent)
+                .disabled(library.changingDeck)
+                .accessibilityIdentifier("learning.start-review")
             }
         }
         .padding(20)
