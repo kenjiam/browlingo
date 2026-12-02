@@ -6,10 +6,11 @@ final class BrowlingoUITests: XCTestCase {
 
     @MainActor
     private func startApp(language: String? = nil, servePacks: Bool = true, wordIndex: Bool = false,
-                          restoredPage: String? = nil, translation: Bool = false) -> XCUIApplication {
+                          restoredPage: String? = nil, translation: Bool = false, textImport: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launchEnvironment["BROWLINGO_TEST_LIBRARY"] = libraryID
+        if textImport { app.launchEnvironment["BROWLINGO_TEST_TEXT_IMPORT"] = "1" }
         if translation { app.launchEnvironment["BROWLINGO_TEST_TRANSLATE"] = "1" }
         if wordIndex { app.launchEnvironment["BROWLINGO_TEST_WORD_INDEX"] = "1" }
         if restoredPage != nil { app.launchEnvironment["BROWLINGO_TEST_RESTORE_BROWSER"] = "1" }
@@ -45,6 +46,63 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts[expectedTitle].waitForExistence(timeout: 35),
                       "Browser did not display \(expectedTitle) after launch.")
         return app
+    }
+
+    @MainActor
+    func testTextImportPickerPreviewReviewAndRepeat() {
+        let app = startApp(textImport: true)
+        app.tabBars.buttons["Learning"].tap()
+        createLanguageDeck("Phone Notes", tag: "en", in: app)
+        XCTAssertTrue(learningText(in: app, id: "learning.selected-deck", label: "Phone Notes").waitForExistence(timeout: 5))
+
+        let importer = app.buttons["learning.import-text"]
+        XCTAssertTrue(importer.waitForExistence(timeout: 5))
+        importer.tap()
+        let cancel = app.buttons["Cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+
+        let fixture = app.buttons["Open test text file"]
+        let due = app.staticTexts["learning.due"]
+        fixture.tap()
+        let confirm = app.buttons["text-import.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.staticTexts["text-import.counts"].label, "2 ready · 2 skipped")
+        app.navigationBars["Import Text"].buttons["Cancel"].tap()
+        XCTAssertTrue(fixture.waitForExistence(timeout: 5))
+        XCTAssertEqual(due.label, "0 due")
+
+        fixture.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 8))
+        app.buttons["text-import.sentence"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Column 7")).firstMatch.tap()
+        confirm.tap()
+        let done = app.alerts.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.alerts.staticTexts["2 imported · 0 already in the deck"].exists)
+        done.tap()
+        let review = app.buttons["learning.start-review"]
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        review.tap()
+        XCTAssertTrue(learningText(in: app, id: "review.term", label: "bank").waitForExistence(timeout: 5))
+        app.buttons["review.show-answer"].tap()
+        XCTAssertEqual(app.staticTexts["review.answer"].label, "川の岸")
+        XCTAssertTrue(app.staticTexts["review.excerpt"].label.contains("stay here"))
+        app.buttons["review.rating.good"].tap()
+        XCTAssertTrue(app.staticTexts["review.next-date"].waitForExistence(timeout: 5))
+        app.navigationBars["Phone Notes"].buttons.firstMatch.tap()
+
+        XCTAssertTrue(fixture.waitForExistence(timeout: 5))
+        XCTAssertEqual(due.label, "1 due")
+        fixture.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 8))
+        confirm.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.alerts.staticTexts["0 imported · 2 already in the deck"].exists)
+        done.tap()
+        XCTAssertTrue(fixture.waitForExistence(timeout: 5))
+        XCTAssertEqual(due.label, "1 due")
     }
 
     @MainActor

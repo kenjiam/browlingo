@@ -258,6 +258,14 @@ actor LocalLibrary {
                     PRAGMA user_version = 11;
                     """)
             }
+            if version < 12 {
+                try db.execute("""
+                    ALTER TABLE learning_cards ADD COLUMN import_key TEXT;
+                    CREATE UNIQUE INDEX learning_import_key ON learning_cards(deck_id, import_key)
+                        WHERE import_key IS NOT NULL;
+                    PRAGMA user_version = 12;
+                    """)
+            }
         }
         database = db
         return db
@@ -1183,6 +1191,15 @@ extension LocalLibrary {
     func deleteLearningDeck(_ id: Int64) throws {
         let db = try connection()
         try db.transaction {
+            // Text imports own their saved words. Regular dictionary saves can be shared across decks.
+            try db.evaluate("""
+                DELETE FROM saved WHERE id IN (
+                    SELECT word_id FROM learning_cards WHERE deck_id = ? AND import_key IS NOT NULL
+                )
+                """) { statement in
+                try Database.bind(id, to: 1, in: statement)
+                try Database.check(sqlite3_step(statement), SQLITE_DONE)
+            }
             try db.evaluate("DELETE FROM learning_selection WHERE deck_id = ?") { statement in
                 try Database.bind(id, to: 1, in: statement)
                 try Database.check(sqlite3_step(statement), SQLITE_DONE)
@@ -1218,22 +1235,7 @@ extension LocalLibrary {
               now: Date = .now) throws {
         let db = try connection()
         try db.transaction {
-            let deck = try db.evaluate("""
-                SELECT id, language_tag FROM learning_decks
-                WHERE id = COALESCE(?2, (
-                    SELECT deck_id FROM learning_selection WHERE profile_key = ?1
-                ), (
-                    SELECT MIN(deck_id) FROM learning_profile_decks WHERE profile_key = ?1
-                ))
-                """) { statement in
-                try Database.bind(learningProfile, to: 1, in: statement)
-                if let deckID { try Database.bind(deckID, to: 2, in: statement) }
-                let result = sqlite3_step(statement)
-                guard result != SQLITE_DONE else { throw LearningError.unavailableDeck }
-                try Database.check(result, SQLITE_ROW)
-                guard !Database.text(statement, 1).isEmpty else { throw LearningError.deckLanguageRequired }
-                return sqlite3_column_int64(statement, 0)
-            }
+            let deck = try writableDeck(deckID, in: db)
             try db.evaluate("""
                 INSERT INTO saved(term, reading, text, dictionary) VALUES (?, ?, ?, ?)
                 ON CONFLICT(term, reading, text, dictionary) DO NOTHING
@@ -1258,6 +1260,77 @@ extension LocalLibrary {
         }
     }
 
+    private func writableDeck(_ deckID: Int64?, in db: Database) throws -> Int64 {
+        try db.evaluate("""
+            SELECT id, language_tag FROM learning_decks
+            WHERE id = COALESCE(?2, (
+                SELECT deck_id FROM learning_selection WHERE profile_key = ?1
+            ), (
+                SELECT MIN(deck_id) FROM learning_profile_decks WHERE profile_key = ?1
+            ))
+            """) { statement in
+            try Database.bind(learningProfile, to: 1, in: statement)
+            if let deckID { try Database.bind(deckID, to: 2, in: statement) }
+            let result = sqlite3_step(statement)
+            guard result != SQLITE_DONE else { throw LearningError.unavailableDeck }
+            try Database.check(result, SQLITE_ROW)
+            guard !Database.text(statement, 1).isEmpty else { throw LearningError.deckLanguageRequired }
+            return sqlite3_column_int64(statement, 0)
+        }
+    }
+
+    func importStudyText(_ preview: StudyTextImport.Preview, to deckID: Int64, now: Date = .now) throws -> Int {
+        guard !preview.notes.isEmpty else { throw StudyTextImportError.noNotes }
+        let db = try connection()
+        return try db.transaction {
+            let deck = try writableDeck(deckID, in: db)
+            let inserted = try db.evaluate("""
+                SELECT 1 FROM learning_cards WHERE deck_id = ? AND import_key = ?
+                """) { existing in
+                try db.evaluate("""
+                    INSERT INTO saved(term, reading, text, dictionary) VALUES (?, '', ?, ?) RETURNING id
+                    """) { word in
+                    try db.evaluate("""
+                        INSERT INTO learning_cards(deck_id, word_id, due_at, study_excerpt, import_key)
+                        VALUES (?, ?, ?, ?, ?)
+                        """) { card in
+                        var count = 0
+                        for note in preview.notes {
+                            try Database.bind(deck, to: 1, in: existing)
+                            try Database.bind(note.key, to: 2, in: existing)
+                            let result = sqlite3_step(existing)
+                            try Database.check(sqlite3_reset(existing))
+                            if result == SQLITE_ROW { continue }
+                            try Database.check(result, SQLITE_DONE)
+
+                            // Reserve a dictionary identity per imported card so equal visible notes can coexist
+                            // with each other and with dictionary saves. Dictionary titles cannot contain NUL.
+                            try Database.bind(note.word, to: 1, in: word)
+                            try Database.bind(note.definition, to: 2, in: word)
+                            try Database.bind("\0text:\(deck):\(note.key)", to: 3, in: word)
+                            try Database.check(sqlite3_step(word), SQLITE_ROW)
+                            let wordID = sqlite3_column_int64(word, 0)
+                            try Database.check(sqlite3_step(word), SQLITE_DONE)
+                            try Database.check(sqlite3_reset(word))
+
+                            try Database.bind(deck, to: 1, in: card)
+                            try Database.bind(wordID, to: 2, in: card)
+                            try Database.bind(now, to: 3, in: card)
+                            try Database.bind(note.sentence, to: 4, in: card)
+                            try Database.bind(note.key, to: 5, in: card)
+                            try Database.check(sqlite3_step(card), SQLITE_DONE)
+                            try Database.check(sqlite3_reset(card))
+                            count += 1
+                        }
+                        return count
+                    }
+                }
+            }
+            try selectLearningDeck(deck, in: db)
+            return inserted
+        }
+    }
+
     func savedDecks(for definitions: [Definition]) throws -> [Int64: Set<Int64>] {
         guard !definitions.isEmpty else { return [:] }
         return try connection().evaluate("""
@@ -1277,7 +1350,7 @@ extension LocalLibrary {
     func nextReview(in deckID: Int64, now: Date = .now) throws -> ReviewCard? {
         try connection().evaluate("""
             SELECT w.id, w.term, w.reading, w.text, w.dictionary, c.interval_seconds, c.revision,
-                   c.study_excerpt, c.study_source_label
+                   c.study_excerpt, c.study_source_label, c.import_key IS NOT NULL
             FROM learning_cards c JOIN saved w ON w.id = c.word_id
             WHERE c.deck_id = ?1 AND c.due_at <= ?2
             ORDER BY c.due_at, c.word_id LIMIT 1
@@ -1285,13 +1358,15 @@ extension LocalLibrary {
             try Database.bind(deckID, to: 1, in: statement)
             try Database.bind(now, to: 2, in: statement)
             return try Database.rows(statement) {
+                let imported = sqlite3_column_int(statement, 9) == 1
                 let word = SavedWord(id: sqlite3_column_int64(statement, 0), term: Database.text(statement, 1),
                                      reading: Database.text(statement, 2), text: Database.text(statement, 3),
-                                     dictionary: Database.text(statement, 4))
+                                     dictionary: imported ? String(localized: "Imported text") : Database.text(statement, 4))
+                let excerpt = Database.text(statement, 7)
+                let context = imported ? StudyContext(importedSentence: excerpt) :
+                    StudyContext(storedExcerpt: excerpt, sourceLabel: Database.text(statement, 8))
                 return ReviewCard(deckID: deckID, word: word, intervalSeconds: Int(sqlite3_column_int64(statement, 5)),
-                                  revision: sqlite3_column_int64(statement, 6),
-                                  studyContext: StudyContext(storedExcerpt: Database.text(statement, 7),
-                                                             sourceLabel: Database.text(statement, 8)))
+                                  revision: sqlite3_column_int64(statement, 6), studyContext: context)
             }.first
         }
     }
@@ -1353,7 +1428,7 @@ extension LocalLibrary {
 
     func indexedWords(in deckID: Int64) throws -> [IndexedStudyWord] {
         try connection().evaluate("""
-            SELECT w.id, w.term, w.reading, w.dictionary
+            SELECT w.id, w.term, w.reading, w.dictionary, c.import_key IS NOT NULL
             FROM learning_cards c
             JOIN saved w ON w.id = c.word_id
             WHERE c.deck_id = ?1 ORDER BY w.id
@@ -1361,7 +1436,9 @@ extension LocalLibrary {
             try Database.bind(deckID, to: 1, in: statement)
             return try Database.rows(statement) {
                 IndexedStudyWord(id: sqlite3_column_int64(statement, 0), term: Database.text(statement, 1),
-                                 reading: Database.text(statement, 2), dictionary: Database.text(statement, 3))
+                                 reading: Database.text(statement, 2),
+                                 dictionary: sqlite3_column_int(statement, 4) == 1
+                                     ? String(localized: "Imported text") : Database.text(statement, 3))
             }
         }
     }

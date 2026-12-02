@@ -18,6 +18,12 @@ struct StudyContext: Equatable, Sendable {
         self.sourceLabel = label.flatMap { !$0.isEmpty && $0.utf16.count <= 80 ? $0 : nil }
     }
 
+    init?(importedSentence: String) {
+        guard !importedSentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        excerpt = importedSentence
+        sourceLabel = nil
+    }
+
     /// The offset refers to the actual tapped occurrence, including any inflection.
     static func atTap(in text: String, offset: Int, sourceLabel: String? = nil,
                       leadingCut: Bool = false, trailingCut: Bool = false) -> Self? {

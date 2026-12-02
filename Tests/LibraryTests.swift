@@ -622,6 +622,8 @@ final class LibraryTests: XCTestCase {
                 ALTER TABLE study_profiles DROP COLUMN translation_settings;
                 ALTER TABLE learning_cards DROP COLUMN study_excerpt;
                 ALTER TABLE learning_cards DROP COLUMN study_source_label;
+                DROP INDEX learning_import_key;
+                ALTER TABLE learning_cards DROP COLUMN import_key;
                 PRAGMA user_version = 3;
                 """)
 
@@ -663,6 +665,8 @@ final class LibraryTests: XCTestCase {
                 ALTER TABLE study_profiles DROP COLUMN translation_settings;
                 ALTER TABLE learning_cards DROP COLUMN study_excerpt;
                 ALTER TABLE learning_cards DROP COLUMN study_source_label;
+                DROP INDEX learning_import_key;
+                ALTER TABLE learning_cards DROP COLUMN import_key;
                 PRAGMA user_version = 4;
                 """)
             let migrated = LocalLibrary(directory: directory)
@@ -899,6 +903,151 @@ final class LibraryTests: XCTestCase {
                            "A protected stretch of water where vessels can moor.\nCheck the tide chart.")
             XCTAssertTrue(rolledBack.isEmpty)
         }
+    }
+
+    func testTextImportMapsMetadataAndPreservesReviewAndEditsAcrossReimports() async throws {
+        try await withLibrary { directory, library in
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let url = try XCTUnwrap(Bundle.main.url(forResource: "LearningNotes", withExtension: "tsv"))
+            let document = try StudyTextImport.read(url)
+            XCTAssertEqual(document.columns, [4, 5, 6])
+            XCTAssertEqual(document.metadata, [.guid: 0, .notetype: 1, .deck: 2, .tags: 3])
+            XCTAssertEqual(document.ignoredHeaderCount, 1)
+            XCTAssertNil(document.suggestedMapping.sentence)
+            var mapping = document.suggestedMapping
+            mapping.sentence = 6
+            let preview = try XCTUnwrap(document.preview(mapping))
+            XCTAssertEqual(preview.notes.map(\.word), ["bank", "bank"])
+            XCTAssertEqual(preview.notes.map(\.definition), ["川の岸", "銀行"])
+            XCTAssertEqual(Set(preview.notes.map(\.key)).count, 2)
+            XCTAssertEqual(preview.notes.first?.sentence, "She said \"stay here\".\nWe waited by the bank.")
+            XCTAssertEqual(preview.notes.last?.sentence, "")
+            XCTAssertEqual(preview.issues.map(\.line), [11, 12])
+            XCTAssertEqual(preview.issues.map(\.reason), [.quotes, .missingRequiredText])
+
+            let language = try XCTUnwrap(LanguageTag("en"))
+            try await library.createLearningDeck("Phone Notes", language: language)
+            let phoneOverview = try await library.learningOverview(now: now)
+            let phone = try XCTUnwrap(phoneOverview.selectedDeckID)
+            try await library.createLearningDeck("Desktop Notes", language: language)
+            let initial = try await library.learningOverview(now: now)
+            let desktop = try XCTUnwrap(initial.selectedDeckID)
+            XCTAssertNotEqual(phone, desktop)
+
+            let count = try await library.importStudyText(preview, to: phone, now: now)
+            XCTAssertEqual(count, 2)
+            let imported = try await library.learningOverview(now: now)
+            XCTAssertEqual(imported.selectedDeckID, phone)
+            XCTAssertEqual(imported.selectedDeck?.language, language)
+            XCTAssertEqual(imported.selectedDeck?.dueCount, 2)
+            XCTAssertEqual(imported.decks.first { $0.id == desktop }?.cardCount, 0)
+            let first = try await library.nextReview(in: phone, now: now)
+            let river = try XCTUnwrap(first)
+            XCTAssertEqual(river.word.text, "川の岸")
+            XCTAssertEqual(river.studyContext?.excerpt, preview.notes.first?.sentence)
+            let due = try await library.grade(river, as: .good, now: now)
+
+            let second = try await library.nextReview(in: phone, now: now)
+            let money = try XCTUnwrap(second)
+            XCTAssertNotEqual(money.word.id, river.word.id)
+            XCTAssertEqual(money.word.text, "銀行")
+            XCTAssertNil(money.studyContext)
+            try seedLibrary(at: directory.appending(path: "library.sqlite"), sql: """
+                UPDATE saved SET text = '川辺' WHERE id = \(river.word.id);
+                """)
+            // The same GUID with revised source fields must still resolve to the rated card.
+            let changed = try StudyTextImport(data: Data("#guid column:1\n\"shoal\"\"14\"\tbank revised\t川岸".utf8))
+            let changedPreview = try XCTUnwrap(changed.preview(changed.suggestedMapping))
+            XCTAssertEqual(changedPreview.notes.first?.key, preview.notes.first?.key)
+            let reopened = LocalLibrary(directory: directory)
+            let changedCount = try await reopened.importStudyText(changedPreview, to: phone, now: now)
+            let repeated = try await reopened.importStudyText(preview, to: phone, now: now)
+            XCTAssertEqual(changedCount, 0)
+            XCTAssertEqual(repeated, 0)
+            let afterRepeat = try await reopened.learningOverview(now: now)
+            XCTAssertEqual(afterRepeat.selectedDeck?.cardCount, 2)
+            XCTAssertEqual(afterRepeat.selectedDeck?.dueCount, 1)
+            XCTAssertEqual(afterRepeat.selectedDeck?.nextReview, due)
+            _ = try await reopened.grade(money, as: .easy, now: now)
+            let rated = try await reopened.nextReview(in: phone, now: due)
+            XCTAssertEqual(rated?.word.id, river.word.id)
+            XCTAssertEqual(rated?.word.text, "川辺")
+            XCTAssertEqual(rated?.revision, 1)
+            XCTAssertEqual(rated?.intervalSeconds, 86_400)
+            let otherDeck = try await reopened.importStudyText(preview, to: desktop, now: now)
+            XCTAssertEqual(otherDeck, 2)
+        }
+    }
+
+    func testSimpleTextImportDeduplicatesOnlyExactMappedTextAndRollsBackOnWriteFailure() async throws {
+        try await withLibrary { directory, library in
+            let document = try StudyTextImport(data: Data("\u{FEFF}桜\tCherry blossom\r\n桜\tCherry tree\t\r\n桜\tCherry blossom\r\n".utf8))
+            XCTAssertEqual(document.columns, [0, 1, 2])
+            XCTAssertTrue(document.metadata.isEmpty)
+            let preview = try XCTUnwrap(document.preview(.init(word: 0, definition: 1, sentence: 2)))
+            XCTAssertEqual(preview.notes.map(\.definition), ["Cherry blossom", "Cherry tree", "Cherry blossom"])
+            XCTAssertTrue(preview.notes.allSatisfy { $0.sentence.isEmpty })
+            try await assignGeneralLanguage(library)
+            let overview = try await library.learningOverview()
+            let deck = try XCTUnwrap(overview.selectedDeckID)
+            let url = directory.appending(path: "library.sqlite")
+            try seedLibrary(at: url, sql: """
+                CREATE TRIGGER fail_second_import BEFORE INSERT ON learning_cards
+                WHEN EXISTS (SELECT 1 FROM saved WHERE id = NEW.word_id AND text = 'Cherry tree')
+                BEGIN SELECT RAISE(ABORT, 'Injected write failure'); END;
+                """)
+            do {
+                _ = try await library.importStudyText(preview, to: deck)
+                XCTFail("Expected the second card to fail.")
+            } catch {
+                let db = try Database(url: url)
+                for table in ["saved", "learning_cards"] {
+                    let count = try db.evaluate("SELECT COUNT(*) FROM \(table)") {
+                        let statement = $0
+                        return try Database.rows(statement) { sqlite3_column_int64(statement, 0) }.first
+                    }
+                    XCTAssertEqual(count, 0, "The failed import must roll back \(table).")
+                }
+            }
+            try seedLibrary(at: url, sql: "DROP TRIGGER fail_second_import")
+            let count = try await library.importStudyText(preview, to: deck)
+            let repeatCount = try await library.importStudyText(preview, to: deck)
+            XCTAssertEqual(count, 2)
+            XCTAssertEqual(repeatCount, 0)
+        }
+    }
+
+    func testTextImportReportsInvalidHeadersAndBoundsAndTreatsHTMLAsPlainText() throws {
+        func parse(_ text: String) throws -> StudyTextImport { try StudyTextImport(data: Data(text.utf8)) }
+
+        let invalid: [(String, StudyTextImportError)] = [
+            ("#separator:comma\na,b", .invalidHeader(1)),
+            ("#html:maybe\na\tb", .invalidHeader(1)),
+            ("#guid column:0\na\tb", .invalidHeader(1)),
+            ("#guid column:65\na\tb", .invalidHeader(1)),
+            ("#guid column:3\na\tb", .missingColumn),
+            ("#guid column:1\n#tags column:1\na\tb", .invalidHeader(2)),
+            ("#notetype column:1\nOne\ta\tb\nTwo\tb\ta", .mixedNoteTypes),
+            (String(repeating: "a\tb\n", count: 5_001), .rowLimit),
+            (String(repeating: "a\t", count: 64) + "b", .columnLimit),
+            (String(repeating: "a", count: 16_385) + "\tb", .cellLimit),
+            (String(repeating: "x", count: StudyTextImport.fileLimit + 1), .fileSize),
+        ]
+        for (text, expected) in invalid {
+            XCTAssertThrowsError(try parse(text)) { XCTAssertEqual($0 as? StudyTextImportError, expected) }
+        }
+        XCTAssertThrowsError(try StudyTextImport(data: Data([0xFF]))) {
+            XCTAssertEqual($0 as? StudyTextImportError, .encoding)
+        }
+        let html = try parse("""
+            #html:true
+            harbor\t<a href='https://example.invalid/' onclick='never()'>港 &amp; 湾</a><br>&#x6d77;<script>never()</script><img src='https://example.invalid/a.png'>[sound:never.mp3]\t
+            """)
+        let preview = try XCTUnwrap(html.preview(html.suggestedMapping))
+        XCTAssertEqual(preview.notes.first?.definition, "港 & 湾\n海")
+        XCTAssertNil(html.preview(.init(word: 0, definition: 0)))
+        let literal = try parse("#html:false\nless\t<b>小さい</b>")
+        XCTAssertEqual(literal.preview(literal.suggestedMapping)?.notes.first?.definition, "<b>小さい</b>")
     }
 
     func testSavedDefinitionSurvivesReopenWithoutDuplicates() async throws {

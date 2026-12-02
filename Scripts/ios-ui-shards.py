@@ -34,6 +34,7 @@ SHARDS = {
         ),
     },
     "study": {
+        "testTextImportPickerPreviewReviewAndRepeat": (),
         "testEnglishPackIsDeliberateAndWorksAfterOfflineRelaunch": (
             "language-pack-management", "reading-english-deinflection", "reading-dictionary-details",
         ),

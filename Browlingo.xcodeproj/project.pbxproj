@@ -418,6 +418,36 @@
 			path = LanguagePacksView.swift;
 			sourceTree = "<group>";
 		};
+		A8EB90C058954C1E8D94A000 /* StudyTextImport.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = StudyTextImport.swift;
+			sourceTree = "<group>";
+		};
+		A8EB90C058954C1E8D94A001 /* StudyTextImport.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A8EB90C058954C1E8D94A000;
+		};
+		A8EB90C058954C1E8D94A003 /* LearningTextImportView.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = LearningTextImportView.swift;
+			sourceTree = "<group>";
+		};
+		A8EB90C058954C1E8D94A004 /* LearningTextImportView.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A8EB90C058954C1E8D94A003;
+		};
+		A8EB90C058954C1E8D94A006 /* LearningNotes.tsv */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text;
+			path = LearningNotes.tsv;
+			sourceTree = "<group>";
+		};
+		A8EB90C058954C1E8D94A007 /* LearningNotes.tsv in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = A8EB90C058954C1E8D94A006;
+		};
 		00000000000000000000000C /* App */ = {
 			isa = PBXGroup;
 			children = (
@@ -444,6 +474,8 @@
 				000000000000000000000009,
 				00000000000000000000000A,
 				00000000000000000000000B,
+				A8EB90C058954C1E8D94A000,
+				A8EB90C058954C1E8D94A003,
 				000000000000000000000042,
 				000000000000000000000044,
 				000000000000000000000045,
@@ -560,6 +592,7 @@
 				000000000000000000000011,
 				00000000000000000000008A,
 				00000000000000000000008C,
+				A8EB90C058954C1E8D94A006,
 				00000000000000000000008E,
 				0000000000000000000000B2,
 				0000000000000000000000B7,
@@ -627,6 +660,7 @@
 				TestReader.pdf,
 				TestSubtitleVideo.mp4,
 				TestSubtitleTrack.vtt,
+				LearningNotes.tsv,
 				TestStudyIndexDictionary.zip,
 				TestStudyIndexPage.html,
 				TestDestination.html,
@@ -731,6 +765,8 @@
 				000000000000000000000020,
 				A2B301E7AE5C4199A8052121 /* StudyContext.swift in Sources */,
 				000000000000000000000021,
+				A8EB90C058954C1E8D94A001,
+				A8EB90C058954C1E8D94A004,
 				000000000000000000000043,
 				000000000000000000000046,
 				000000000000000000000047,
@@ -799,6 +835,7 @@
 				000000000000000000000025,
 				00000000000000000000008B,
 				00000000000000000000008D,
+				A8EB90C058954C1E8D94A007,
 				00000000000000000000008F,
 				0000000000000000000000B3,
 				0000000000000000000000B8,

@@ -360,6 +360,15 @@ final class LibraryModel {
         await changeDecks { try await storage.deleteLearningDeck(id) }
     }
 
+    func importStudyText(_ preview: StudyTextImport.Preview, to deckID: Int64) async throws -> Int {
+        guard activeProfile != nil, !profileControlsDisabled else { throw LearningError.unavailableDeck }
+        changingDeck = true
+        defer { changingDeck = false }
+        let count = try await storage.importStudyText(preview, to: deckID)
+        await refreshLearning()
+        return count
+    }
+
     @discardableResult
     private func changeDecks(_ operation: () async throws -> Void) async -> Bool {
         guard activeProfile != nil, !profileControlsDisabled else { return false }
@@ -605,7 +614,8 @@ private struct RootView: View {
             }
             Tab("Learning", systemImage: "bookmark", value: .learning) {
                 #if DEBUG
-                LearningView(library: library, isActive: section == .learning, testIndexRows: wordIndexFixture)
+                LearningView(library: library, isActive: section == .learning, testIndexRows: wordIndexFixture,
+                             testTextImport: testSession != nil && ProcessInfo.processInfo.environment["BROWLINGO_TEST_TEXT_IMPORT"] == "1")
                     .id(library.activeProfile?.id)
                 #else
                 LearningView(library: library, isActive: section == .learning)

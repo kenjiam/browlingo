@@ -1,16 +1,21 @@
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 struct LearningView: View {
     let library: LibraryModel
     let isActive: Bool
     var testIndexRows = false
+    var testTextImport = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var showsNewDeck = false
     @State private var assigningLanguage: LearningDeck?
     @State private var relatedOnly = false
     @State private var deckOrder = DeckOrder.recommended
+    @State private var choosingTextFile = false
+    @State private var loadingTextFile = false
+    @State private var textImport: LearningTextFile?
     #if DEBUG
     @State private var addingIndexRows = false
     #endif
@@ -37,6 +42,11 @@ struct LearningView: View {
             }
             .navigationTitle("Learning")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Import text", systemImage: "square.and.arrow.down") { choosingTextFile = true }
+                        .disabled(library.learning == nil || library.profileControlsDisabled || loadingTextFile)
+                        .accessibilityIdentifier("learning.import-text")
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button("New deck", systemImage: "plus") {
                         showsNewDeck = true
@@ -44,6 +54,15 @@ struct LearningView: View {
                     .disabled(library.learning == nil || library.changingDeck)
                     .accessibilityIdentifier("learning.new-deck")
                 }
+            }
+            .fileImporter(isPresented: $choosingTextFile,
+                          allowedContentTypes: [.plainText, .tabSeparatedText]) { result in
+                loadTextFile(result)
+            }
+            .sheet(item: $textImport) { file in
+                LearningTextImportView(
+                    file: file, library: library, selectedDeckID: library.learning?.selectedDeckID
+                )
             }
             .sheet(isPresented: $showsNewDeck) { NewDeckEditor(library: library) }
             .sheet(item: $assigningLanguage) { deck in
@@ -57,6 +76,23 @@ struct LearningView: View {
             while !Task.isCancelled {
                 await library.refreshLearning()
                 try? await Task.sleep(for: .seconds(30))
+            }
+        }
+    }
+
+    private func loadTextFile(_ result: Result<URL, Error>) {
+        loadingTextFile = true
+        let storage = library.storage
+        Task {
+            defer { loadingTextFile = false }
+            do {
+                let url = try result.get()
+                let document = try await Task.detached(priority: .userInitiated) { try StudyTextImport.read(url) }.value
+                if storage === library.storage {
+                    textImport = LearningTextFile(name: url.lastPathComponent, document: document)
+                }
+            } catch {
+                if storage === library.storage { library.error = error.localizedDescription }
             }
         }
     }
@@ -85,7 +121,7 @@ struct LearningView: View {
             }
             .accessibilityIdentifier("learning.manage-deck")
             if deck.cardCount == 0 {
-                Text("Save a word from the browser to start reviewing.")
+                Text("Save a word from the browser or import text to start reviewing.")
                     .foregroundStyle(.secondary)
             } else if let next = deck.nextReview, deck.dueCount == 0 {
                 nextReviewLabel(next)
@@ -98,6 +134,10 @@ struct LearningView: View {
             .buttonStyle(.glass)
             .accessibilityIdentifier("learning.words")
             #if DEBUG
+            if testTextImport, let url = Bundle.main.url(forResource: "LearningNotes", withExtension: "tsv") {
+                Button("Open test text file") { loadTextFile(.success(url)) }
+                    .disabled(loadingTextFile)
+            }
             if testIndexRows {
                 Button("Add test index rows") {
                     addingIndexRows = true
