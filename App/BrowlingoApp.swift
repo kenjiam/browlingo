@@ -845,7 +845,8 @@ private struct BrowserView: View {
             if session.isPrivate {
                 Image(systemName: "lock.shield.fill").accessibilityLabel("Private tab")
             }
-            TextField("Address or search", text: $address)
+            TextField("Address or search", text: $address,
+                      prompt: Text("Address or search").foregroundStyle(Color.primary))
                 .keyboardType(.webSearch)
                 .textContentType(.URL)
                 .textInputAutocapitalization(.never)

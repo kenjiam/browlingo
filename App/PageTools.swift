@@ -397,10 +397,10 @@ struct ReadingListView: View {
                                 Text(verbatim: entry.title).font(.headline)
                                 Text(entry.savedAt, format: .dateTime.year().month().day())
                                     .font(.subheadline)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.primary)
                                 Text(coverageLabel(entry))
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.primary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }

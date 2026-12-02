@@ -4,6 +4,20 @@ import XCTest
 @testable import Browlingo
 
 final class LibraryTests: XCTestCase {
+    func testDeckCountCatalogUsesLocalizedPluralRules() throws {
+        func counts(in language: String) throws -> [String] {
+            let directory = try XCTUnwrap(Bundle.main.url(forResource: language, withExtension: "lproj"))
+            let bundle = try XCTUnwrap(Bundle(url: directory))
+            return [0, 1, 2].map { count in
+                String(localized: "\(count) cards", table: "DeckCounts", bundle: bundle,
+                       locale: Locale(identifier: language))
+            }
+        }
+
+        XCTAssertEqual(try counts(in: "en"), ["0 cards", "1 card", "2 cards"])
+        XCTAssertEqual(try counts(in: "ja"), ["0枚", "1枚", "2枚"])
+    }
+
     func testBrowserArchiveKeepsProfilesSeparateAndValidatesAddresses() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

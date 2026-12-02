@@ -1,0 +1,60 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%lld cards": {
+      "comment": "Number of cards in a learning deck, displayed in the deck list and read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld card"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld cards"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld枚"
+          }
+        }
+      }
+    },
+    "%@ · %lld due": {
+      "comment": "Deck list summary. First argument is the already localized card count. Second is the number due for review.",
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@・復習待ち %lld件"
+          }
+        }
+      }
+    },
+    "%@, %@, %lld due": {
+      "comment": "VoiceOver deck summary: front language, already localized card count, number due for review.",
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@、%@、復習待ち %lld件"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
