@@ -697,8 +697,13 @@ struct DictionaryPopupView: View {
                     .lineLimit(2)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("Close definition", systemImage: "xmark", action: close)
-                    .labelStyle(.iconOnly)
+                Button(action: close) {
+                    Label("Close definition", systemImage: "xmark")
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("lookup.close")
             }
             if let message = popup.message {
                 Text(message).font(.subheadline)

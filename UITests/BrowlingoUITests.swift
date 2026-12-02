@@ -489,8 +489,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(text(in: popup, containing: "An evergreen tree.").waitForExistence(timeout: 8))
         popup.buttons["Save word"].tap()
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
-        popup.buttons["Close definition"].tap()
-        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+        dismissMediaLookup(in: app, definition: "An evergreen tree.")
         app.buttons["pdf.page-text"].tap()
         assertSavedReaderWord(app.buttons["cedar"])
         app.buttons["Done"].tap()
@@ -509,8 +508,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(text(in: popup, containing: "A sheltered place for boats.").waitForExistence(timeout: 8))
         popup.buttons["Save word"].tap()
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
-        popup.buttons["Close definition"].tap()
-        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+        dismissMediaLookup(in: app, definition: "A sheltered place for boats.")
 
         app.buttons["pdf.page-text"].tap()
         let accessibleWord = app.buttons["harbor"]
@@ -544,8 +542,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(text(in: popup, containing: "A sheltered place for boats.").waitForExistence(timeout: 8))
         popup.buttons["Save word"].tap()
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
-        popup.buttons["Close definition"].tap()
-        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+        dismissMediaLookup(in: app, definition: "A sheltered place for boats.")
         assertSavedReaderWord(current.buttons["harbor"])
         attach("reader-video-subtitles")
     }
@@ -571,6 +568,22 @@ final class BrowlingoUITests: XCTestCase {
         attach("reader-youtube-transcript")
         word.tap()
         XCTAssertTrue(text(in: lookupCard(in: app), containing: "An evergreen tree.").waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    private func dismissMediaLookup(in app: XCUIApplication, definition: String,
+                                    file: StaticString = #filePath, line: UInt = #line) {
+        let close = app.buttons["lookup.close"]
+        guard close.waitForExistence(timeout: 5), close.isHittable else {
+            XCTFail("The dictionary close button was not available.", file: file, line: line)
+            return
+        }
+        close.tap()
+
+        XCTAssertTrue(app.buttons["lookup.close"].waitForNonExistence(timeout: 5),
+                      "The dictionary close button remained after tapping it.", file: file, line: line)
+        XCTAssertTrue(text(in: app, containing: definition).waitForNonExistence(timeout: 5),
+                      "The definition remained visible after dismissal.", file: file, line: line)
     }
 
     @MainActor
