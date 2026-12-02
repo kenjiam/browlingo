@@ -101,7 +101,7 @@ The Swift evaluator and rule assets were authored independently. [Pack format an
 
 ## Install on iPhone
 
-Use the manual GitHub Actions workflow to upload to internal TestFlight. [Setup and installation](TESTFLIGHT.md)
+Download the unsigned physical-iPhone IPA from GitHub Actions and sign it locally with a free Apple Account. [Windows installation guide](SIDELOAD.md)
 
 ## Tests
 

@@ -53,44 +53,7 @@ if [[ "$mode" != "ui" ]]; then
 xcodebuild "${common[@]}" -configuration Release build 2>&1 | tee "$artifacts/release-build.log"
 
 release_app="$PWD/DerivedData/Build/Products/Release-iphonesimulator/Browlingo.app"
-test -f "$release_app/Reading.js"
-test -f "$release_app/PageAnalysis.js"
-test -f "$release_app/TranslatePage.js"
-for fixture in TestPage.html TestTranslationPage.html TestDestination.html TestDictionary.zip MalformedDictionary.zip \
-        TestJapanesePage.html TestJapaneseDictionary.zip TestJapaneseSecondDictionary.zip \
-        TestEnglishInflectionPage.html TestEnglishInflectionDictionary.zip \
-        TestReader.pdf TestSubtitleVideo.mp4 TestSubtitleTrack.vtt \
-        TestReader.epub TestReader2.epub TestMokuro TestStudyIndexDictionary.zip TestStudyIndexPage.html; do
-    if [[ -e "$release_app/$fixture" ]]; then
-        echo "Unexpected test fixture in Release app ($fixture)."
-        exit 1
-    fi
-done
-
-python3 - "$release_app" <<'PY'
-import hashlib
-import json
-import sys
-from pathlib import Path
-
-packs = Path("LanguagePacks")
-catalog = json.loads((packs / "catalog.json").read_bytes())
-for release in catalog["packs"]:
-    asset = packs / f'{release["language"]}-v{release["version"]}.json'
-    data = asset.read_bytes()
-    if len(data) != release["size"] or hashlib.sha256(data).hexdigest() != release["sha256"]:
-        sys.exit(f"Catalog does not match {asset}.")
-published = {path.name for path in packs.glob("*.json")}
-for file in Path(sys.argv[1]).rglob("*.json"):
-    if file.name in published:
-        sys.exit(f"Production language pack or catalog found in Release app: {file.name}")
-    try:
-        value = json.loads(file.read_bytes())
-    except (ValueError, OSError):
-        continue
-    if isinstance(value, dict) and {"format", "language", "version", "classes", "rules"} <= value.keys():
-        sys.exit(f"Language rules found in Release app: {file.name}")
-PY
+python3 Scripts/ios-release.py "$release_app"
 fi
 
 result="$artifacts/Browlingo.xcresult"

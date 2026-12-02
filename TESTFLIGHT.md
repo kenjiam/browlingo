@@ -1,4 +1,6 @@
-# Install Browlingo through internal TestFlight
+# Archived TestFlight setup
+
+Browlingo currently uses the [unsigned iPhone IPA workflow](SIDELOAD.md). The optional paid TestFlight workflow is inactive. Its [workflow template](Scripts/TestFlight.workflow.yml.example), signing script, and setup notes are retained for a future decision to enable it.
 
 The **TestFlight Internal Only** workflow builds the Release scheme for physical iOS devices and sends it to App Store Connect. It runs when manually dispatched on main. iPhones need iOS 26 or later. The project uses bundle ID org.browlingo.browlingo and currently has marketing version 0.1.0. TestFlight delivers the signed build to invited testers. [Apple's distribution guide](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)
 
