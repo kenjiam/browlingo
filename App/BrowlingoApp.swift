@@ -35,6 +35,9 @@ final class LibraryModel {
     private(set) var vocabularyRevision = 0
     private(set) var dictionaries: [ProfileDictionary] = []
     private(set) var languageSearchCandidates: [LanguageSearchCandidate] = []
+    private(set) var translationPreferences = WebTranslationPreferences()
+    var suggestedTranslationDownload: TranslationPair?
+    let fixtureTranslation: Bool
     private(set) var learning: LearningOverview?
     private(set) var popup: LookupPanel?
     private(set) var importing = false
@@ -45,8 +48,9 @@ final class LibraryModel {
     @ObservationIgnored private var lookupTask: Task<Void, Never>?
     @ObservationIgnored private var learningRefresh = 0
 
-    init(directory: URL, packStore: LanguagePackStore) {
+    init(directory: URL, packStore: LanguagePackStore, fixtureTranslation: Bool = false) {
         self.directory = directory
+        self.fixtureTranslation = fixtureTranslation
         self.packStore = packStore
         let catalog = LocalLibrary(directory: directory)
         self.catalog = catalog
@@ -112,6 +116,36 @@ final class LibraryModel {
         guard languageSearchCandidates.contains(where: { $0.activeSettings != nil }) else { return active.search }
         return LanguageSearchCandidate.settings(for: SearchLanguageDetection.language(for: text),
                                                 options: languageSearchCandidates, default: active.search)
+    }
+
+    func translationTargets() async -> [LanguageTag] {
+        let history = (try? await catalog.dictionaryLanguageHistory()) ?? []
+        return await OnDeviceWebTranslator.targetChoices(history: history, fixture: fixtureTranslation)
+    }
+
+    func setTranslationPreferences(_ preferences: WebTranslationPreferences) async {
+        guard preferences != translationPreferences else { return }
+        let storage = storage
+        await changeProfile { try await storage.setWebTranslationPreferences(preferences) }
+    }
+
+    private func suggestTranslationData(for dictionaryID: Int64, using storage: LocalLibrary) async {
+        guard !fixtureTranslation, let dictionary = dictionaries.first(where: { $0.id == dictionaryID }),
+              let source = dictionary.termLanguage else { return }
+        let configured = translationPreferences.target(for: source, studyLanguages: studyLanguages)
+        let choices = await translationTargets()
+        let definitions = dictionary.definitionLanguage ?? dictionary.assignedDefinitionLanguage
+        let candidates = [configured, definitions].compactMap { $0 } + choices
+        for target in candidates.prefix(16) where target != source && choices.contains(target) {
+            let pair = TranslationPair(source: source, target: target)
+            let status = await pair.status()
+            guard self.storage === storage else { return }
+            if status == .installed { return }
+            if status == .supported {
+                suggestedTranslationDownload = pair
+                return
+            }
+        }
     }
 
     func refreshPacks() async {
@@ -186,6 +220,8 @@ final class LibraryModel {
                 ? catalog : LocalLibrary(directory: directory, learningProfile: overview.active.id)
             dictionaries = []
             languageSearchCandidates = []
+            translationPreferences = WebTranslationPreferences()
+            suggestedTranslationDownload = nil
             learning = nil
             readingPages = []
         }
@@ -197,9 +233,11 @@ final class LibraryModel {
         do {
             let current = try await storage.profileDictionaries()
             let candidates = try await storage.languageSearchCandidates()
+            let translation = try await storage.webTranslationPreferences()
             if self.storage === storage {
                 dictionaries = current
                 languageSearchCandidates = candidates
+                translationPreferences = translation
             }
         } catch { self.error = error.localizedDescription }
         await refreshLearning()
@@ -300,8 +338,10 @@ final class LibraryModel {
         importing = true
         defer { importing = false }
         do {
-            _ = try await storage.importArchive(at: url)
+            let source = storage
+            let imported = try await source.importArchive(at: url)
             await refresh()
+            Task { await suggestTranslationData(for: imported.id, using: source) }
         } catch { self.error = error.localizedDescription }
     }
 
@@ -315,6 +355,8 @@ final class LibraryModel {
     func setDictionaryLanguage(_ id: Int64, language: LanguageTag?, definitions: Bool) async {
         let storage = storage
         await changeDictionaries { try await storage.setDictionaryLanguage(id, language: language, definitions: definitions) }
+        guard language != nil, self.storage === storage else { return }
+        Task { await suggestTranslationData(for: id, using: storage) }
     }
 
     func moveDictionary(_ id: Int64, up: Bool) async {
@@ -426,7 +468,12 @@ private struct RootView: View {
         #else
         packs = .production
         #endif
-        _library = State(initialValue: LibraryModel(directory: location, packStore: packs))
+        #if DEBUG
+        let translateFixture = session != nil && ProcessInfo.processInfo.environment["BROWLINGO_TEST_TRANSLATE"] == "1"
+        #else
+        let translateFixture = false
+        #endif
+        _library = State(initialValue: LibraryModel(directory: location, packStore: packs, fixtureTranslation: translateFixture))
     }
 
     var body: some View {
@@ -544,7 +591,8 @@ private struct RootView: View {
         case "en": "TestEnglishInflectionPage"
         default: "TestPage"
         }
-        let fixture = testSession == nil ? nil : (wordIndexFixture ? "TestStudyIndexPage" : name)
+        let fixture = testSession == nil ? nil :
+            (library.fixtureTranslation ? "TestTranslationPage" : (wordIndexFixture ? "TestStudyIndexPage" : name))
         browserSession.configure(profile: id, file: file, testFixture: fixture, restoreFixture: restoreBrowserFixture)
         #else
         browserSession.configure(profile: id, file: file, testFixture: nil, restoreFixture: false)
@@ -555,7 +603,7 @@ private struct RootView: View {
 @MainActor
 private struct BrowserView: View {
     private enum PageSheet: String, Identifiable {
-        case analysis, readingList, tabs, bookmarks, history, lookup
+        case analysis, readingList, tabs, bookmarks, history, lookup, translation
         var id: Self { self }
     }
 
@@ -570,6 +618,8 @@ private struct BrowserView: View {
     @State private var estimateFailure: String?
     @State private var estimatePartial = false
     @State private var savingPage = false
+    @State private var translation = BrowserTranslation()
+    @State private var translationScope = WebTranslationScope.page
     @State private var highlightsEnabled = false
     @FocusState private var editingAddress: Bool
     @FocusState private var editingLookup: Bool
@@ -585,6 +635,7 @@ private struct BrowserView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 browserBar
+                translationNotice
 
                 if let error = browser.error ?? session.error {
                     HStack {
@@ -635,6 +686,9 @@ private struct BrowserView: View {
             highlightsEnabled = false
             sheet = nil
         }
+        .task(id: translationContext) {
+            await translation.synchronize(translationContext, in: browser, library: library)
+        }
         .sheet(item: $sheet, onDismiss: { browser.resetReading() }) { value in
             NavigationStack {
                 Group {
@@ -655,6 +709,12 @@ private struct BrowserView: View {
                     case .history:
                         BrowserEntriesView(title: "History", entries: session.archive.history,
                                            open: openBrowserEntry, clear: session.clearHistory)
+                    case .translation:
+                        WebTranslationTargetView(scope: translationScope, library: library) { target in
+                            let scope = translationScope
+                            sheet = nil
+                            Task { await translation.start(scope, target: target, in: browser, library: library) }
+                        }
                     case .lookup:
                         Form {
                             TextField("Word", text: $lookupInput)
@@ -680,6 +740,68 @@ private struct BrowserView: View {
                             .accessibilityIdentifier("page-tools.done")
                     }
                 }
+            }
+        }
+    }
+
+    private var translationContext: BrowserTranslation.Context {
+        BrowserTranslation.Context(profile: library.activeProfile?.id, page: browser.page?.revision, url: browser.page?.url,
+                                   reading: isActive && browser.mode == .reading && !browser.isProtectedVideoPage,
+                                   preferences: library.translationPreferences)
+    }
+
+    @ViewBuilder
+    private var translationNotice: some View {
+        if let status = translation.status {
+            Group {
+                switch status {
+                case .translating:
+                    ProgressView("Translating on this device…").font(.footnote)
+                case .download(let pair):
+                    TranslationPreparationView(pair: pair) {
+                        Task { await translation.retry(in: browser, library: library) }
+                    }
+                    .id(pair)
+                case .translated(let count, let partial):
+                    Text(translationStatusLabel(count: count, partial: partial))
+                        .font(.footnote)
+                        .accessibilityIdentifier("translation.status")
+                case .message(let message):
+                    Text(verbatim: message).font(.footnote).accessibilityIdentifier("translation.message")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+        }
+    }
+
+    private func translationStatusLabel(count: Int, partial: Bool) -> LocalizedStringKey {
+        if partial { return "Translated \(count) text sections. Some content was skipped." }
+        if count == 1 { return "Translated one text section on this device." }
+        return "Translated \(count) text sections on this device."
+    }
+
+    private var translationMenu: some View {
+        Section("Translation") {
+            Button("Translate Selection", systemImage: "text.viewfinder") {
+                translationScope = .selection
+                sheet = .translation
+            }
+            .disabled(browser.page == nil)
+            Button("Translate Page", systemImage: "translate") {
+                translationScope = .page
+                sheet = .translation
+            }
+            .disabled(browser.page == nil)
+            if translation.hasTranslation {
+                Button("Original and Translation") {
+                    Task { await browser.setTranslationStyle(.parallel) }
+                }
+                Button("Translation Only") {
+                    Task { await browser.setTranslationStyle(.translationOnly) }
+                }
+                Button("Restore Original", systemImage: "arrow.uturn.backward") { translation.reset(in: browser) }
             }
         }
     }
@@ -775,6 +897,10 @@ private struct BrowserView: View {
                       library.activeProfile == nil || library.changingProfile)
             Button("Reading List", systemImage: "books.vertical") { sheet = .readingList }
                 .disabled(session.isPrivate || library.activeProfile == nil || library.changingProfile)
+
+            if browser.mode == .reading, !browser.isProtectedVideoPage {
+                translationMenu
+            }
 
             Section("Reading") {
                 Button(browser.mode.rawValue, systemImage: browser.mode == .reading ? "book.fill" : "safari",

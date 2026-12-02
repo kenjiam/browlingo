@@ -273,10 +273,22 @@
 			path = StudyProfile.swift;
 			sourceTree = "<group>";
 		};
+		000000000000000000000101 /* WebTranslation.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = WebTranslation.swift;
+			sourceTree = "<group>";
+		};
 		000000000000000000000048 /* PageTools.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = PageTools.swift;
+			sourceTree = "<group>";
+		};
+		000000000000000000000102 /* TranslatePage.js */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.javascript;
+			path = TranslatePage.js;
 			sourceTree = "<group>";
 		};
 		000000000000000000000049 /* PageAnalysis.js */ = {
@@ -334,6 +346,8 @@
 				000000000000000000000044,
 				000000000000000000000045,
 				000000000000000000000048,
+				000000000000000000000101,
+				000000000000000000000102,
 				000000000000000000000049,
 				00000000000000000000004C,
 				000000000000000000000055,
@@ -369,6 +383,12 @@
 				00000000000000000000000F,
 			);
 			path = UITests;
+			sourceTree = "<group>";
+		};
+		000000000000000000000105 /* TestTranslationPage.html */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.html;
+			path = TestTranslationPage.html;
 			sourceTree = "<group>";
 		};
 		000000000000000000000011 /* TestPage.html */ = {
@@ -431,6 +451,7 @@
 				E97BB170FD3AE2F2B48B0888,
 				E97BB170FD3AE2F2B48B0889,
 				E97BB170FD3AE2F2B48B088A,
+				000000000000000000000105,
 				000000000000000000000011,
 				00000000000000000000008A,
 				00000000000000000000008C,
@@ -495,6 +516,7 @@
 				TestReader2.epub,
 				TestMokuro,
 				TestPage.html,
+				TestTranslationPage.html,
 				TestReader.pdf,
 				TestSubtitleVideo.mp4,
 				TestSubtitleTrack.vtt,
@@ -550,9 +572,17 @@
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000045;
 		};
+		000000000000000000000103 /* WebTranslation.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000101;
+		};
 		00000000000000000000004A /* PageTools.swift in Sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000048;
+		};
+		000000000000000000000104 /* TranslatePage.js in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000102;
 		};
 		00000000000000000000004B /* PageAnalysis.js in Resources */ = {
 			isa = PBXBuildFile;
@@ -591,6 +621,7 @@
 				000000000000000000000043,
 				000000000000000000000046,
 				000000000000000000000047,
+				000000000000000000000103,
 				00000000000000000000004A,
 				00000000000000000000004D,
 				000000000000000000000057,
@@ -608,6 +639,10 @@
 		000000000000000000000024 /* Reading.js in Resources */ = {
 			isa = PBXBuildFile;
 			fileRef = 00000000000000000000000A;
+		};
+		000000000000000000000106 /* TestTranslationPage.html in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000105;
 		};
 		000000000000000000000025 /* TestPage.html in Resources */ = {
 			isa = PBXBuildFile;
@@ -644,7 +679,9 @@
 				E97BB170FD3AE2F2B48B088E,
 				E97BB170FD3AE2F2B48B0890,
 				000000000000000000000024,
+				000000000000000000000104,
 				00000000000000000000004B,
+				000000000000000000000106,
 				000000000000000000000025,
 				00000000000000000000008B,
 				00000000000000000000008D,

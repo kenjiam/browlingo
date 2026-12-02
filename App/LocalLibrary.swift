@@ -227,6 +227,13 @@ actor LocalLibrary {
             }
             if version < 7 { try Self.migrateSharedDecks(in: db) }
             if version < 8 { try Self.migrateLanguageSearch(in: db) }
+            if version < 9 {
+                try db.execute("""
+                    ALTER TABLE study_profiles ADD COLUMN translation_settings TEXT NOT NULL DEFAULT '{}';
+                    PRAGMA user_version = 9;
+                    """)
+                try Self.normalizeLegacyDictionarySources(in: db)
+            }
         }
         database = db
         return db
@@ -658,6 +665,29 @@ extension LocalLibrary {
         }
     }
 
+    func webTranslationPreferences() throws -> WebTranslationPreferences {
+        try connection().evaluate("SELECT translation_settings FROM study_profiles WHERE id = ?") { statement in
+            try Database.bind(learningProfile, to: 1, in: statement)
+            let result = sqlite3_step(statement)
+            guard result != SQLITE_DONE else { throw ProfileError.unavailable }
+            try Database.check(result, SQLITE_ROW)
+            let data = Data(Database.text(statement, 0).utf8)
+            return (try? JSONDecoder().decode(WebTranslationPreferences.self, from: data)) ?? WebTranslationPreferences()
+        }
+    }
+
+    func setWebTranslationPreferences(_ settings: WebTranslationPreferences) throws {
+        let data = try JSONEncoder().encode(settings)
+        try connection().evaluate("UPDATE study_profiles SET translation_settings = ? WHERE id = ? RETURNING id") { statement in
+            try Database.bind(String(decoding: data, as: UTF8.self), to: 1, in: statement)
+            try Database.bind(learningProfile, to: 2, in: statement)
+            let result = sqlite3_step(statement)
+            guard result != SQLITE_DONE else { throw ProfileError.unavailable }
+            try Database.check(result, SQLITE_ROW)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+    }
+
     func setInflectionLanguage(_ language: InflectionLanguage?) throws {
         try connection().evaluate("UPDATE study_profiles SET inflection_language = ? WHERE id = ? RETURNING id") { statement in
             try Database.bind(language?.rawValue ?? "", to: 1, in: statement)
@@ -698,6 +728,21 @@ extension LocalLibrary {
             guard result != SQLITE_DONE else { throw ProfileError.dictionaryUnavailable }
             try Database.check(result, SQLITE_ROW)
             try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+    }
+
+    private static func normalizeLegacyDictionarySources(in db: Database) throws {
+        let oldTags = try db.evaluate("SELECT DISTINCT source_language FROM dictionaries WHERE source_language != ''") { statement in
+            try Database.rows(statement) { Database.text(statement, 0) }
+        }
+        for old in oldTags {
+            let canonical = LanguageTag(old)?.rawValue ?? ""
+            guard canonical != old else { continue }
+            try db.evaluate("UPDATE dictionaries SET source_language = ? WHERE source_language = ?") { statement in
+                try Database.bind(canonical, to: 1, in: statement)
+                try Database.bind(old, to: 2, in: statement)
+                try Database.check(sqlite3_step(statement), SQLITE_DONE)
+            }
         }
     }
 

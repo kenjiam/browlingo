@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
 
       - name: Test page scripts
-        run: node --test Tests/Reading.test.cjs Tests/PageAnalysis.test.cjs
+        run: node --test Tests/Reading.test.cjs Tests/PageAnalysis.test.cjs Tests/TranslatePage.test.cjs
 
       - name: Build, test and export screenshots on iPhone 17
         timeout-minutes: 37

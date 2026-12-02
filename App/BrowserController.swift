@@ -98,6 +98,8 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let readingSource: String
     private let pageToolsWorld = WKContentWorld.world(name: "BrowlingoPageTools")
     private let pageToolsSource: String?
+    private let translationWorld = WKContentWorld.world(name: "BrowlingoTranslation")
+    private let translationSource: String?
     private let readingDoubleTap = ReadingTapRecognizer(target: nil, action: nil)
     private let publicationWordTap: ReadingTapRecognizer?
     private var revision = 0
@@ -129,6 +131,8 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         readingSource = sourceURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
         pageToolsSource = Bundle.main.url(forResource: "PageAnalysis", withExtension: "js")
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        translationSource = publication == nil ? Bundle.main.url(forResource: "TranslatePage", withExtension: "js")
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) } : nil
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
 
@@ -328,6 +332,47 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         return try JSONDecoder().decode(Result.self, from: Data(json.utf8))
     }
 
+    func sampleTranslationPage(_ page: BrowserPage) async throws -> WebTranslationCapture {
+        try await translationOperation("samplePage", arguments: [], page: page)
+    }
+
+    func captureTranslation(_ scope: WebTranslationScope, token: String,
+                            page: BrowserPage) async throws -> WebTranslationCapture {
+        try await translationOperation("capture", arguments: [scope.rawValue, token], page: page)
+    }
+
+    func applyTranslation(_ segments: [WebTranslationSegment], token: String, style: InlineTranslationDisplay,
+                          target: LanguageTag, page: BrowserPage) async throws -> WebTranslationResult {
+        let items: [[String: Any]] = segments.map { ["id": $0.id, "text": $0.text] }
+        return try await translationOperation("apply", arguments: [token, items, style.rawValue, target.rawValue], page: page)
+    }
+
+    func setTranslationStyle(_ style: InlineTranslationDisplay) async {
+        guard let page else { return }
+        do {
+            let _: Bool = try await translationOperation("setStyle", arguments: [NSNull(), style.rawValue], page: page)
+        } catch { /* Navigation invalidates style requests. */ }
+    }
+
+    func clearTranslation() {
+        webView.evaluateJavaScript("globalThis.browlingoTranslation?.clear(); void 0", in: nil, in: translationWorld)
+    }
+
+    private func translationOperation<Result: Decodable>(_ name: String, arguments: [Any], page: BrowserPage) async throws -> Result {
+        guard mode == .reading, isCurrent(page), !Self.isProtectedVideoURL(page.url), translationSource != nil else {
+            throw WebTranslationIssue.unavailable
+        }
+        try Task.checkCancellation()
+        let payload = try await webView.callAsyncJavaScript(
+            "return JSON.stringify(globalThis.browlingoTranslation?.[operation](...parameters) ?? true);",
+            arguments: ["operation": name, "parameters": arguments], in: nil, contentWorld: translationWorld
+        )
+        try Task.checkCancellation()
+        guard mode == .reading, isCurrent(page) else { throw WebTranslationIssue.changed }
+        guard let json = payload as? String, json.utf8.count <= 180_000 else { throw WebTranslationIssue.unavailable }
+        return try JSONDecoder().decode(Result.self, from: Data(json.utf8))
+    }
+
     var pageViewportIsMoving: Bool {
         let scroll = webView.scrollView
         return scroll.isTracking || scroll.isDragging || scroll.isDecelerating || scroll.isZooming || scroll.isZoomBouncing
@@ -430,6 +475,11 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if let pageToolsSource {
             controller.addUserScript(WKUserScript(
                 source: pageToolsSource, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: pageToolsWorld
+            ))
+        }
+        if let translationSource {
+            controller.addUserScript(WKUserScript(
+                source: translationSource, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: translationWorld
             ))
         }
     }

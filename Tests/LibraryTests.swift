@@ -482,6 +482,7 @@ final class LibraryTests: XCTestCase {
                 ALTER TABLE learning_decks DROP COLUMN language_tag;
                 DROP TABLE profile_language_search;
                 DROP TABLE language_search_options;
+                ALTER TABLE study_profiles DROP COLUMN translation_settings;
                 PRAGMA user_version = 3;
                 """)
 
@@ -520,6 +521,7 @@ final class LibraryTests: XCTestCase {
                 ALTER TABLE learning_decks DROP COLUMN language_tag;
                 DROP TABLE profile_language_search;
                 DROP TABLE language_search_options;
+                ALTER TABLE study_profiles DROP COLUMN translation_settings;
                 PRAGMA user_version = 4;
                 """)
             let migrated = LocalLibrary(directory: directory)
@@ -964,6 +966,31 @@ final class LibraryTests: XCTestCase {
             SearchSettings(engine: .naver, language: .automatic)
         }
         XCTAssertEqual(search?.host, "m.search.naver.com")
+    }
+
+    func testTranslationRulesKeepScopeDisplaysAndProfilesIndependent() async throws {
+        let en = try XCTUnwrap(LanguageTag("en"))
+        let ja = try XCTUnwrap(LanguageTag("ja"))
+        let fr = try XCTUnwrap(LanguageTag("fr"))
+        try await withLibrary { directory, library in
+            let initial = try await library.webTranslationPreferences()
+            XCTAssertEqual(initial, WebTranslationPreferences())
+            let configured = WebTranslationPreferences(pageDisplay: .parallel, selectionDisplay: .translationOnly,
+                                                       studyTargets: ["ja": "fr"], otherTarget: "en")
+            try await library.setWebTranslationPreferences(configured)
+            let reopened = LocalLibrary(directory: directory)
+            let result = try await reopened.webTranslationPreferences()
+            XCTAssertEqual(result.display(for: .page), .parallel)
+            XCTAssertEqual(result.display(for: .selection), .translationOnly)
+            XCTAssertEqual(result.target(for: ja, studyLanguages: [ja, fr]), fr)
+            XCTAssertNil(result.target(for: fr, studyLanguages: [ja, fr]))
+            XCTAssertEqual(result.target(for: ja, studyLanguages: [fr]), en)
+            try await reopened.createProfile("Other")
+            let profiles = try await reopened.profiles()
+            let other = LocalLibrary(directory: directory, learningProfile: profiles.active.id)
+            let off = try await other.webTranslationPreferences()
+            XCTAssertFalse(off.hasAutomaticTargets)
+        }
     }
 
     func testDeckRelevanceChoosesExactlyOneGroup() throws {

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Translation fixture</title>
+<style>
+  :root { color-scheme: light dark; font: 20px system-ui; }
+  body { margin: 30px 14px; }
+  p, button { margin: 15px 0; }
+</style>
+<h1>Translation fixture</h1>
+<p>The cedar is an evergreen tree with green needles.</p>
+<p><span id="selected">harbor</span></p>
+<p>Boats will find safe shelter from the wind here.</p>
+<p><a href="TestDestination.html" aria-label="cedar">cedar</a></p>
+<button id="select">Select harbor in fixture</button>
+<script>
+document.getElementById("select").addEventListener("click", () => {
+  const range = document.createRange();
+  range.selectNodeContents(document.getElementById("selected"));
+  const selection = getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+});
+</script>
+</html>

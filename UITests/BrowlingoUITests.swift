@@ -5,10 +5,11 @@ final class BrowlingoUITests: XCTestCase {
 
     @MainActor
     private func startApp(language: String? = nil, servePacks: Bool = true, wordIndex: Bool = false,
-                          restoredPage: String? = nil) -> XCUIApplication {
+                          restoredPage: String? = nil, translation: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launchEnvironment["BROWLINGO_TEST_LIBRARY"] = libraryID
+        if translation { app.launchEnvironment["BROWLINGO_TEST_TRANSLATE"] = "1" }
         if wordIndex { app.launchEnvironment["BROWLINGO_TEST_WORD_INDEX"] = "1" }
         if restoredPage != nil { app.launchEnvironment["BROWLINGO_TEST_RESTORE_BROWSER"] = "1" }
         if let language {
@@ -32,7 +33,8 @@ final class BrowlingoUITests: XCTestCase {
         case "en": "English inflection fixture"
         default: "Reading fixture"
         }
-        XCTAssertTrue(app.webViews.staticTexts[restoredPage ?? (wordIndex ? "Study word fixture" : title)].waitForExistence(timeout: 10))
+        let fixtureTitle = translation ? "Translation fixture" : wordIndex ? "Study word fixture" : title
+        XCTAssertTrue(app.webViews.staticTexts[restoredPage ?? fixtureTitle].waitForExistence(timeout: 10))
         return app
     }
 
@@ -334,6 +336,89 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
+    func testReadingModeShowsAndRestoresInlineTranslationsUsingFixtureEngine() {
+        let app = startApp(translation: true)
+        openSettings(.installedDictionaries, in: app)
+        app.buttons["Import test dictionary"].tap()
+        let title = "Browlingo Test Dictionary"
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
+        openSettings(.assignments, in: app)
+        chooseProfileOption(in: app, picker: "dictionary.definition-language.\(title)", option: "Japanese")
+
+        openTranslationSettings(in: app)
+        chooseProfileOption(in: app, picker: "translation.selection-display", option: "Translation Only")
+        XCTAssertTrue(profilePicker(in: app, id: "translation.page-display", value: "Original and Translation").exists)
+        XCTAssertTrue(profilePicker(in: app, id: "translation.selection-display", value: "Translation Only").exists)
+        attach("settings-translation")
+
+        app.tabBars.buttons["Browser"].tap()
+        switchBrowserMode(in: app)
+        let harbor = app.webViews.staticTexts["harbor"]
+        let status = app.staticTexts["translation.status"]
+        XCTAssertTrue(harbor.waitForExistence(timeout: 5))
+        app.webViews.buttons["Select harbor in fixture"].tap()
+        requestFixtureTranslation("Translate Selection", in: app)
+        XCTAssertTrue(status.waitForExistence(timeout: 8))
+        XCTAssertEqual(status.label, "Translated one text section on this device.")
+        XCTAssertTrue(harbor.waitForNonExistence(timeout: 5))
+        attach("browser-selection-translation")
+
+        translationMenuAction("Restore Original", in: app)
+        XCTAssertTrue(status.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(harbor.waitForExistence(timeout: 5))
+
+        requestFixtureTranslation("Translate Page", in: app)
+        XCTAssertTrue(status.waitForExistence(timeout: 8))
+        XCTAssertTrue(harbor.exists)
+        attach("browser-page-translation")
+
+        let link = app.webViews.links["cedar"]
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+        let lookup = lookupCard(in: app)
+        XCTAssertTrue(text(in: lookup, containing: "An evergreen tree.").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.webViews.staticTexts["Translation fixture"].exists)
+        link.doubleTap()
+        XCTAssertTrue(app.webViews.staticTexts["Linked destination"].waitForExistence(timeout: 10))
+        XCTAssertTrue(status.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(lookup.waitForNonExistence(timeout: 5))
+
+        openTranslationSettings(in: app)
+        chooseProfileOption(in: app, picker: "translation.automatic.other", option: "Japanese")
+        XCTAssertTrue(profilePicker(in: app, id: "translation.automatic.other", value: "Japanese").waitForExistence(timeout: 5))
+        app.tabBars.buttons["Browser"].tap()
+        XCTAssertTrue(status.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.webViews.staticTexts["Linked destination"].exists)
+    }
+
+    @MainActor
+    private func openTranslationSettings(in app: XCUIApplication) {
+        app.tabBars.buttons["Settings"].tap()
+        if app.navigationBars["Translation"].exists { return }
+        showSettingsHome(in: app)
+        let link = app.buttons["settings.translation"]
+        revealSettingsRow(link, scrollingDown: true, in: app)
+        link.tap()
+        XCTAssertTrue(app.navigationBars["Translation"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func translationMenuAction(_ label: String, in app: XCUIApplication) {
+        app.buttons["browser.page-tools"].tap()
+        let action = app.buttons[label]
+        XCTAssertTrue(action.waitForExistence(timeout: 5))
+        action.tap()
+    }
+
+    @MainActor
+    private func requestFixtureTranslation(_ scope: String, in app: XCUIApplication) {
+        translationMenuAction(scope, in: app)
+        let target = app.buttons["translation.target.ja"]
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
+        target.tap()
+    }
+
+    @MainActor
     func testPageAnalysisPrivateHighlightsAndReadingList() {
         let app = startApp()
         openSettings(.installedDictionaries, in: app)
@@ -540,6 +625,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(profilePicker(in: relaunched, id: "profile.active", value: "Island Study JP").waitForExistence(timeout: 5))
         XCTAssertTrue(profilePicker(in: relaunched, id: "profile.results-language", value: "English").exists)
         XCTAssertTrue(profilePicker(in: relaunched, id: "profile.inflection-language", value: "Japanese").exists)
+        revealSettingsRow(relaunched.buttons["profile.word-index"], scrollingDown: true, in: relaunched)
         XCTAssertTrue(profilePicker(in: relaunched, id: "profile.word-index", value: "Japanese 五十音").exists)
 
         chooseProfileOption(in: relaunched, picker: "profile.active", option: "Default")
@@ -550,6 +636,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertEqual(shared.value as? String, "0")
         showSettingsHome(in: relaunched)
         XCTAssertTrue(profilePicker(in: relaunched, id: "profile.inflection-language", value: "Exact matches only").exists)
+        revealSettingsRow(relaunched.buttons["profile.word-index"], scrollingDown: true, in: relaunched)
         XCTAssertTrue(profilePicker(in: relaunched, id: "profile.word-index", value: "English A–Z").exists)
         openSettings(.assignments, in: relaunched)
         XCTAssertTrue(profilePicker(in: relaunched, id: languageID, value: "Unspecified").waitForExistence(timeout: 5))

@@ -16,6 +16,14 @@ struct SettingsView<InstalledDictionaries: View>: View {
                     ProfileWordIndexPicker(profileID: active.id)
                         .id(active.id)
                 }
+                Section("Translation") {
+                    NavigationLink("Translation Settings") { WebTranslationSettingsView(library: library) }
+                        .accessibilityIdentifier("settings.translation")
+                    if library.suggestedTranslationDownload != nil {
+                        Text("Apple language data is available to download.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
                 Section("Shared on this device") {
                     NavigationLink {
                         dictionaries

@@ -37,7 +37,8 @@ xcodebuild "${common[@]}" -configuration Release build 2>&1 | tee "$artifacts/re
 release_app="$PWD/DerivedData/Build/Products/Release-iphonesimulator/Browlingo.app"
 test -f "$release_app/Reading.js"
 test -f "$release_app/PageAnalysis.js"
-for fixture in TestPage.html TestDestination.html TestDictionary.zip MalformedDictionary.zip \
+test -f "$release_app/TranslatePage.js"
+for fixture in TestPage.html TestTranslationPage.html TestDestination.html TestDictionary.zip MalformedDictionary.zip \
         TestJapanesePage.html TestJapaneseDictionary.zip TestJapaneseSecondDictionary.zip \
         TestEnglishInflectionPage.html TestEnglishInflectionDictionary.zip \
         TestReader.pdf TestSubtitleVideo.mp4 TestSubtitleTrack.vtt \
@@ -112,6 +113,9 @@ expected = {
     "language-pack-management",
     "profile-dictionary-settings",
     "settings-study-languages",
+    "settings-translation",
+    "browser-selection-translation",
+    "browser-page-translation",
     "settings-language-search",
     "profiles-search-settings",
     "settings-profile-management",
