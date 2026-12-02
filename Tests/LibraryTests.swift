@@ -968,6 +968,37 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(search?.host, "m.search.naver.com")
     }
 
+    func testAutomaticTranslationResolvesEquivalentStudyTagsBeforeOtherLanguages() throws {
+        let traditional = try XCTUnwrap(LanguageTag("zh-Hant"))
+        let taiwan = try XCTUnwrap(LanguageTag("zh-TW"))
+        let expandedTraditional = try XCTUnwrap(LanguageTag("zh-Hant-TW"))
+        let simplified = try XCTUnwrap(LanguageTag("zh-Hans"))
+        let china = try XCTUnwrap(LanguageTag("zh-CN"))
+        let explicitSimplifiedInTaiwan = try XCTUnwrap(LanguageTag("zh-Hans-TW"))
+        let generic = try XCTUnwrap(LanguageTag("zh"))
+        let english = try XCTUnwrap(LanguageTag("en"))
+        let japanese = try XCTUnwrap(LanguageTag("ja"))
+        let french = try XCTUnwrap(LanguageTag("fr"))
+
+        var preferences = WebTranslationPreferences(otherTarget: "en")
+        XCTAssertNil(preferences.target(for: taiwan, studyLanguages: [traditional]))
+        XCTAssertNil(preferences.target(for: china, studyLanguages: [simplified]))
+        XCTAssertEqual(preferences.target(for: taiwan, studyLanguages: [explicitSimplifiedInTaiwan]), english)
+
+        preferences.studyTargets = ["zh-Hant": "ja", "zh": "fr"]
+        XCTAssertEqual(preferences.target(for: taiwan, studyLanguages: [traditional]), japanese)
+        XCTAssertEqual(preferences.target(for: taiwan, studyLanguages: [generic, traditional]), japanese)
+        XCTAssertEqual(preferences.target(for: china, studyLanguages: [traditional]), english)
+        XCTAssertEqual(preferences.target(for: simplified, studyLanguages: [traditional]), english)
+        XCTAssertEqual(preferences.target(for: explicitSimplifiedInTaiwan, studyLanguages: [traditional]), english)
+        XCTAssertEqual(preferences.target(for: china, studyLanguages: [generic, traditional]), french)
+        XCTAssertEqual(preferences.target(for: taiwan, studyLanguages: [expandedTraditional, traditional]), japanese)
+
+        XCTAssertNil(preferences.target(for: taiwan, studyLanguages: [traditional, taiwan]))
+        preferences.studyTargets[taiwan.rawValue] = french.rawValue
+        XCTAssertEqual(preferences.target(for: taiwan, studyLanguages: [traditional, taiwan]), french)
+    }
+
     func testTranslationRulesKeepScopeDisplaysAndProfilesIndependent() async throws {
         let en = try XCTUnwrap(LanguageTag("en"))
         let ja = try XCTUnwrap(LanguageTag("ja"))

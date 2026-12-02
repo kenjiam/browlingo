@@ -35,8 +35,16 @@ struct WebTranslationPreferences: Codable, Equatable, Sendable {
     var hasAutomaticTargets: Bool { !studyTargets.isEmpty || otherTarget != nil }
 
     func target(for source: LanguageTag, studyLanguages: [LanguageTag]) -> LanguageTag? {
-        if let study = studyLanguages.first(where: { $0 == source }) ??
-            studyLanguages.first(where: { $0.rawValue == source.primary }) {
+        var study = studyLanguages.first { $0 == source }
+        if study == nil, source.rawValue != source.primary {
+            // Fill missing script/region subtags without changing any stored language tags.
+            let maximalSource = Locale.Language(identifier: source.rawValue).maximalIdentifier
+            study = studyLanguages.lazy.filter { tag in
+                tag.primary == source.primary && tag.rawValue != tag.primary &&
+                    Locale.Language(identifier: tag.rawValue).maximalIdentifier == maximalSource
+            }.min { $0.rawValue < $1.rawValue }
+        }
+        if let study = study ?? studyLanguages.first(where: { $0.rawValue == source.primary }) {
             return studyTargets[study.rawValue].flatMap { LanguageTag($0) }
         }
         return otherTarget.flatMap { LanguageTag($0) }
