@@ -265,6 +265,7 @@ struct SubtitleReader: View {
         }
         .onAppear { playback.monitor() }
         .onDisappear {
+            if isActive { library.lookup(nil) }
             playback.stopMonitoring()
             importTask?.cancel()
         }

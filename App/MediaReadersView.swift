@@ -145,19 +145,19 @@ struct ReaderDirectionMenu: View {
 struct MediaLookupOverlay: ViewModifier {
     let library: LibraryModel
     let isActive: Bool
+    var anchor: LookupAnchor?
     var insets: UIEdgeInsets = .zero
     var close: (() -> Void)?
 
     func body(content: Content) -> some View {
         content.overlay {
             if isActive, let popup = library.popup {
-                LookupPlacement(anchor: popup.request.anchor, upperHalf: popup.request.upperHalf, insets: insets) {
+                LookupPlacement(anchor: anchor, upperHalf: popup.request.upperHalf, insets: insets) {
                     DictionaryPopupView(popup: popup, library: library, close: close ?? { library.lookup(nil) },
                                         compact: true)
                 }
             }
         }
-        .onDisappear { if isActive { library.lookup(nil) } }
     }
 }
 

@@ -150,6 +150,7 @@ struct LocalPDFReader: View {
     @State private var pageWords = ""
     @State private var lines: [PDFRecognizedLine] = []
     @State private var selected: PDFReaderHit?
+    @State private var lookupAnchor: LookupAnchor?
     @State private var vocabulary: MediaVocabularySnapshot?
 
     private var statuses: [String: WordStudyStatus] {
@@ -188,13 +189,14 @@ struct LocalPDFReader: View {
 
                 PDFReaderSurface(document: document, pageIndex: pageIndex, direction: direction,
                                  extracted: pageWords, lines: lines, selected: selected, statuses: statuses,
-                                 lookup: lookup, pageChanged: { index in showPage(index, in: document) },
+                                 lookup: lookup, moveLookupAnchor: { lookupAnchor = $0 },
+                                 pageChanged: { index in showPage(index, in: document) },
                                  dismissLookup: { library.lookup(nil) }, followExternalLink: { openURL($0) })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("PDF page")
                     .accessibilityIdentifier("pdf.canvas")
-                    .modifier(MediaLookupOverlay(library: library, isActive: isActive))
+                    .modifier(MediaLookupOverlay(library: library, isActive: isActive, anchor: lookupAnchor))
 
                 if !extractedText && lines.isEmpty {
                     if recognition != nil {
@@ -276,9 +278,13 @@ struct LocalPDFReader: View {
             Text(error ?? "")
         }
         .onChange(of: library.popup == nil) { _, closed in
-            if closed { selected = nil }
+            if closed {
+                selected = nil
+                lookupAnchor = nil
+            }
         }
         .onDisappear {
+            if isActive { library.lookup(nil) }
             cancelRecognition()
             openingTask?.cancel()
         }
@@ -316,6 +322,7 @@ struct LocalPDFReader: View {
 
     private func lookup(_ request: LookupRequest, _ hit: PDFReaderHit?) {
         selected = hit
+        lookupAnchor = request.anchor
         library.lookup(request)
     }
 
@@ -505,6 +512,7 @@ private struct PDFReaderSurface: UIViewRepresentable {
     let selected: PDFReaderHit?
     let statuses: [String: WordStudyStatus]
     let lookup: (LookupRequest, PDFReaderHit?) -> Void
+    let moveLookupAnchor: (LookupAnchor?) -> Void
     let pageChanged: (Int) -> Void
     let dismissLookup: () -> Void
     let followExternalLink: (URL) -> Void
@@ -653,18 +661,20 @@ private struct PDFReaderSurface: UIViewRepresentable {
                 stopTrackingAnchor()
                 return
             }
-            guard view.currentPage === position.page, view.bounds == position.viewport else {
+            guard view.currentPage === position.page else {
                 stopTrackingAnchor()
-                source.dismissLookup()
+                source.moveLookupAnchor(nil)
                 return
             }
             let current = view.convert(position.pageRect, from: position.page)
             let original = position.viewRect
             let tolerance: CGFloat = 2
-            if abs(current.minX - original.minX) > tolerance || abs(current.maxX - original.maxX) > tolerance ||
+            if view.bounds != position.viewport ||
+                abs(current.minX - original.minX) > tolerance || abs(current.maxX - original.maxX) > tolerance ||
                 abs(current.minY - original.minY) > tolerance || abs(current.maxY - original.maxY) > tolerance {
-                stopTrackingAnchor()
-                source.dismissLookup()
+                anchorPosition = (position.page, position.pageRect, current, view.bounds)
+                // Layout can change while the card presents its definition or deck editor.
+                source.moveLookupAnchor(PDFLookupGeometry.anchor(for: current, in: view.bounds))
             }
         }
 

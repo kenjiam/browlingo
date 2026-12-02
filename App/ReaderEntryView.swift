@@ -256,6 +256,7 @@ private struct LocalPublicationView: View {
     @State private var page: Int
     @State private var direction: ReaderDirection
     @State private var pageSwipe = PublicationPageSwipe()
+    @State private var lookupAnchor: LookupAnchor?
     @State private var preparationFailed = false
     @State private var highlightsEnabled = false
 
@@ -290,6 +291,7 @@ private struct LocalPublicationView: View {
                             }
                         }
                         .modifier(MediaLookupOverlay(library: library, isActive: isActive,
+                                                     anchor: lookupAnchor,
                                                      insets: browser.webView.scrollView.adjustedContentInset,
                                                      close: browser.resetReading))
                 }
@@ -348,7 +350,9 @@ private struct LocalPublicationView: View {
             positionChanged(page)
         }
         .onChange(of: browser.viewportRevision) { _, _ in
-            if isActive, library.popup?.request.anchor != nil { browser.resetReading() }
+            // A scroll, zoom, or the deck editor's keyboard can invalidate the WebView rectangle.
+            // Keep the active lookup and its sheets while the preview falls back to the viewport edge.
+            if lookupAnchor != nil { lookupAnchor = nil }
         }
         .onDisappear {
             pageSwipe.detach()
@@ -375,7 +379,11 @@ private struct LocalPublicationView: View {
     }
 
     private func listenForLookup() {
-        browser.onLookup = { [weak library] request in library?.lookup(request) }
+        let anchor = $lookupAnchor
+        browser.onLookup = { [weak library] request in
+            anchor.wrappedValue = request?.anchor
+            library?.lookup(request)
+        }
     }
 
     private func show(_ index: Int) {
