@@ -442,7 +442,8 @@ enum PDFTextHit {
                     let context = MediaLexicon.japaneseContext(in: text, utf16Offset: hit.location)
                     let request = MediaLexicon.lookupRequest(in: window, words: tokens, at: index,
                                                               japanese: context, upperHalf: upperHalf)
-                    return (withLineContext(request, page: page, point: point, offset: offset), selected)
+                    return (withLineContext(request, page: page, window: window, pageStart: start,
+                                            words: tokens, hit: index, offset: offset - start), selected)
                 }
             }
         }
@@ -453,21 +454,42 @@ enum PDFTextHit {
         guard !tokens.isEmpty else { return nil }
         let context = MediaLexicon.japaneseContext(in: text, utf16Offset: offset)
         let request = MediaLexicon.lookupRequest(in: word, words: tokens, at: 0, japanese: context, upperHalf: upperHalf)
-        return (withLineContext(request, page: page, point: point, offset: offset), selected)
+        return (request, selected)
     }
 
-    private static func withLineContext(_ request: LookupRequest, page: PDFPage, point: CGPoint,
-                                        offset: Int) -> LookupRequest {
+    private static func withLineContext(_ request: LookupRequest, page: PDFPage, window: String, pageStart: Int,
+                                        words: [MediaWord], hit: Int, offset: Int) -> LookupRequest {
         guard request.japanese == nil, let word = request.sourceWord,
-              word.range(of: #"^\p{Latin}"#, options: .regularExpression) != nil,
-              let line = page.selectionForLine(at: point), line.numberOfTextRanges(on: page) == 1,
-              let text = line.string, text.utf16.count <= 12_000,
-              !text.trimmingCharacters(in: .newlines).contains(where: \.isNewline) else { return request }
-        let range = line.range(at: 0, on: page)
-        guard range.location != NSNotFound, range.length == text.utf16.count, NSLocationInRange(offset, range) else {
-            return request
+              word.range(of: #"^\p{Latin}"#, options: .regularExpression) != nil else { return request }
+
+        // PDFKit's line selection and extracted string need not describe the same range.
+        // Verify each adjacent word against its own page-space bounds before joining it.
+        func bounds(at index: Int) -> CGRect? {
+            let local = NSRange(words[index].range, in: window)
+            let range = NSRange(location: pageStart + local.location, length: local.length)
+            guard NSMaxRange(range) <= page.numberOfCharacters,
+                  let selection = page.selection(for: range), selection.string == words[index].term else { return nil }
+            let rect = selection.bounds(for: page)
+            return rect.isEmpty || rect.isInfinite ? nil : rect
         }
-        let candidates = LatinTapContext(text: text, offset: offset - range.location).candidates()
+
+        func adjacent(_ first: Int, _ second: Int) -> Bool {
+            let gap = window[words[first].range.upperBound..<words[second].range.lowerBound]
+            guard !gap.isEmpty, gap.allSatisfy({ $0.isWhitespace && !$0.isNewline }),
+                  let a = bounds(at: first), let b = bounds(at: second) else { return false }
+            let height = min(a.height, b.height)
+            return abs(a.midY - b.midY) <= height / 2 && a.midX < b.midX &&
+                b.minX - a.maxX <= max(a.height, b.height)
+        }
+
+        var first = hit
+        var last = hit
+        while first > max(0, hit - 3), adjacent(first - 1, first) { first -= 1 }
+        while last < min(words.count - 1, hit + 3), adjacent(last, last + 1) { last += 1 }
+        let start = words[first].range.lowerBound
+        let context = String(window[start..<words[last].range.upperBound])
+        let startOffset = window[..<start].utf16.count
+        let candidates = LatinTapContext(text: context, offset: offset - startOffset).candidates()
         guard candidates.last == word else { return request }
         return LookupRequest(candidates: candidates, upperHalf: request.upperHalf, japanese: nil, sourceWord: word)
     }
