@@ -539,6 +539,7 @@ final class BrowlingoUITests: XCTestCase {
 
     @MainActor
     private func tapProfileValue(_ switcher: XCUIElement) {
+        // XCTest can report the whole row even though only the trailing value opens the menu.
         switcher.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.5)).tap()
     }
 
@@ -564,7 +565,6 @@ final class BrowlingoUITests: XCTestCase {
         createProfile("Island Study", in: app)
         let switcher = profilePicker(in: app, id: "profile.active", value: "Island Study")
         let switcherFrame = switcher.frame
-        XCTAssertGreaterThan(switcherFrame.minX, app.frame.midX)
         attach("settings-profile-switch-closed")
 
         let labelPosition = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
@@ -1411,7 +1411,11 @@ final class BrowlingoUITests: XCTestCase {
             revealSettingsRow(app.buttons[picker], scrollingDown: picker != "profile.active", in: app)
         }
         XCTAssertTrue(button.waitForExistence(timeout: 5))
-        button.tap()
+        if picker == "profile.active" {
+            tapProfileValue(button)
+        } else {
+            button.tap()
+        }
         let item = app.buttons[option].firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5))
         item.tap()
