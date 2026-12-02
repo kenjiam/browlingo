@@ -144,16 +144,7 @@ enum PublicationBytes {
     }
 
     static func coordinated<T>(_ url: URL, read: (URL) throws -> T) throws -> T {
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        var failure: NSError?
-        var result: Result<T, Error>?
-        NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &failure) { local in
-            result = Result { try read(local) }
-        }
-        if let failure { throw failure }
-        guard let result else { throw PublicationError.unreadable }
-        return try result.get()
+        try ReaderFile(url).coordinated(read)
     }
 }
 
@@ -207,11 +198,11 @@ struct PublicationResume: Codable, Sendable {
         return data
     }
 
-    static func resolve(_ bookmark: Data) throws -> URL {
+    static func resolve(_ bookmark: Data, allowStale: Bool = false) throws -> URL {
         guard !bookmark.isEmpty, bookmark.count <= bookmarkLimit else { throw PublicationError.unreadable }
         var stale = false
         let url = try URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &stale)
-        guard url.isFileURL, !stale else { throw PublicationError.unreadable }
+        guard url.isFileURL, !stale || allowStale else { throw PublicationError.unreadable }
         return url
     }
 }

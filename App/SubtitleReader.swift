@@ -57,11 +57,8 @@ private final class SubtitlePlayback {
         playing = false
     }
 
-    func openFile(_ url: URL) throws {
-        let file = try ReaderFile(url)
-        let values = try url.resourceValues(forKeys: [.isRegularFileKey])
-        guard values.isRegularFile == true else { throw MediaReaderError.invalidFile }
-        replaceVideo(url, name: url.lastPathComponent, file: file)
+    func openFile(_ file: ReaderFile) {
+        replaceVideo(file.url, name: file.url.lastPathComponent, file: file)
     }
 
     func openRemote(_ url: URL) {
@@ -136,14 +133,20 @@ struct SubtitleReader: View {
     private enum ImportKind { case video, subtitles }
 
     let library: LibraryModel
+    let catalog: ReaderLibrary
     let isActive: Bool
     let testFixtures: Bool
+    var initialEntry: ReaderLibraryEntry?
     @State private var playback = SubtitlePlayback()
+    @State private var currentVideoID: UUID?
+    @State private var currentTrackBookmark: Data?
+    @State private var attemptedReopen = false
     @State private var input = ""
     @State private var showingAddress = false
     @State private var importing = false
     @State private var importKind = ImportKind.video
     @State private var importingTrack = false
+    @State private var openingVideo = false
     @State private var importTask: Task<Void, Never>?
     @State private var error: String?
     @State private var vocabulary: MediaVocabularySnapshot?
@@ -182,8 +185,9 @@ struct SubtitleReader: View {
                         .foregroundStyle(.secondary)
                 }
 
+                if openingVideo { ProgressView("Opening video…") }
                 if !playback.hasVideo {
-                    Button("Choose local video", systemImage: "folder") { choose(.video) }
+                    Button("Choose local video", systemImage: "folder") { choose(.video) }.disabled(openingVideo)
                     #if DEBUG
                     if testFixtures {
                         Button("Open test video and subtitles", action: loadFixture)
@@ -195,7 +199,7 @@ struct SubtitleReader: View {
                 }
                 Button("Import subtitles or transcript", systemImage: "captions.bubble") { choose(.subtitles) }
                     .accessibilityIdentifier("video.import-subtitles")
-                    .disabled(importingTrack)
+                    .disabled(importingTrack || openingVideo)
                 if importingTrack { ProgressView("Reading subtitle file") }
                 if let track = playback.track {
                     Text(verbatim: playback.subtitleName ?? "")
@@ -256,13 +260,22 @@ struct SubtitleReader: View {
                     }
                 }
                 .accessibilityIdentifier("video.sources")
-                .disabled(importingTrack)
+                .disabled(importingTrack || openingVideo)
             }
         }
         .onAppear { playback.monitor() }
         .onDisappear {
             playback.stopMonitoring()
             importTask?.cancel()
+        }
+        .task {
+            guard !attemptedReopen, let initialEntry else { return }
+            attemptedReopen = true
+            do {
+                let url = try PublicationResume.resolve(initialEntry.source, allowStale: true)
+                if initialEntry.kind == .video { openVideo(url, entry: initialEntry) }
+                else { importSubtitles(url, entry: initialEntry) }
+            } catch { self.error = MediaReaderError.unavailable.localizedDescription }
         }
         .task(id: library.vocabularyRevision) {
             if let next = await MediaVocabularySnapshot.load(from: library), !Task.isCancelled {
@@ -272,7 +285,7 @@ struct SubtitleReader: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: permittedTypes) { result in
             do {
                 let url = try result.get()
-                if importKind == .video { try openVideo(url) } else { importSubtitles(url) }
+                if importKind == .video { openVideo(url) } else { importSubtitles(url) }
             } catch { self.error = error.localizedDescription }
         }
         .sheet(isPresented: $showingAddress) {
@@ -315,36 +328,102 @@ struct SubtitleReader: View {
             let url = try ReaderMediaURL.https(input)
             let replacing = playback.hasVideo
             playback.openRemote(url)
-            if replacing { playback.clearTrack() }
+            currentVideoID = nil
+            if replacing {
+                playback.clearTrack()
+                currentTrackBookmark = nil
+            }
             showingAddress = false
             library.lookup(nil)
         } catch { self.error = error.localizedDescription }
     }
 
-    private func openVideo(_ url: URL) throws {
-        let replacing = playback.hasVideo
-        try playback.openFile(url)
-        if replacing { playback.clearTrack() }
-        library.lookup(nil)
+    private func openVideo(_ url: URL, entry: ReaderLibraryEntry? = nil, fixtureTrack: URL? = nil) {
+        guard !openingVideo, !importingTrack else { return }
+        openingVideo = true
+        importTask = Task {
+            defer { openingVideo = false }
+            do {
+                let worker = Task.detached(priority: .userInitiated) {
+                    let file = try ReaderFile(url)
+                    try file.coordinated { local in
+                        guard try local.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                            throw MediaReaderError.invalidFile
+                        }
+                    }
+                    return file
+                }
+                let file = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                guard try await AVURLAsset(url: file.url).load(.isPlayable) else { throw MediaReaderError.invalidFile }
+                try Task.checkCancellation()
+                let previousTrack = playback.hasVideo ? nil : currentTrackBookmark
+                let opened: ReaderLibraryEntry?
+                if let entry {
+                    catalog.opened(entry)
+                    opened = entry
+                } else {
+                    do {
+                        let bookmark = try PublicationResume.bookmark(for: url)
+                        opened = catalog.open(.video, title: url.lastPathComponent, source: bookmark)
+                    } catch {
+                        opened = nil
+                        self.error = error.localizedDescription
+                    }
+                }
+                if playback.hasVideo {
+                    playback.clearTrack()
+                    currentTrackBookmark = nil
+                }
+                playback.openFile(file)
+                currentVideoID = opened?.id
+                library.lookup(nil)
+                if let fixtureTrack {
+                    openingVideo = false
+                    importSubtitles(fixtureTrack)
+                } else if let companion = opened?.companion {
+                    openingVideo = false
+                    importSubtitles(try PublicationResume.resolve(companion, allowStale: true))
+                } else if let id = opened?.id, let previousTrack {
+                    catalog.update(id) { $0.companion = previousTrack }
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.error = entry == nil ? error.localizedDescription
+                    : "\(MediaReaderError.unavailable.localizedDescription) \(error.localizedDescription)"
+            }
+        }
     }
 
-    private func importSubtitles(_ url: URL) {
-        guard !importingTrack else { return }
+    private func importSubtitles(_ url: URL, entry: ReaderLibraryEntry? = nil) {
+        guard !importingTrack, !openingVideo else { return }
         importingTrack = true
         importTask = Task {
             defer { importingTrack = false }
             let worker = Task.detached(priority: .userInitiated) {
                 let file = try ReaderFile(url)
-                return try SubtitleTrack(data: file.read(upTo: SubtitleTrack.maxBytes),
-                                         plainTranscript: url.pathExtension.lowercased() == "txt")
+                let track = try SubtitleTrack(data: file.read(upTo: SubtitleTrack.maxBytes),
+                                              plainTranscript: url.pathExtension.lowercased() == "txt")
+                return (track, Result { try PublicationResume.bookmark(for: url) })
             }
             do {
-                let track = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                let (track, bookmark) = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 guard !Task.isCancelled else { return }
                 playback.setTrack(track, name: url.lastPathComponent)
                 library.lookup(nil)
+                currentTrackBookmark = nil
+                let source = try bookmark.get()
+                currentTrackBookmark = source
+                if let entry {
+                    catalog.opened(entry)
+                } else if let currentVideoID {
+                    catalog.update(currentVideoID) { $0.companion = source }
+                } else {
+                    catalog.open(.subtitles, title: url.lastPathComponent, source: source)
+                }
             } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
+                guard !Task.isCancelled else { return }
+                self.error = entry == nil ? error.localizedDescription
+                    : "\(MediaReaderError.unavailable.localizedDescription) \(error.localizedDescription)"
             }
         }
     }
@@ -356,11 +435,9 @@ struct SubtitleReader: View {
 
     #if DEBUG
     private func loadFixture() {
-        guard let video = Bundle.main.url(forResource: "TestSubtitleVideo", withExtension: "mp4") else { return }
-        do {
-            try openVideo(video)
-            loadFixtureSubtitles()
-        } catch { self.error = error.localizedDescription }
+        guard let video = Bundle.main.url(forResource: "TestSubtitleVideo", withExtension: "mp4"),
+              let track = Bundle.main.url(forResource: "TestSubtitleTrack", withExtension: "vtt") else { return }
+        openVideo(video, fixtureTrack: track)
     }
 
     private func loadFixtureSubtitles() {

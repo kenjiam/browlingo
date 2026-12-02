@@ -51,7 +51,9 @@ SHARDS = {
     },
     "library": {
         "testLibraryReadsStandaloneTranscriptWithoutPlayback": ("reader-standalone-transcript",),
-        "testPDFReaderLooksUpSelectableTextAndRecognizesImagePage": ("reader-pdf-text", "reader-pdf-ocr"),
+        "testPDFReaderLooksUpSelectableTextAndRecognizesImagePage": (
+            "reader-pdf-direction", "reader-pdf-word-hit", "reader-pdf-text", "reader-pdf-ocr",
+        ),
         "testReaderOpensEPUBInSpineOrderAndSavesWordToReview": ("reader-epub-dictionary", "reader-epub-highlights"),
         "testReaderOpensMokuroAndLooksUpVerticalOCRText": ("reader-mokuro-vertical-dictionary", "reader-mokuro-highlights"),
         "testVideoPlaybackUpdatesTappableSubtitlesAndSavesWord": ("reader-video-subtitles",),

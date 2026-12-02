@@ -38,15 +38,17 @@ final class PublicationSchemeHandler: NSObject, WKURLSchemeHandler {
 @MainActor
 struct ReaderEntryView: View {
     let library: LibraryModel
+    let catalog: ReaderLibrary
     let isActive: Bool
     var showTestFixtures = false
+    var initialEntry: ReaderLibraryEntry?
 
     private struct OpenBook: Identifiable {
         let id = UUID()
         let publication: LocalPublication
         let browser: BrowserController
         let startingPage: Int
-        let resumeFile: URL?
+        let entry: ReaderLibraryEntry?
     }
 
     private struct Descriptor {
@@ -56,13 +58,13 @@ struct ReaderEntryView: View {
     }
 
     @State private var opened: OpenBook?
-    @State private var resume: PublicationResume?
     @State private var descriptor: Descriptor?
     @State private var importing = false
     @State private var showingFiles = false
     @State private var choosingImages = false
     @State private var error: String?
     @State private var importer = PublicationImporter()
+    @State private var attemptedReopen = false
 
     var body: some View {
         Group {
@@ -83,9 +85,12 @@ struct ReaderEntryView: View {
                 }
             } else if let opened {
                 LocalPublicationView(book: opened.publication, library: library, isActive: isActive,
-                                     browser: opened.browser, startingPage: opened.startingPage) { index in
+                                     browser: opened.browser, startingPage: opened.startingPage,
+                                     savedDirection: opened.entry?.direction, positionChanged: { index in
                     rememberPosition(index, in: opened)
-                }
+                }, directionChanged: { direction in
+                    if let id = opened.entry?.id { catalog.update(id) { $0.direction = direction } }
+                })
                 .id(opened.id)
             } else {
                 ContentUnavailableView {
@@ -93,7 +98,9 @@ struct ReaderEntryView: View {
                 } description: {
                     Text("Open a DRM-free EPUB or a Mokuro volume with its page images. Tap words to look them up.")
                 } actions: {
-                    if let resume {
+                    if !attemptedReopen, let resume = catalog.entries.first(where: {
+                        [.epub, .mokuroFolder, .mokuroFiles].contains($0.kind)
+                    }) {
                         Button("Resume \(resume.title)") { reopen(resume) }
                             .buttonStyle(.glassProminent)
                             .accessibilityIdentifier("reader.resume")
@@ -119,10 +126,10 @@ struct ReaderEntryView: View {
                 }
             }
         }
-        .onAppear {
-            if opened == nil, let file = library.publicationResumeFile {
-                resume = PublicationResume.load(from: file)
-            }
+        .task {
+            guard !attemptedReopen, let initialEntry else { return }
+            attemptedReopen = true
+            reopen(initialEntry)
         }
         .fileImporter(isPresented: $showingFiles, allowedContentTypes: choosingImages ? [.folder] : [.epub, .folder, Self.mokuroType]) { result in
             switch result {
@@ -158,13 +165,12 @@ struct ReaderEntryView: View {
 
     private func open(_ url: URL, images: Bool) {
         guard !importing else { return }
-        let resumeFile = library.publicationResumeFile
         importing = true
         Task {
             defer { importing = false }
             do {
                 let book: LocalPublication
-                let kind: PublicationResume.Kind
+                let kind: ReaderLibraryEntry.Kind
                 let source: Data?
                 var companion: Data?
                 if images, let descriptor {
@@ -172,7 +178,7 @@ struct ReaderEntryView: View {
                     kind = .mokuroFiles
                     source = descriptor.bookmark
                     companion = await importer.bookmark(for: url)
-                } else if url.hasDirectoryPath {
+                } else if try await importer.isDirectory(url) {
                     book = try await importer.mokuro(url)
                     kind = .mokuroFolder
                     source = await importer.bookmark(for: url)
@@ -192,50 +198,48 @@ struct ReaderEntryView: View {
                     }
                 }
                 descriptor = nil
-                var savedTo: URL?
-                if let source, let resumeFile {
-                    let entry = PublicationResume(kind: kind, source: source, images: companion,
-                                                  title: String(decoding: book.title.utf8.prefix(600), as: UTF8.self),
-                                                  index: 0, path: book.pages[0])
-                    if (try? entry.save(to: resumeFile)) != nil {
-                        resume = entry
-                        savedTo = resumeFile
-                    }
+                var entry: ReaderLibraryEntry?
+                if let source, kind != .mokuroFiles || companion != nil {
+                    entry = catalog.open(kind, title: book.title, source: source, companion: companion)
+                } else {
+                    error = MediaReaderError.unavailable.localizedDescription
                 }
-                present(book, at: 0, resumeFile: savedTo)
+                present(book, entry: entry)
             } catch {
                 self.error = error.localizedDescription
             }
         }
     }
 
-    private func reopen(_ entry: PublicationResume) {
-        guard !importing, let file = library.publicationResumeFile else { return }
+    private func reopen(_ entry: ReaderLibraryEntry) {
+        guard !importing else { return }
         importing = true
         Task {
             defer { importing = false }
             do {
                 let book = try await importer.reopen(entry)
-                present(book, at: entry.startingIndex(in: book), resumeFile: file)
+                catalog.opened(entry)
+                present(book, entry: entry)
             } catch {
-                self.error = "The last publication is unavailable. Open it again from Files."
+                self.error = "\(MediaReaderError.unavailable.localizedDescription) \(error.localizedDescription)"
             }
         }
     }
 
-    private func present(_ book: LocalPublication, at index: Int, resumeFile: URL?) {
+    private func present(_ book: LocalPublication, entry: ReaderLibraryEntry?) {
         let browser = BrowserController(publication: PublicationSchemeHandler(book))
-        opened = OpenBook(publication: book, browser: browser, startingPage: index, resumeFile: resumeFile)
+        browser.webView.allowsBackForwardNavigationGestures = false
+        opened = OpenBook(publication: book, browser: browser, startingPage: entry?.position(in: book.pages) ?? 0,
+                          entry: entry)
     }
 
     private func rememberPosition(_ index: Int, in book: OpenBook) {
-        guard opened?.id == book.id, var entry = resume, let file = book.resumeFile,
+        guard opened?.id == book.id, let id = book.entry?.id,
               book.publication.pages.indices.contains(index) else { return }
-        let path = book.publication.pages[index]
-        guard entry.index != index || entry.path != path else { return }
-        entry.index = index
-        entry.path = path
-        if (try? entry.save(to: file)) != nil { resume = entry }
+        catalog.update(id) {
+            $0.page = index
+            $0.pagePath = book.publication.pages[index]
+        }
     }
 }
 
@@ -247,19 +251,25 @@ private struct LocalPublicationView: View {
 
     let browser: BrowserController
     let positionChanged: (Int) -> Void
+    let directionChanged: (ReaderDirection) -> Void
 
     @State private var page: Int
+    @State private var direction: ReaderDirection
+    @State private var pageSwipe = PublicationPageSwipe()
     @State private var preparationFailed = false
     @State private var highlightsEnabled = false
 
     init(book: LocalPublication, library: LibraryModel, isActive: Bool, browser: BrowserController,
-         startingPage: Int, positionChanged: @escaping (Int) -> Void) {
+         startingPage: Int, savedDirection: ReaderDirection?, positionChanged: @escaping (Int) -> Void,
+         directionChanged: @escaping (ReaderDirection) -> Void) {
         self.book = book
         self.library = library
         self.isActive = isActive
         self.browser = browser
         self.positionChanged = positionChanged
+        self.directionChanged = directionChanged
         _page = State(initialValue: startingPage)
+        _direction = State(initialValue: savedDirection ?? ReaderDirection.appDefault)
     }
 
     var body: some View {
@@ -289,26 +299,37 @@ private struct LocalPublicationView: View {
                 }
             }
             HStack {
-                Button("Previous page", systemImage: "chevron.left") { show(page - 1) }
+                Button("Previous page", systemImage: direction.previousIcon) { show(page - 1) }
                     .labelStyle(.iconOnly)
                     .disabled(page == 0)
                 Text("\(page + 1) of \(book.pages.count)")
                     .font(.subheadline.monospacedDigit())
                     .accessibilityIdentifier("reader.position")
-                Button("Next page", systemImage: "chevron.right") { show(page + 1) }
+                Button("Next page", systemImage: direction.nextIcon) { show(page + 1) }
                     .labelStyle(.iconOnly)
                     .disabled(page == book.pages.count - 1)
+            }
+            .environment(\.layoutDirection, direction.reversed ? .rightToLeft : .leftToRight)
+            .overlay(alignment: .trailing) {
                 Button(highlightsEnabled ? "Turn Word Highlights Off" : "Turn Word Highlights On", systemImage: "highlighter") {
                     highlightsEnabled.toggle()
                 }
                 .labelStyle(.iconOnly)
                 .accessibilityIdentifier("reader.highlights")
+                .padding(.trailing)
             }
             .buttonStyle(.glass)
             .disabled(!browser.hasOpenedPage)
             .padding(.vertical, 7)
         }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) { ReaderDirectionMenu(direction: $direction) }
+        }
+        .onChange(of: direction) { _, next in directionChanged(next) }
         .onAppear {
+            pageSwipe.attach(to: browser.webView) { swipedRight in
+                if isActive && browser.hasOpenedPage { show(page + (swipedRight == direction.reversed ? 1 : -1)) }
+            }
             if let current = browser.page { updatePosition(current.url) }
             if isActive { listenForLookup() }
         }
@@ -331,6 +352,7 @@ private struct LocalPublicationView: View {
             positionChanged(page)
         }
         .onDisappear {
+            pageSwipe.detach()
             browser.onLookup = nil
             if isActive { library.lookup(nil) }
         }
@@ -361,5 +383,52 @@ private struct LocalPublicationView: View {
         guard book.pages.indices.contains(index) else { return }
         page = index
         browser.openPublicationPage(book.pages[index])
+    }
+}
+
+@MainActor
+private final class PublicationPageSwipe: NSObject, UIGestureRecognizerDelegate {
+    private weak var webView: WKWebView?
+    private var action: ((Bool) -> Void)?
+    private var gestures: [UISwipeGestureRecognizer] = []
+
+    func attach(to webView: WKWebView, action: @escaping (Bool) -> Void) {
+        detach()
+        self.webView = webView
+        self.action = action
+        for direction: UISwipeGestureRecognizer.Direction in [.left, .right] {
+            let gesture = UISwipeGestureRecognizer(target: self, action: #selector(swiped(_:)))
+            gesture.direction = direction
+            gesture.delegate = self
+            gesture.cancelsTouchesInView = false
+            webView.addGestureRecognizer(gesture)
+            gestures.append(gesture)
+        }
+    }
+
+    func detach() {
+        for gesture in gestures { webView?.removeGestureRecognizer(gesture) }
+        gestures.removeAll()
+        action = nil
+    }
+
+    @objc private func swiped(_ gesture: UISwipeGestureRecognizer) {
+        action?(gesture.direction == .right)
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let scroll = webView?.scrollView else { return false }
+        return scroll.zoomScale <= scroll.minimumZoomScale + 0.01 &&
+            scroll.contentSize.width <= scroll.bounds.width + 1
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        otherGestureRecognizer is UIScreenEdgePanGestureRecognizer
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        otherGestureRecognizer === webView?.scrollView.panGestureRecognizer
     }
 }

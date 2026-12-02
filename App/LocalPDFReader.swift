@@ -14,6 +14,11 @@ struct PDFRecognizedLine: Identifiable, Sendable {
     let words: [Word]
 }
 
+private enum PDFReaderHit {
+    case embedded(PDFSelection)
+    case recognized(CGRect)
+}
+
 private final class PDFRecognition: @unchecked Sendable {
     private let lock = NSLock()
     private var request: VNRecognizeTextRequest?
@@ -106,14 +111,19 @@ private final class PDFRecognition: @unchecked Sendable {
 @MainActor
 struct LocalPDFReader: View {
     let library: LibraryModel
+    let catalog: ReaderLibrary
     let isActive: Bool
     let testFixtures: Bool
+    var initialEntry: ReaderLibraryEntry?
+    @Environment(\.openURL) private var openURL
     @State private var file: ReaderFile?
     @State private var document: PDFDocument?
+    @State private var entryID: UUID?
+    @State private var direction = ReaderDirection.appDefault
     @State private var pageIndex = 0
     @State private var pageWords = ""
     @State private var lines: [PDFRecognizedLine] = []
-    @State private var selected = ""
+    @State private var selected: PDFReaderHit?
     @State private var vocabulary: MediaVocabularySnapshot?
 
     private var statuses: [String: WordStudyStatus] {
@@ -121,6 +131,9 @@ struct LocalPDFReader: View {
         return vocabulary.statuses
     }
     @State private var importing = false
+    @State private var opening = false
+    @State private var openingTask: Task<Void, Never>?
+    @State private var attemptedReopen = false
     @State private var readingText = false
     @State private var recognition: Task<Void, Never>?
     @State private var recognitionID = UUID()
@@ -132,22 +145,25 @@ struct LocalPDFReader: View {
         VStack(spacing: 0) {
             if let document {
                 HStack {
-                    Button("Previous page", systemImage: "chevron.left") { showPage(pageIndex - 1, in: document) }
+                    Button("Previous page", systemImage: direction.previousIcon) { showPage(pageIndex - 1, in: document) }
                         .labelStyle(.iconOnly)
                         .disabled(pageIndex == 0)
                     Spacer()
                     Text("Page \(pageIndex + 1) of \(document.pageCount)")
                         .accessibilityIdentifier("pdf.page")
                     Spacer()
-                    Button("Next page", systemImage: "chevron.right") { showPage(pageIndex + 1, in: document) }
+                    Button("Next page", systemImage: direction.nextIcon) { showPage(pageIndex + 1, in: document) }
                         .labelStyle(.iconOnly)
                         .disabled(pageIndex + 1 >= document.pageCount)
                 }
+                .environment(\.layoutDirection, direction.reversed ? .rightToLeft : .leftToRight)
                 .padding(.horizontal)
                 .padding(.vertical, 5)
 
-                PDFReaderSurface(document: document, pageIndex: pageIndex, extracted: pageWords,
-                                 lines: lines, selected: selected, statuses: statuses, lookup: lookup)
+                PDFReaderSurface(document: document, pageIndex: pageIndex, direction: direction,
+                                 extracted: pageWords, lines: lines, selected: selected, statuses: statuses,
+                                 lookup: lookup, pageChanged: { index in showPage(index, in: document) },
+                                 dismissLookup: { library.lookup(nil) }, followExternalLink: { openURL($0) })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("PDF page")
@@ -179,6 +195,8 @@ struct LocalPDFReader: View {
                     .padding(.horizontal)
                     .padding(.vertical, 8)
                 }
+            } else if opening {
+                ProgressView("Opening PDF…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ContentUnavailableView {
                     Label("Open a PDF", systemImage: "doc.richtext")
@@ -200,8 +218,22 @@ struct LocalPDFReader: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Choose PDF", systemImage: "folder") { importing = true }
+                Button("Choose PDF", systemImage: "folder") { importing = true }.disabled(opening)
             }
+            if document != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    ReaderDirectionMenu(direction: Binding(get: { direction }, set: { next in
+                        direction = next
+                        if let entryID { catalog.update(entryID) { $0.direction = next } }
+                    }))
+                }
+            }
+        }
+        .task {
+            guard !attemptedReopen, let initialEntry else { return }
+            attemptedReopen = true
+            do { open(try PublicationResume.resolve(initialEntry.source, allowStale: true), entry: initialEntry) }
+            catch { self.error = MediaReaderError.unavailable.localizedDescription }
         }
         .task(id: library.vocabularyRevision) {
             if let next = await MediaVocabularySnapshot.load(from: library), !Task.isCancelled {
@@ -209,7 +241,7 @@ struct LocalPDFReader: View {
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { result in
-            do { try open(result.get()) } catch { self.error = error.localizedDescription }
+            do { open(try result.get()) } catch { self.error = error.localizedDescription }
         }
         .alert("PDF Reader", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) { error = nil }
@@ -217,9 +249,12 @@ struct LocalPDFReader: View {
             Text(error ?? "")
         }
         .onChange(of: library.popup == nil) { _, closed in
-            if closed { selected = "" }
+            if closed { selected = nil }
         }
-        .onDisappear { cancelRecognition() }
+        .onDisappear {
+            cancelRecognition()
+            openingTask?.cancel()
+        }
         .sheet(isPresented: $readingText) {
             NavigationStack {
                 ScrollView {
@@ -248,28 +283,61 @@ struct LocalPDFReader: View {
     private func readerLine(_ text: String) -> some View {
         MediaWords(text: text, statuses: statuses) { request in
             readingText = false
-            lookup(request)
+            lookup(request, nil)
         }
     }
 
-    private func lookup(_ request: LookupRequest) {
-        guard let term = request.candidates.last else { return }
-        selected = term
+    private func lookup(_ request: LookupRequest, _ hit: PDFReaderHit?) {
+        selected = hit
         library.lookup(request)
     }
 
-    private func open(_ url: URL) throws {
-        let file = try ReaderFile(url)
-        let size = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-        guard size.isRegularFile == true, let bytes = size.fileSize else { throw MediaReaderError.invalidFile }
-        guard bytes <= 96 * 1_024 * 1_024 else { throw MediaReaderError.fileTooLarge }
-        guard let pdf = PDFDocument(url: url), !pdf.isLocked, pdf.pageCount > 0 else {
-            throw MediaReaderError.unreadablePDF
+    private func open(_ url: URL, entry: ReaderLibraryEntry? = nil) {
+        guard !opening else { return }
+        opening = true
+        openingTask = Task {
+            defer { opening = false }
+            do {
+                let worker = Task.detached(priority: .userInitiated) {
+                    let file = try ReaderFile(url)
+                    try file.coordinated { url in
+                        let size = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+                        guard size.isRegularFile == true, let bytes = size.fileSize else { throw MediaReaderError.invalidFile }
+                        guard bytes <= 96 * 1_024 * 1_024 else { throw MediaReaderError.fileTooLarge }
+                        try FileHandle(forReadingFrom: url).close()
+                    }
+                    return file
+                }
+                let file = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                try Task.checkCancellation()
+                guard let pdf = PDFDocument(url: file.url), !pdf.isLocked, pdf.pageCount > 0 else {
+                    throw MediaReaderError.unreadablePDF
+                }
+                guard pdf.pageCount <= 2_000 else { throw MediaReaderError.fileTooLarge }
+                let opened: ReaderLibraryEntry?
+                if let entry {
+                    catalog.opened(entry)
+                    opened = entry
+                } else {
+                    do {
+                        let bookmark = try PublicationResume.bookmark(for: url)
+                        opened = catalog.open(.pdf, title: url.deletingPathExtension().lastPathComponent, source: bookmark)
+                    } catch {
+                        opened = nil
+                        self.error = error.localizedDescription
+                    }
+                }
+                self.file = file
+                document = pdf
+                entryID = opened?.id
+                direction = opened?.direction ?? .appDefault
+                showPage(min(opened?.page ?? 0, pdf.pageCount - 1), in: pdf)
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.error = entry == nil ? error.localizedDescription
+                    : "\(MediaReaderError.unavailable.localizedDescription) \(error.localizedDescription)"
+            }
         }
-        guard pdf.pageCount <= 2_000 else { throw MediaReaderError.fileTooLarge }
-        self.file = file
-        document = pdf
-        showPage(0, in: pdf)
     }
 
     private func showPage(_ index: Int, in pdf: PDFDocument) {
@@ -277,10 +345,13 @@ struct LocalPDFReader: View {
         cancelRecognition()
         library.lookup(nil)
         pageIndex = index
-        selected = ""
+        selected = nil
         lines = []
         let text = page.string ?? ""
         pageWords = String(decoding: text.utf16.prefix(12_000), as: UTF16.self)
+        if let entryID, catalog.entries.first(where: { $0.id == entryID })?.page != index {
+            catalog.update(entryID) { $0.page = index }
+        }
     }
 
     private func cancelRecognition() {
@@ -315,34 +386,75 @@ struct LocalPDFReader: View {
     #if DEBUG
     private func loadFixture() {
         guard let url = Bundle.main.url(forResource: "TestReader", withExtension: "pdf") else { return }
-        do { try open(url) } catch { self.error = error.localizedDescription }
+        open(url)
     }
     #endif
+}
+
+enum PDFTextHit {
+    static func at(_ point: CGPoint, on page: PDFPage, text: String, upperHalf: Bool) -> (LookupRequest, PDFSelection)? {
+        let offset = page.characterIndex(at: point)
+        guard offset >= 0, offset < page.numberOfCharacters else { return nil }
+
+        // Tokenize around the glyph PDFKit reported. A native word selection can span
+        // an entire unspaced Japanese run, including in a vertical column.
+        if offset < text.utf16.count {
+            let hit = (text as NSString).rangeOfComposedCharacterSequence(at: offset)
+            let start = (text as NSString).rangeOfComposedCharacterSequence(at: max(0, hit.location - 96)).location
+            let end = NSMaxRange((text as NSString).rangeOfComposedCharacterSequence(
+                at: min(text.utf16.count - 1, hit.location + 96)
+            ))
+            let window = (text as NSString).substring(with: NSRange(location: start, length: end - start))
+            let tokens = MediaLexicon.words(in: window)
+            if let index = tokens.firstIndex(where: { NSLocationInRange(offset - start, NSRange($0.range, in: window)) }) {
+                let token = NSRange(tokens[index].range, in: window)
+                let range = NSRange(location: start + token.location, length: token.length)
+                if NSMaxRange(range) <= page.numberOfCharacters,
+                   let selected = page.selection(for: range), selected.string == tokens[index].term,
+                   selected.bounds(for: page).insetBy(dx: -1, dy: -1).contains(point) {
+                    let context = MediaLexicon.japaneseContext(in: text, utf16Offset: hit.location)
+                    return (MediaLexicon.lookupRequest(in: window, words: tokens, at: index,
+                                                       japanese: context, upperHalf: upperHalf), selected)
+                }
+            }
+        }
+
+        guard let selected = page.selectionForWord(at: point), let word = selected.string,
+              selected.bounds(for: page).insetBy(dx: -1, dy: -1).contains(point) else { return nil }
+        let tokens = MediaLexicon.words(in: word, limit: 20)
+        guard !tokens.isEmpty else { return nil }
+        let context = MediaLexicon.japaneseContext(in: text, utf16Offset: offset)
+        return (MediaLexicon.lookupRequest(in: word, words: tokens, at: 0, japanese: context, upperHalf: upperHalf), selected)
+    }
 }
 
 @MainActor
 private struct PDFReaderSurface: UIViewRepresentable {
     let document: PDFDocument
     let pageIndex: Int
+    let direction: ReaderDirection
     let extracted: String
     let lines: [PDFRecognizedLine]
-    let selected: String
+    let selected: PDFReaderHit?
     let statuses: [String: WordStudyStatus]
-    let lookup: (LookupRequest) -> Void
+    let lookup: (LookupRequest, PDFReaderHit?) -> Void
+    let pageChanged: (Int) -> Void
+    let dismissLookup: () -> Void
+    let followExternalLink: (URL) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
         view.displayMode = .singlePage
+        view.displayDirection = .horizontal
+        view.displaysRTL = direction.reversed
+        view.usePageViewController(true, withViewOptions: nil)
         view.displayBox = .cropBox
         view.autoScales = true
         view.pageOverlayViewProvider = context.coordinator
-        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap(_:)))
-        tap.delegate = context.coordinator
-        tap.cancelsTouchesInView = false
-        tap.delaysTouchesEnded = false
-        view.addGestureRecognizer(tap)
+        view.delegate = context.coordinator
+        context.coordinator.attach(to: view)
         return view
     }
 
@@ -351,38 +463,59 @@ private struct PDFReaderSurface: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, PDFPageOverlayViewProvider, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, PDFPageOverlayViewProvider, PDFViewDelegate, UIGestureRecognizerDelegate {
         private var source: PDFReaderSurface
         private let overlays = NSMapTable<PDFPage, PDFMarksView>.weakToWeakObjects()
+        private weak var singleTap: UITapGestureRecognizer?
+        private weak var doubleTap: UITapGestureRecognizer?
+        private var updatingView = false
 
         init(_ source: PDFReaderSurface) { self.source = source }
 
+        func attach(to view: PDFView) {
+            let single = UITapGestureRecognizer(target: self, action: #selector(tap(_:)))
+            let double = UITapGestureRecognizer(target: self, action: #selector(followLink(_:)))
+            double.numberOfTapsRequired = 2
+            single.require(toFail: double)
+            for gesture in [single, double] {
+                gesture.delegate = self
+                view.addGestureRecognizer(gesture)
+            }
+            singleTap = single
+            doubleTap = double
+            NotificationCenter.default.addObserver(self, selector: #selector(pageDidChange(_:)),
+                                                   name: .PDFViewPageChanged, object: view)
+        }
+
         func update(_ source: PDFReaderSurface, view: PDFView) {
             let documentChanged = view.document !== source.document
-            let changed = documentChanged || self.source.pageIndex != source.pageIndex ||
-                self.source.statuses != source.statuses || self.source.selected != source.selected
+            let pageChanged = documentChanged || self.source.pageIndex != source.pageIndex
+            let directionChanged = view.displaysRTL != source.direction.reversed
+            let previousPage = self.source.document.page(at: self.source.pageIndex)
+            let vocabularyChanged = pageChanged || self.source.statuses != source.statuses
             self.source = source
+            updatingView = true
+            defer { updatingView = false }
+            if directionChanged { view.displaysRTL = source.direction.reversed }
             if documentChanged { view.document = source.document }
             if let page = source.document.page(at: source.pageIndex) {
-                if view.currentPage !== page { view.go(to: page) }
-                if changed {
-                    view.highlightedSelections = vocabularySelections(on: page)
-                }
+                if (pageChanged || directionChanged), view.currentPage !== page { view.go(to: page) }
+                if vocabularyChanged { view.highlightedSelections = vocabularySelections(on: page) }
                 overlays.object(forKey: page)?.setNeedsDisplay()
             }
+            if pageChanged, let previousPage { overlays.object(forKey: previousPage)?.setNeedsDisplay() }
         }
 
         private func vocabularySelections(on page: PDFPage) -> [PDFSelection] {
             guard !source.extracted.isEmpty else { return [] }
             return MediaLexicon.words(in: source.extracted).compactMap { word in
                 let status = source.statuses[MediaLexicon.key(word.term)]
-                guard status != nil || word.term == source.selected else { return nil }
+                guard let status else { return nil }
                 let range = NSRange(word.range, in: source.extracted)
                 guard range.length > 0, NSMaxRange(range) <= page.numberOfCharacters,
                       let selection = page.selection(for: range),
                       selection.string == word.term else { return nil }
-                selection.color = word.term == source.selected
-                    ? UIColor.systemBlue.withAlphaComponent(0.3) : UIColor(status?.color ?? .orange).withAlphaComponent(0.28)
+                selection.color = UIColor(status.color).withAlphaComponent(0.28)
                 return selection
             }
         }
@@ -391,21 +524,75 @@ private struct PDFReaderSurface: UIViewRepresentable {
             guard sender.state == .ended, let view = sender.view as? PDFView,
                   let page = view.page(for: sender.location(in: view), nearest: false),
                   page === source.document.page(at: source.pageIndex) else { return }
-            let point = view.convert(sender.location(in: view), to: page)
+            let location = sender.location(in: view)
+            let point = view.convert(location, to: page)
+            let upperHalf = location.y < view.bounds.midY
             if !source.extracted.isEmpty {
-                guard let selection = page.selectionForWord(at: point), let text = selection.string else { return }
-                let words = MediaLexicon.words(in: text, limit: 20)
-                guard !words.isEmpty else { return }
-                let offset = page.characterIndex(at: point)
-                let japanese = MediaLexicon.japaneseContext(in: source.extracted, utf16Offset: offset)
-                source.lookup(MediaLexicon.lookupRequest(in: text, words: words, at: 0, japanese: japanese))
+                guard let (request, selection) = PDFTextHit.at(point, on: page, text: source.extracted,
+                                                               upperHalf: upperHalf) else {
+                    source.dismissLookup()
+                    return
+                }
+                source.lookup(request, .embedded(selection))
             } else if let word = source.lines.lazy.flatMap(\.words).first(where: { $0.bounds.contains(point) }) {
-                source.lookup(word.request)
+                let request = LookupRequest(candidates: word.request.candidates, upperHalf: upperHalf,
+                                            japanese: word.request.japanese)
+                source.lookup(request, .recognized(word.bounds))
+            } else {
+                source.dismissLookup()
             }
         }
 
+        @objc private func pageDidChange(_ notification: Notification) {
+            guard !updatingView, let view = notification.object as? PDFView else { return }
+            Task { @MainActor [weak self, weak view] in
+                guard let self, let view, let page = view.currentPage, view.document === source.document else { return }
+                let index = source.document.index(for: page)
+                guard index != source.pageIndex, (0..<source.document.pageCount).contains(index) else { return }
+                source.pageChanged(index)
+            }
+        }
+
+        private func link(at location: CGPoint, in view: PDFView) -> PDFAnnotation? {
+            guard let page = view.page(for: location, nearest: false) else { return nil }
+            let point = view.convert(location, to: page)
+            return page.annotations.reversed().first {
+                $0.bounds.contains(point) && ($0.destination != nil || $0.action is PDFActionGoTo || $0.action is PDFActionURL)
+            }
+        }
+
+        @objc private func followLink(_ gesture: UITapGestureRecognizer) {
+            guard gesture.state == .ended, let view = gesture.view as? PDFView,
+                  let link = link(at: gesture.location(in: view), in: view) else { return }
+            source.dismissLookup()
+            if let destination = (link.action as? PDFActionGoTo)?.destination ?? link.destination,
+               let page = destination.page, page.document === view.document {
+                view.go(to: destination)
+            } else if let url = (link.action as? PDFActionURL)?.url {
+                if let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme) {
+                    source.followExternalLink(url)
+                }
+            }
+        }
+
+        // External actions are opened by the reader's double-tap recognizer.
+        func pdfViewWillClick(onLink sender: PDFView, with url: URL) {}
+
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+                               shouldReceive touch: UITouch) -> Bool {
+            guard gestureRecognizer === doubleTap, let view = gestureRecognizer.view as? PDFView else { return true }
+            return link(at: touch.location(in: view), in: view) != nil
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let otherTap = otherGestureRecognizer as? UITapGestureRecognizer,
+                  otherTap !== singleTap, otherTap !== doubleTap,
+                  let root = gestureRecognizer.view, let target = otherTap.view,
+                  target === root || target.isDescendant(of: root) else { return false }
+            // Our taps get first refusal on PDFKit's tap handlers. Pan, pinch and long press stay native.
+            return gestureRecognizer === doubleTap || otherTap.numberOfTapsRequired == 1
+        }
 
         func pdfView(_ view: PDFView, overlayViewFor page: PDFPage) -> UIView? {
             let overlay = PDFMarksView(frame: .zero)
@@ -422,9 +609,8 @@ private struct PDFReaderSurface: UIViewRepresentable {
                         let term = word.request.candidates.last ?? ""
                         let status = source.statuses[MediaLexicon.key(term)]
                         let box = overlay.convert(view.convert(word.bounds, from: page), from: view)
-                        let color: UIColor = term == source.selected ? .systemBlue
-                            : status.map { UIColor($0.color) } ?? .systemGray
-                        if status != nil || term == source.selected {
+                        let color: UIColor = status.map { UIColor($0.color) } ?? .systemGray
+                        if status != nil {
                             context.setFillColor(color.withAlphaComponent(0.25).cgColor)
                             context.fill(box)
                         }
@@ -433,6 +619,18 @@ private struct PDFReaderSurface: UIViewRepresentable {
                         context.setLineDash(phase: 0, lengths: status?.dash ?? [])
                         context.stroke(box)
                     }
+                }
+                guard let selected = source.selected else { return }
+                let bounds: [CGRect]
+                switch selected {
+                case .embedded(let selection):
+                    bounds = selection.selectionsByLine().map { $0.bounds(for: page) }
+                case .recognized(let box):
+                    bounds = [box]
+                }
+                context.setFillColor(UIColor.systemBlue.withAlphaComponent(0.32).cgColor)
+                for box in bounds where !box.isNull && !box.isEmpty {
+                    context.fill(overlay.convert(view.convert(box, from: page), from: view))
                 }
             }
             overlays.setObject(overlay, forKey: page)

@@ -16,6 +16,7 @@ struct SettingsView<InstalledDictionaries: View>: View {
                     ProfileWordIndexPicker(profileID: active.id)
                         .id(active.id)
                 }
+                ReaderDirectionSettings()
                 Section("Translation") {
                     NavigationLink("Translation Settings") { WebTranslationSettingsView(library: library) }
                         .accessibilityIdentifier("settings.translation")

@@ -7,30 +7,136 @@ struct MediaReadersView: View {
     let testFixtures: Bool
 
     var body: some View {
+        Group {
+            if let resumeFile = library.publicationResumeFile {
+                ReaderLibraryView(library: library, isActive: isActive, testFixtures: testFixtures, resumeFile: resumeFile)
+                    .id(resumeFile)
+            } else {
+                ProgressView()
+            }
+        }
+    }
+}
+
+@MainActor
+private struct ReaderLibraryView: View {
+    let library: LibraryModel
+    let isActive: Bool
+    let testFixtures: Bool
+    let resumeFile: URL
+    @State private var catalog: ReaderLibrary?
+
+    var body: some View {
         NavigationStack {
             List {
-                NavigationLink {
-                    ReaderEntryView(library: library, isActive: isActive, showTestFixtures: testFixtures)
-                        .id(library.activeProfile?.id)
-                } label: {
-                    Label("EPUB & Mokuro", systemImage: "books.vertical")
+                if let catalog {
+                    NavigationLink {
+                        ReaderEntryView(library: library, catalog: catalog, isActive: isActive, showTestFixtures: testFixtures)
+                    } label: {
+                        Label("EPUB & Mokuro", systemImage: "books.vertical")
+                    }
+                    .accessibilityIdentifier("readers.publications")
+                    NavigationLink {
+                        LocalPDFReader(library: library, catalog: catalog, isActive: isActive, testFixtures: testFixtures)
+                    } label: {
+                        Label("PDF Reader", systemImage: "doc.richtext")
+                    }
+                    .accessibilityIdentifier("readers.pdf")
+                    NavigationLink {
+                        SubtitleReader(library: library, catalog: catalog, isActive: isActive, testFixtures: testFixtures)
+                    } label: {
+                        Label("Video & Subtitles", systemImage: "captions.bubble")
+                    }
+                    .accessibilityIdentifier("readers.subtitles")
+                    if !catalog.entries.isEmpty {
+                        Section("Local files") {
+                            ForEach(catalog.entries) { entry in
+                                NavigationLink(value: entry.id) {
+                                    Label(entry.title, systemImage: icon(for: entry.kind))
+                                }
+                                .accessibilityIdentifier("library.local.\(entry.kind.rawValue)")
+                            }
+                        }
+                    }
+                } else {
+                    ProgressView()
                 }
-                .accessibilityIdentifier("readers.publications")
-                NavigationLink {
-                    LocalPDFReader(library: library, isActive: isActive, testFixtures: testFixtures)
-                } label: {
-                    Label("PDF Reader", systemImage: "doc.richtext")
-                }
-                .accessibilityIdentifier("readers.pdf")
-                NavigationLink {
-                    SubtitleReader(library: library, isActive: isActive, testFixtures: testFixtures)
-                } label: {
-                    Label("Video & Subtitles", systemImage: "captions.bubble")
-                }
-                .accessibilityIdentifier("readers.subtitles")
             }
             .navigationTitle("Library")
+            .navigationDestination(for: UUID.self) { id in
+                if let catalog, let entry = catalog.entries.first(where: { $0.id == id }) {
+                    switch entry.kind {
+                    case .pdf:
+                        LocalPDFReader(library: library, catalog: catalog, isActive: isActive,
+                                       testFixtures: testFixtures, initialEntry: entry)
+                    case .epub, .mokuroFolder, .mokuroFiles:
+                        ReaderEntryView(library: library, catalog: catalog, isActive: isActive,
+                                        showTestFixtures: testFixtures, initialEntry: entry)
+                    case .video, .subtitles:
+                        SubtitleReader(library: library, catalog: catalog, isActive: isActive,
+                                       testFixtures: testFixtures, initialEntry: entry)
+                    }
+                }
+            }
         }
+        .task {
+            if catalog == nil { catalog = ReaderLibrary(resumeFile: resumeFile) }
+        }
+        .alert("Save to Library", isPresented: Binding(
+            get: { catalog?.issue != nil }, set: { if !$0 { catalog?.clearIssue() } }
+        )) {
+            Button("OK", role: .cancel) { catalog?.clearIssue() }
+        } message: {
+            Text(catalog?.issue ?? "")
+        }
+    }
+
+    private func icon(for kind: ReaderLibraryEntry.Kind) -> String {
+        switch kind {
+        case .pdf: "doc.richtext"
+        case .epub, .mokuroFolder, .mokuroFiles: "book"
+        case .video: "film"
+        case .subtitles: "captions.bubble"
+        }
+    }
+}
+
+@MainActor
+struct ReaderDirectionSettings: View {
+    @AppStorage(ReaderDirection.preferenceKey) private var direction: ReaderDirection = .leftToRight
+
+    var body: some View {
+        Section("Reading") {
+            Picker("Default reading direction", selection: $direction) {
+                ForEach(ReaderDirection.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("settings.reader-direction")
+        }
+    }
+}
+
+private extension ReaderDirection {
+    var title: LocalizedStringKey {
+        switch self {
+        case .leftToRight: "Left to right"
+        case .rightToLeft: "Right to left"
+        }
+    }
+}
+
+@MainActor
+struct ReaderDirectionMenu: View {
+    @Binding var direction: ReaderDirection
+
+    var body: some View {
+        Menu("Reading direction", systemImage: "arrow.left.and.right") {
+            Picker("Reading direction", selection: $direction) {
+                ForEach(ReaderDirection.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+        }
+        .accessibilityIdentifier("reader.direction")
     }
 }
 
@@ -40,7 +146,7 @@ struct MediaLookupOverlay: ViewModifier {
     let isActive: Bool
 
     func body(content: Content) -> some View {
-        content.overlay(alignment: .bottom) {
+        content.overlay(alignment: library.popup?.request.upperHalf == false ? .top : .bottom) {
             if isActive, let popup = library.popup {
                 DictionaryPopupView(popup: popup, library: library, close: { library.lookup(nil) })
                     .frame(maxHeight: 250)
