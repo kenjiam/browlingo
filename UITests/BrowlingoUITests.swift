@@ -1375,19 +1375,22 @@ final class BrowlingoUITests: XCTestCase {
         if screen.exists { return }
         showSettingsHome(in: app)
         let target = app.buttons[destination.identifier]
-        revealSettingsRow(target, scrollingDown: true, in: app)
+        // XCTest can scroll an existing row into view when tapping it.
+        revealSettingsRow(target, scrollingDown: true, in: app, requireHittable: false)
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
         target.tap()
         XCTAssertTrue(screen.waitForExistence(timeout: 5))
     }
 
     @MainActor
-    private func revealSettingsRow(_ row: XCUIElement, scrollingDown: Bool, in app: XCUIApplication) {
+    private func revealSettingsRow(_ row: XCUIElement, scrollingDown: Bool, in app: XCUIApplication,
+                                   requireHittable: Bool = true) {
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: scrollingDown ? 0.76 : 0.33))
         let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: scrollingDown ? 0.33 : 0.76))
         for _ in 0..<3 where !row.isHittable {
             from.press(forDuration: 0.05, thenDragTo: to)
         }
-        XCTAssertTrue(row.isHittable)
+        if requireHittable { XCTAssertTrue(row.isHittable) }
     }
 
     @MainActor
