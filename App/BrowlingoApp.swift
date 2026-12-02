@@ -689,7 +689,7 @@ private struct BrowserView: View {
     private var saveAddress: URL? { browser.page.flatMap { browser.savedAddress(for: $0) } }
 
     private var showsSoftTopEdge: Bool {
-        browser.hasOpenedPage && !browser.isProtectedVideoPage &&
+        isActive && sheet == nil && !editingAddress && browser.hasOpenedPage && !browser.isProtectedVideoPage &&
             translation.status == nil && browser.error == nil && session.error == nil
     }
 
@@ -701,6 +701,7 @@ private struct BrowserView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                browserBar
                 translationNotice
 
                 if let error = browser.error ?? session.error {
@@ -735,7 +736,12 @@ private struct BrowserView: View {
                         }
                         .overlay {
                             if isActive, !browser.isProtectedVideoPage, sheet == nil, let popup = library.popup {
-                                LookupPlacement(anchor: popup.request.anchor, upperHalf: popup.request.upperHalf,
+                                // The keyboard or a scroll can move the source rectangle while a lookup sheet is open.
+                                // Fall back to the viewport edge and keep the lookup and its presentation alive.
+                                let anchor = popup.request.anchor.flatMap {
+                                    $0.viewportRevision == browser.viewportRevision ? $0 : nil
+                                }
+                                LookupPlacement(anchor: anchor, upperHalf: popup.request.upperHalf,
                                                 insets: browser.webView.scrollView.adjustedContentInset) {
                                     DictionaryPopupView(popup: popup, library: library, close: browser.resetReading, compact: true)
                                 }
@@ -743,13 +749,9 @@ private struct BrowserView: View {
                         }
                 }
             }
-            .safeAreaBar(edge: .top, spacing: 0) { browserBar }
             .toolbar(.hidden, for: .navigationBar)
             .onAppear(perform: updateAddress)
             .onChange(of: browser.currentURL) { _, _ in updateAddress() }
-            .onChange(of: browser.viewportRevision) { _, _ in
-                if library.popup?.request.anchor != nil, sheet == nil { library.lookup(nil) }
-            }
         }
         .onChange(of: library.activeProfile?.id) { _, _ in
             highlightsEnabled = false
@@ -1404,7 +1406,7 @@ struct WebContent: UIViewRepresentable {
 
     func updateUIView(_ view: WKWebView, context: Context) {
         guard let browserSoftTopEdge else { return }
-        // The pinned Browser bar owns the top edge. The system tab bar owns the bottom.
+        // Apply the native effect at the web viewport edge. The system tab bar handles its own edge.
         let effect = view.scrollView.topEdgeEffect
         if effect.style != .soft { effect.style = .soft }
         if effect.isHidden == browserSoftTopEdge { effect.isHidden = !browserSoftTopEdge }

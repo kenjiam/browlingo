@@ -14,11 +14,13 @@ struct LookupAnchor: Sendable {
     let top: Double
     let right: Double
     let bottom: Double
+    let viewportRevision: Int?
 
-    init?(_ edges: [Double]) {
+    init?(_ edges: [Double], viewportRevision: Int? = nil) {
         guard edges.count == 4, edges.allSatisfy({ $0.isFinite && (0...1).contains($0) }),
               edges[0] < edges[2], edges[1] < edges[3] else { return nil }
         (left, top, right, bottom) = (edges[0], edges[1], edges[2], edges[3])
+        self.viewportRevision = viewportRevision
     }
 }
 
@@ -541,7 +543,9 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
             } else {
                 nearby = []
             }
-            let anchor = (payload["anchor"] as? [Double]).flatMap(LookupAnchor.init)
+            let anchor = (payload["anchor"] as? [Double]).flatMap {
+                LookupAnchor($0, viewportRevision: viewportRevision)
+            }
             onLookup?(LookupRequest(candidates: nearby.isEmpty ? candidates : nearby, upperHalf: upper,
                                     japanese: japanese, anchor: anchor, sourceWord: nearby.last ?? candidates.first))
         }
