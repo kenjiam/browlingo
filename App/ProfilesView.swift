@@ -5,6 +5,7 @@ struct SettingsView<InstalledDictionaries: View>: View {
     let library: LibraryModel
     let dictionaries: InstalledDictionaries
     let importDictionary: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         List {
@@ -50,45 +51,77 @@ struct SettingsView<InstalledDictionaries: View>: View {
 
     private func activeProfileSection(_ active: StudyProfile) -> some View {
         Section {
-            Menu {
-                ForEach(library.profiles) { profile in
-                    Button {
-                        Task { await library.selectProfile(profile.id) }
-                    } label: {
-                        if profile.id == active.id {
-                            Label {
-                                Text(verbatim: profile.name)
-                            } icon: {
-                                Image(systemName: "checkmark")
-                            }
-                        } else {
-                            Text(verbatim: profile.name)
-                        }
-                    }
-                    .accessibilityAddTraits(profile.id == active.id ? .isSelected : [])
-                }
-            } label: {
-                LabeledContent {
-                    HStack(spacing: 6) {
-                        Text(verbatim: active.name)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.caption)
-                    }
-                } label: {
-                    Text("Current Profile")
-                }
-                .contentShape(Rectangle())
-            }
-            .menuOrder(.fixed)
-            .accessibilityLabel("Current Profile")
-            .accessibilityValue(Text(verbatim: active.name))
-            .accessibilityIdentifier("profile.active")
+            profileSelectionRow(active)
             NavigationLink("Manage Profiles") { ManageProfilesView(library: library) }
                 .accessibilityIdentifier("settings.profiles")
         } header: {
             Text("Profile")
                 .accessibilityIdentifier("settings.profile-section")
         }
+    }
+
+    @ViewBuilder
+    private func profileSelectionRow(_ active: StudyProfile) -> some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .trailing, spacing: 0) {
+                profileSelectionLabel.frame(maxWidth: .infinity, alignment: .leading)
+                profileSelectionMenu(active)
+            }
+        } else {
+            HStack(spacing: 12) {
+                profileSelectionLabel.layoutPriority(1)
+                Spacer(minLength: 0)
+                profileSelectionMenu(active)
+            }
+        }
+    }
+
+    private var profileSelectionLabel: some View {
+        Text("Current Profile")
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityHidden(true)
+    }
+
+    private func profileSelectionMenu(_ active: StudyProfile) -> some View {
+        Menu {
+            ForEach(library.profiles) { profile in
+                Button {
+                    Task { await library.selectProfile(profile.id) }
+                } label: {
+                    if profile.id == active.id {
+                        Label {
+                            Text(verbatim: profile.name)
+                        } icon: {
+                            Image(systemName: "checkmark")
+                        }
+                    } else {
+                        Text(verbatim: profile.name)
+                    }
+                }
+                .accessibilityAddTraits(profile.id == active.id ? .isSelected : [])
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(verbatim: active.name)
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption)
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(.secondary)
+            .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.borderless)
+        .menuIndicator(.hidden)
+        .menuOrder(.fixed)
+        .accessibilityLabel("Current Profile")
+        .accessibilityValue(Text(verbatim: active.name))
+        .accessibilityIdentifier("profile.active")
     }
 
     private func dictionarySection(_ active: StudyProfile) -> some View {
