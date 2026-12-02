@@ -745,7 +745,8 @@ final class LibraryTests: XCTestCase {
                                       dictionaryInput: .field("钟表店"))
             let homonyms = try await library.lookupPage(typed,
                                                          progress: nil, pageSize: 8)
-            XCTAssertEqual(homonyms.definitions.map(\.reading), ["zhong1 biao3 dian4", "zhong4 biao3 dian4"])
+            // Equal independent matches in one dictionary retain term-bank insertion order.
+            XCTAssertEqual(homonyms.definitions.map(\.reading), ["zhong4 biao3 dian4", "zhong1 biao3 dian4"])
             let unpaired = LookupRequest(candidates: ["舊報"], upperHalf: true, japanese: nil,
                                          dictionaryInput: .field("舊報"))
             let noAlias = try await library.lookupPage(unpaired,

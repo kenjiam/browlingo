@@ -132,6 +132,14 @@ final class MediaReaderTests: XCTestCase {
         XCTAssertEqual(selection.bounds(for: page), second)
         XCTAssertFalse(selection.bounds(for: page).intersects(first))
         let input = try XCTUnwrap(request.dictionaryInput)
+        switch input.entryPoint {
+        case .tap(let offset):
+            XCTAssertTrue(NSLocationInRange(input.sourceOffset + offset, ranges[1]))
+        case .selection(let span):
+            XCTAssertEqual(NSRange(location: input.sourceOffset + span.start, length: span.end - span.start), ranges[1])
+        case .field:
+            XCTFail("A PDF lookup must retain its original position.")
+        }
         let mapped = DictionarySelection(input: input, text: "cedar", segments: [ranges[1]])
         XCTAssertEqual(PDFTextHit.validatedBounds(mapped, on: page, text: extracted), [second])
         let mismatched = DictionarySelection(input: input, text: "harbor", segments: [ranges[1]])

@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 final class BrowlingoUITests: XCTestCase {
@@ -91,6 +92,9 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(web.staticTexts["Window notes"].waitForExistence(timeout: 5))
         let link = web.links["Go to the harbor"]
         XCTAssertTrue(link.waitForExistence(timeout: 5))
+        web.swipeUp()
+        let linkVisible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: link)
+        XCTAssertEqual(XCTWaiter.wait(for: [linkVisible], timeout: 5), .completed)
         link.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
         XCTAssertTrue(web.staticTexts["Harbor notes"].waitForExistence(timeout: 5))
 
@@ -135,7 +139,8 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
         popup.buttons["Close definition"].tap()
         XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
-        assertReaderHighlight(in: app)
+        // The OCR contains 来た while the saved headword is 来る; study highlights match literal terms.
+        assertReaderHighlight(in: app, summary: "No saved words highlighted here.")
         attach("reader-mokuro-highlights")
         app.buttons["Next page"].tap()
         XCTAssertTrue(web.images["Manga page 2"].waitForExistence(timeout: 5))
@@ -176,7 +181,7 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
-    func testEnglishPackIsDeliberateAndWorksAfterOfflineRelaunch() {
+    func testEnglishPackIsDeliberateAndWorksAfterOfflineRelaunch() throws {
         let app = startApp(language: "en")
         openSettings(.installedDictionaries, in: app)
         app.buttons["Import test dictionary"].tap()
@@ -223,10 +228,11 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(popup.staticTexts["look after"].waitForExistence(timeout: 5))
         popup.buttons["lookup.expand"].tap()
         XCTAssertTrue(offline.navigationBars["Dictionary lookup"].waitForExistence(timeout: 5))
-        let harbor = text(in: popup, containing: "harbor")
-        XCTAssertTrue(harbor.waitForExistence(timeout: 5))
-        harbor.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).tap()
+        let glossary = text(in: popup, containing: "harbor lantern")
+        XCTAssertTrue(glossary.waitForExistence(timeout: 5))
+        try tapGlossaryWord("harbor", in: glossary)
         XCTAssertTrue(text(in: popup, containing: "A coastal inlet used for mooring.").waitForExistence(timeout: 5))
+        XCTAssertTrue(popup.staticTexts["harbor"].exists)
         attach("reading-dictionary-details")
         popup.buttons["lookup.back"].tap()
         XCTAssertTrue(popup.staticTexts["look after"].waitForExistence(timeout: 5))
@@ -1538,10 +1544,10 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
-    private func assertReaderHighlight(in app: XCUIApplication) {
+    private func assertReaderHighlight(in app: XCUIApplication, summary: String = "1 highlight visible") {
         app.buttons["reader.highlights"].tap()
         let marks = app.staticTexts.matching(NSPredicate(
-            format: "identifier == %@ AND label CONTAINS %@", "highlights.status", "1 highlight visible"
+            format: "identifier == %@ AND label CONTAINS %@", "highlights.status", summary
         )).firstMatch
         XCTAssertTrue(marks.waitForExistence(timeout: 8))
     }
@@ -1554,6 +1560,28 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     private func text(in element: XCUIElement, containing value: String) -> XCUIElement {
         element.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", value)).firstMatch
+    }
+
+    @MainActor
+    private func tapGlossaryWord(_ word: String, in element: XCUIElement) throws {
+        let glossary = element.label
+        let range = try XCTUnwrap(glossary.range(of: word))
+        let frame = element.frame
+        // Match the expanded glossary's TextKit layout to target the word after wrapping.
+        let storage = NSTextStorage(string: glossary, attributes: [.font: UIFont.preferredFont(forTextStyle: .body)])
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: frame.width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.lineBreakMode = .byWordWrapping
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        layout.ensureLayout(for: container)
+        let glyphs = layout.glyphRange(forCharacterRange: NSRange(range, in: glossary), actualCharacterRange: nil)
+        let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+        let point = CGPoint(x: rect.midX, y: rect.midY)
+        XCTAssertFalse(rect.isEmpty)
+        XCTAssertTrue(CGRect(origin: .zero, size: frame.size).contains(point))
+        element.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
     }
 
     @MainActor

@@ -477,13 +477,12 @@ enum PDFTextHit {
 
         // Tokenize around the glyph PDFKit reported. A native word selection can span
         // an entire unspaced Japanese run, including in a vertical column.
-        if offset < text.utf16.count {
-            let hit = (text as NSString).rangeOfComposedCharacterSequence(at: offset)
-            let start = (text as NSString).rangeOfComposedCharacterSequence(at: max(0, hit.location - 96)).location
-            let end = NSMaxRange((text as NSString).rangeOfComposedCharacterSequence(
-                at: min(text.utf16.count - 1, hit.location + 96)
-            ))
-            let window = (text as NSString).substring(with: NSRange(location: start, length: end - start))
+        let original = text as NSString
+        if offset < original.length {
+            let hit = original.rangeOfComposedCharacterSequence(at: offset)
+            let start = original.rangeOfComposedCharacterSequence(at: max(0, hit.location - 96)).location
+            let end = NSMaxRange(original.rangeOfComposedCharacterSequence(at: min(original.length - 1, hit.location + 96)))
+            let window = original.substring(with: NSRange(location: start, length: end - start))
             let tokens = MediaLexicon.words(in: window)
             if let index = tokens.firstIndex(where: { NSLocationInRange(offset - start, NSRange($0.range, in: window)) }) {
                 let token = NSRange(tokens[index].range, in: window)
@@ -507,9 +506,43 @@ enum PDFTextHit {
               selected.bounds(for: page).insetBy(dx: -1, dy: -1).contains(point) else { return nil }
         let tokens = MediaLexicon.words(in: word, limit: 20)
         guard !tokens.isEmpty else { return nil }
-        let context = MediaLexicon.japaneseContext(in: text, utf16Offset: offset)
-        let request = MediaLexicon.lookupRequest(in: word, words: tokens, at: 0, japanese: context, upperHalf: upperHalf)
+        let range = nativeWordRange(word, selection: selected, on: page, in: original, near: offset)
+        let context = MediaLexicon.japaneseContext(in: text, utf16Offset: range?.location ?? offset)
+        let input = range.map {
+            let source = SourceText(documentID: documentID, revision: 0, unitID: unitID,
+                                    kind: .pdfText, original: word)
+            return DictionaryInput(source: source, entryPoint: .selection(original: TextSpan(0, $0.length)),
+                                   sourceOffset: $0.location)
+        }
+        let request = MediaLexicon.lookupRequest(in: word, words: tokens, at: 0, japanese: context,
+                                                  upperHalf: upperHalf, dictionaryInput: input)
         return (request, selected)
+    }
+
+    private static func nativeWordRange(_ word: String, selection: PDFSelection, on page: PDFPage,
+                                        in original: NSString, near offset: Int) -> NSRange? {
+        let length = word.utf16.count
+        let bounds = selection.bounds(for: page)
+        guard (1...512).contains(length), !bounds.isEmpty, !bounds.isInfinite else { return nil }
+        // PDFKit can report a character next to the tapped word. Match its native
+        // word selection to a unique occurrence with identical text and geometry.
+        let start = max(0, offset - 96)
+        let end = min(original.length, page.numberOfCharacters, offset + 96 + length)
+        guard end - start >= length else { return nil }
+        var match: NSRange?
+        var cursor = start
+        while end - cursor >= length {
+            let search = NSRange(location: cursor, length: end - cursor)
+            let range = original.range(of: word, options: .literal, range: search)
+            guard range.location != NSNotFound else { break }
+            if let candidate = page.selection(for: range),
+               candidate.string?.utf16.elementsEqual(word.utf16) == true, candidate.bounds(for: page) == bounds {
+                guard match == nil else { return nil }
+                match = range
+            }
+            cursor = range.location + 1
+        }
+        return match
     }
 
     private static func withLineContext(_ request: LookupRequest, page: PDFPage, window: String, pageStart: Int,
@@ -550,7 +583,7 @@ enum PDFTextHit {
             DictionaryInput.tap(in: context, at: offset - startOffset, kind: .pdfText,
                                 documentID: $0.source.documentID, unitID: $0.source.unitID,
                                 sourceOffset: pageStart + startOffset)
-        }
+        } ?? request.dictionaryInput
         return LookupRequest(candidates: candidates, upperHalf: request.upperHalf, japanese: nil, sourceWord: word,
                              dictionaryInput: input)
     }
