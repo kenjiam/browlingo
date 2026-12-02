@@ -427,6 +427,8 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     func testProfilesPersistSearchSettingsAndDictionaryUse() {
         let app = startApp(language: "ja")
+        showSettingsHome(in: app)
+        assertDictionaryFilePicker(in: app)
         openSettings(.installedDictionaries, in: app)
         app.buttons["Import test dictionary"].tap()
         let title = "Browlingo Japanese Fixture"
@@ -441,7 +443,7 @@ final class BrowlingoUITests: XCTestCase {
 
         showSettingsHome(in: app)
         XCTAssertTrue(profilePicker(in: app, id: "profile.active", value: "Default").waitForExistence(timeout: 5))
-        createProfile("Island Study", in: app)
+        createProfile("Island Study", in: app, captureMenu: true)
         installPack(in: app, code: "ja", language: "Japanese")
         chooseProfileOption(in: app, picker: "profile.results-language", option: "English")
         XCTAssertTrue(profilePicker(in: app, id: "profile.results-language", value: "English").waitForExistence(timeout: 5))
@@ -470,7 +472,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(enabledDictionary.waitForExistence(timeout: 5))
         attach("profile-dictionary-settings")
 
-        openSettings(.management, in: app)
+        openProfileManagement(in: app)
         let rename = app.buttons["Rename Island Study"]
         XCTAssertTrue(rename.waitForExistence(timeout: 5))
         rename.tap()
@@ -692,11 +694,16 @@ final class BrowlingoUITests: XCTestCase {
         attach("library-home")
         showSettingsHome(in: reopened)
         let current = profilePicker(in: reopened, id: "profile.active", value: "Default")
+        let importer = reopened.buttons["settings.import-dictionary"]
         let assignments = reopened.buttons["profile.dictionaries"]
         XCTAssertTrue(current.waitForExistence(timeout: 5))
         XCTAssertTrue(current.isHittable)
+        XCTAssertTrue(importer.isHittable)
         XCTAssertTrue(assignments.isHittable)
-        XCTAssertLessThan(current.frame.minY, assignments.frame.minY)
+        XCTAssertEqual(importer.label, "Import Dictionary…")
+        XCTAssertLessThan(current.frame.midY, importer.frame.midY)
+        XCTAssertLessThan(importer.frame.midY, assignments.frame.midY)
+        XCTAssertFalse(reopened.buttons["Manage Profiles"].exists)
         attach("settings-home")
     }
 
@@ -891,14 +898,12 @@ final class BrowlingoUITests: XCTestCase {
     private enum SettingsDestination: String {
         case installedDictionaries = "Installed Dictionaries"
         case assignments = "Dictionary Assignments"
-        case management = "Manage Profiles"
         case languagePacks = "Language packs"
 
         var identifier: String {
             switch self {
             case .installedDictionaries: "settings.dictionaries"
             case .assignments: "profile.dictionaries"
-            case .management: "settings.profiles"
             case .languagePacks: "profile.language-packs"
             }
         }
@@ -943,8 +948,37 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
-    private func createProfile(_ name: String, in app: XCUIApplication) {
-        openSettings(.management, in: app)
+    private func openProfileManagement(in app: XCUIApplication, captureMenu: Bool = false) {
+        showSettingsHome(in: app)
+        app.buttons["profile.active"].tap()
+        let manage = app.buttons["Manage Profiles"]
+        XCTAssertTrue(manage.waitForExistence(timeout: 5))
+        if captureMenu {
+            XCTAssertTrue(app.buttons["Default"].isHittable)
+            attach("settings-profile-menu")
+        }
+        manage.tap()
+        XCTAssertTrue(app.navigationBars["Manage Profiles"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func assertDictionaryFilePicker(in app: XCUIApplication) {
+        let importer = app.buttons["settings.import-dictionary"]
+        XCTAssertTrue(importer.isHittable)
+        let cancel = app.buttons["Cancel"].firstMatch
+        XCTAssertFalse(cancel.exists)
+        importer.tap()
+        XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+        XCTAssertTrue(cancel.isHittable)
+        attach("settings-dictionary-file-picker")
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(importer.isHittable)
+    }
+
+    @MainActor
+    private func createProfile(_ name: String, in app: XCUIApplication, captureMenu: Bool = false) {
+        openProfileManagement(in: app, captureMenu: captureMenu)
         app.buttons["profile.new"].tap()
         let form = app.alerts["New profile"]
         let field = form.textFields["Profile name"]

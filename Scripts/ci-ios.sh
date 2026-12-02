@@ -110,6 +110,8 @@ expected = {
     "profile-dictionary-settings",
     "profiles-search-settings",
     "settings-profile-management",
+    "settings-profile-menu",
+    "settings-dictionary-file-picker",
     "reading-dictionary-popup",
     "reading-link-destination",
     "reading-japanese-deinflection",

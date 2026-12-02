@@ -6,7 +6,7 @@ Browlingo is a native iOS browser for looking up words while reading. It uses Sw
 
 Use Xcode 26.5 with the iOS 26.5 simulator runtime. Open `Browlingo.xcodeproj`, choose the shared **Browlingo** scheme and **iPhone 17**, then run the app. The deployment target is iOS 26.0.
 
-1. In **Settings → Installed Dictionaries**, choose **Import ZIP** and select a Yomitan format 3 dictionary in Files.
+1. Choose **Settings → Import Dictionary…** and select a Yomitan format 3 dictionary in Files.
 2. Open an HTTP or HTTPS address or submit search keywords in **Browser**. Use **…** to switch between **Browsing Mode** and **Reading Mode**.
 3. In Reading Mode, tap a word to look it up. Tap twice on the same link within about half a second to follow it. In Browsing Mode, a single tap follows a link.
 4. Tap the bookmark next to a definition to add it to the selected deck. Use **Save to** in the popup to change the destination.
@@ -39,7 +39,7 @@ Open **Learning** to create or select a deck and see its due cards. Existing sav
 
 ## Study profiles
 
-Switch the active study profile in the first row of **Settings**. Use **Manage Profiles** to create or rename a profile. The active choice persists across launches. **Default** keeps your original dictionary assignments and Learning state after an update. A new profile starts with an empty **General** deck and the existing device dictionaries available to enable.
+Open the **Profile** menu at the top of **Settings** to switch profiles. Choose **Manage Profiles** in the same menu to create or rename a profile. The active choice persists across launches. **Default** keeps your original dictionary assignments and Learning state after an update. A new profile starts with an empty **General** deck and the existing device dictionaries available to enable.
 
 In **Dictionary assignments**, turn dictionaries on or off and use the arrows to set their lookup priority for the current profile. For a dictionary that does not declare a term language, choose one here if needed for inflected lookup. **Installed Dictionaries** manages the shared dictionary files for the device. A new import is enabled for the current profile and appears at the end of each profile’s list. Reimporting updates the shared dictionary and keeps each profile’s settings.
 
@@ -95,7 +95,7 @@ In Xcode, choose **Product → Test**. To reproduce CI on macOS with Xcode 26.5 
 bash Scripts/ci-ios.sh
 ```
 
-The GitHub Actions workflow builds Release, checks that the app bundle excludes packs and fixtures, and runs unit and UI tests on an iPhone 17 with iOS 26.5. The simulator tests use local fixtures for pack delivery, Japanese and English lookups, and media imports. Debug-only buttons use the same import paths as the Files pickers. The `browlingo-ios` artifact includes logs, the `.xcresult` and named PNGs under `run.*/screenshots/`. Settings captures show the profile switcher, profile search and dictionary preferences, and profile management. Reader scenes cover EPUB and vertical Mokuro lookup and highlights, PDF text selection, on-device OCR, synchronized subtitles and a standalone transcript. The EPUB UI test resumes its chapter after relaunch.
+The GitHub Actions workflow builds Release, checks that the app bundle excludes packs and fixtures, and runs unit and UI tests on an iPhone 17 with iOS 26.5. The simulator tests use local fixtures for pack delivery, Japanese and English lookups, and media imports. Debug-only buttons use the same import paths as the Files pickers. The `browlingo-ios` artifact includes logs, the `.xcresult` and named PNGs under `run.*/screenshots/`. Settings captures show the profile menu, the system dictionary file picker, profile search and dictionary preferences, and profile management. Reader scenes cover EPUB and vertical Mokuro lookup and highlights, PDF text selection, on-device OCR, synchronized subtitles and a standalone transcript. The EPUB UI test resumes its chapter after relaunch.
 
 Run the reading and page analysis tests with Node:
 

@@ -402,7 +402,9 @@ private struct RootView: View {
             }
             Tab("Settings", systemImage: "gearshape", value: .settings) {
                 NavigationStack {
-                    SettingsView(library: library, dictionaries: installedDictionarySettings)
+                    SettingsView(library: library, dictionaries: installedDictionarySettings) {
+                        showingImporter = true
+                    }
                 }
             }
         }
@@ -477,7 +479,7 @@ private struct RootView: View {
         .navigationTitle("Installed Dictionaries")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Import ZIP", systemImage: "square.and.arrow.down") { showingImporter = true }
+                Button("Import Dictionary…", systemImage: "square.and.arrow.down") { showingImporter = true }
                     .disabled(library.importing || library.changingProfile || library.updatingDictionaries || library.activeProfile == nil)
             }
         }

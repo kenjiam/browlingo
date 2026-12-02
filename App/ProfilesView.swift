@@ -4,6 +4,8 @@ import SwiftUI
 struct SettingsView<InstalledDictionaries: View>: View {
     let library: LibraryModel
     let dictionaries: InstalledDictionaries
+    let importDictionary: () -> Void
+    @State private var showingProfileManagement = false
 
     var body: some View {
         List {
@@ -14,14 +16,6 @@ struct SettingsView<InstalledDictionaries: View>: View {
                 Section("Learning") {
                     ProfileWordIndexPicker(profileID: active.id)
                         .id(active.id)
-                }
-                Section {
-                    NavigationLink {
-                        ManageProfilesView(library: library)
-                    } label: {
-                        Label("Manage Profiles", systemImage: "person.crop.circle")
-                    }
-                    .accessibilityIdentifier("settings.profiles")
                 }
                 Section("Shared on this device") {
                     NavigationLink {
@@ -44,19 +38,49 @@ struct SettingsView<InstalledDictionaries: View>: View {
         .disabled(library.profileControlsDisabled)
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: $showingProfileManagement) {
+            ManageProfilesView(library: library)
+        }
     }
 
     private func activeProfileSection(_ active: StudyProfile) -> some View {
         Section {
-            Picker("Profile", selection: Binding(
-                get: { active.id },
-                set: { id in Task { await library.selectProfile(id) } }
-            )) {
+            Menu {
                 ForEach(library.profiles) { profile in
-                    Text(verbatim: profile.name).tag(profile.id)
+                    Button {
+                        Task { await library.selectProfile(profile.id) }
+                    } label: {
+                        if profile.id == active.id {
+                            Label {
+                                Text(verbatim: profile.name)
+                            } icon: {
+                                Image(systemName: "checkmark")
+                            }
+                        } else {
+                            Text(verbatim: profile.name)
+                        }
+                    }
+                    .accessibilityAddTraits(profile.id == active.id ? .isSelected : [])
                 }
+                Divider()
+                Button("Manage Profiles", systemImage: "person.crop.circle") {
+                    showingProfileManagement = true
+                }
+                .accessibilityIdentifier("settings.profiles")
+            } label: {
+                LabeledContent {
+                    HStack(spacing: 6) {
+                        Text(verbatim: active.name)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption)
+                    }
+                } label: {
+                    Text("Profile")
+                }
+                .contentShape(Rectangle())
             }
-            .pickerStyle(.menu)
+            .menuOrder(.fixed)
+            .accessibilityLabel("Profile")
             .accessibilityValue(Text(verbatim: active.name))
             .accessibilityIdentifier("profile.active")
         }
@@ -64,6 +88,8 @@ struct SettingsView<InstalledDictionaries: View>: View {
 
     private func dictionarySection(_ active: StudyProfile) -> some View {
         Section("Dictionary lookup") {
+            Button("Import Dictionary…", systemImage: "square.and.arrow.down", action: importDictionary)
+                .accessibilityIdentifier("settings.import-dictionary")
             NavigationLink {
                 ProfileDictionarySettings(library: library)
             } label: {
@@ -179,7 +205,7 @@ private struct ProfileDictionarySettings: View {
             if let profile = library.activeProfile {
                 Section {
                     if library.dictionaries.isEmpty {
-                        Text("Import a dictionary in Installed Dictionaries to enable it here.")
+                        Text("Use Import Dictionary in Settings to add a dictionary.")
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(library.dictionaries) { preference in
