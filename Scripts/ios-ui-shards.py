@@ -14,7 +14,8 @@ UI_SOURCE = ROOT / "UITests" / "BrowlingoUITests.swift"
 SHARDS = {
     "browser": {
         "testBrowserChromeTabsBookmarkHistoryAndPrivateRelaunch": (
-            "browser-address-bar", "browser-menu", "browser-tabs", "library-home", "settings-home",
+            "browser-address-bar", "browser-address-placeholder", "browser-menu", "browser-tabs",
+            "library-home", "settings-home",
         ),
         "testBrowsingFollowsLinkOnSingleTap": ("browsing-link-destination",),
         "testClearedHistoryStaysEmptyWhenRestoringATab": (),
@@ -37,7 +38,8 @@ SHARDS = {
             "language-pack-management", "reading-english-deinflection",
         ),
         "testProfilesPersistSearchSettingsAndDictionaryUse": (
-            "settings-profile-menu", "profiles-search-settings", "profile-dictionary-settings",
+            "settings-profile-switch-closed", "settings-profile-menu", "settings-inflected-lookup-menu",
+            "profiles-search-settings", "profile-dictionary-settings",
             "settings-study-languages", "settings-profile-management", "learning-shared-decks",
             "settings-language-search", "settings-dictionary-file-picker",
         ),

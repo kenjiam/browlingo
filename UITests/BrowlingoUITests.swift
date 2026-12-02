@@ -313,6 +313,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         done.tap()
         XCTAssertTrue(learningText(in: relaunched, id: "learning.due", label: "0 due").waitForExistence(timeout: 5))
+        XCTAssertEqual(relaunched.buttons["learning.deck.English"].value as? String, "English, 1 card, 0 due")
         attach("learning-decks")
 
         relaunched.terminate()
@@ -507,7 +508,10 @@ final class BrowlingoUITests: XCTestCase {
             dismissBrowserMenu(in: app)
         } while Date() < deadline
         XCTAssertTrue(savedState.exists)
-        if savedState.exists { dismissBrowserMenu(in: app) }
+        if savedState.exists {
+            XCTAssertFalse(savedState.isEnabled)
+            dismissBrowserMenu(in: app)
+        }
         link.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50)).doubleTap()
         XCTAssertTrue(app.webViews.staticTexts["Linked destination"].waitForExistence(timeout: 5))
         XCTAssertFalse(popup.exists)
@@ -534,6 +538,12 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
+    private func tapProfileValue(_ switcher: XCUIElement) {
+        // XCTest can report the whole row even though only the trailing value opens the menu.
+        switcher.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.5)).tap()
+    }
+
+    @MainActor
     func testProfilesPersistSearchSettingsAndDictionaryUse() {
         let app = startApp(language: "ja")
         showSettingsHome(in: app)
@@ -553,18 +563,46 @@ final class BrowlingoUITests: XCTestCase {
         showSettingsHome(in: app)
         XCTAssertTrue(profilePicker(in: app, id: "profile.active", value: "Default").waitForExistence(timeout: 5))
         createProfile("Island Study", in: app)
-        app.buttons["profile.active"].tap()
+        let switcher = profilePicker(in: app, id: "profile.active", value: "Island Study")
+        let switcherFrame = switcher.frame
+        attach("settings-profile-switch-closed")
+
+        let labelPosition = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+            dx: app.frame.width * 0.16, dy: switcherFrame.midY - app.frame.minY
+        ))
+        labelPosition.tap()
+        let defaultChoice = app.buttons["Default"]
+        XCTAssertFalse(defaultChoice.exists)
+        tapProfileValue(switcher)
         let currentChoice = app.buttons["Island Study"]
         XCTAssertTrue(currentChoice.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Default"].isHittable)
+        XCTAssertTrue(defaultChoice.isHittable)
+        XCTAssertGreaterThan(currentChoice.frame.union(defaultChoice.frame).midX, app.frame.midX)
         let managementInMenu = app.buttons.matching(NSPredicate(
             format: "label == %@ AND identifier != %@", "Manage Profiles", "settings.profiles"
         )).firstMatch
         XCTAssertFalse(managementInMenu.exists)
         attach("settings-profile-menu")
+        labelPosition.tap()
+        XCTAssertTrue(defaultChoice.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(switcher.isHittable)
+        tapProfileValue(switcher)
+        XCTAssertTrue(defaultChoice.waitForExistence(timeout: 5))
+        defaultChoice.tap()
+        let defaultSwitcher = profilePicker(in: app, id: "profile.active", value: "Default")
+        XCTAssertTrue(defaultSwitcher.waitForExistence(timeout: 5))
+        tapProfileValue(defaultSwitcher)
+        XCTAssertTrue(currentChoice.waitForExistence(timeout: 5))
         currentChoice.tap()
+        XCTAssertTrue(switcher.waitForExistence(timeout: 5))
+
         verifyLanguageSearchSettings(in: app)
         installPack(in: app, code: "ja", language: "Japanese")
+        let inflected = profilePicker(in: app, id: "profile.inflection-language", value: "Japanese")
+        inflected.tap()
+        XCTAssertTrue(app.buttons["Exact matches only"].waitForExistence(timeout: 5))
+        attach("settings-inflected-lookup-menu")
+        app.buttons["Japanese"].tap()
         chooseProfileOption(in: app, picker: "profile.results-language", option: "English")
         XCTAssertTrue(profilePicker(in: app, id: "profile.results-language", value: "English").waitForExistence(timeout: 5))
         chooseProfileOption(in: app, picker: "profile.search-engine", option: "Naver")
@@ -824,6 +862,8 @@ final class BrowlingoUITests: XCTestCase {
         attach("browser-tabs")
         app.buttons["browser.new-tab"].tap()
         XCTAssertTrue(app.staticTexts["Open a website"].waitForExistence(timeout: 5))
+        XCTAssertEqual(address.placeholderValue, "Address or search")
+        attach("browser-address-placeholder")
         enterFixtureAddress("TestDestination.html", in: app)
         let destination = app.webViews.staticTexts["Linked destination"]
         XCTAssertTrue(destination.waitForExistence(timeout: 8))
@@ -1371,7 +1411,11 @@ final class BrowlingoUITests: XCTestCase {
             revealSettingsRow(app.buttons[picker], scrollingDown: picker != "profile.active", in: app)
         }
         XCTAssertTrue(button.waitForExistence(timeout: 5))
-        button.tap()
+        if picker == "profile.active" {
+            tapProfileValue(button)
+        } else {
+            button.tap()
+        }
         let item = app.buttons[option].firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5))
         item.tap()
