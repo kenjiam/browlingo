@@ -226,24 +226,45 @@ final class LibraryModel {
         }
     }
 
-    func createDeck(_ name: String) async {
-        guard !changingDeck, !changingProfile else { return }
-        changingDeck = true
-        defer { changingDeck = false }
-        do {
-            try await storage.createLearningDeck(name)
-            await refreshLearning()
-        } catch { self.error = error.localizedDescription }
+    func createDeck(_ name: String, language: LanguageTag) async {
+        let storage = storage
+        await changeDecks { try await storage.createLearningDeck(name, language: language) }
+    }
+
+    func assignDeckLanguage(_ id: Int64, language: LanguageTag) async -> Bool {
+        let storage = storage
+        return await changeDecks { try await storage.assignDeckLanguage(id, language: language) }
     }
 
     func selectDeck(_ id: Int64) async {
-        guard !changingDeck, !changingProfile, id != learning?.selectedDeckID else { return }
+        guard id != learning?.selectedDeckID else { return }
+        let storage = storage
+        await changeDecks { try await storage.selectLearningDeck(id) }
+    }
+
+    func setDeckLinked(_ id: Int64, linked: Bool) async {
+        let storage = storage
+        await changeDecks { try await storage.setDeckLinked(id, linked: linked) }
+    }
+
+    func deleteDeck(_ id: Int64) async {
+        let storage = storage
+        await changeDecks { try await storage.deleteLearningDeck(id) }
+    }
+
+    @discardableResult
+    private func changeDecks(_ operation: () async throws -> Void) async -> Bool {
+        guard activeProfile != nil, !profileControlsDisabled else { return false }
         changingDeck = true
         defer { changingDeck = false }
         do {
-            try await storage.selectLearningDeck(id)
+            try await operation()
             await refreshLearning()
-        } catch { self.error = error.localizedDescription }
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
     }
 
     func importDictionary(_ url: URL) async {
@@ -318,8 +339,8 @@ final class LibraryModel {
         return popup?.savedDecks[definition.id]?.contains(deckID) == true
     }
 
-    func save(_ definition: Definition) async {
-        guard !changingProfile, let deckID = learning?.selectedDeckID else { return }
+    func save(_ definition: Definition, to deckID: Int64) async {
+        guard !changingProfile, !changingDeck, deckID == learning?.selectedDeckID else { return }
         let storage = storage
         do {
             try await storage.save(definition, to: deckID)
@@ -846,9 +867,16 @@ private struct BrowserView: View {
 
 @MainActor
 struct DictionaryPopupView: View {
+    private struct PendingSave: Identifiable {
+        let definition: Definition
+        let deck: LearningDeck
+        var id: Int64 { definition.id }
+    }
+
     let popup: LookupPanel
     let library: LibraryModel
     let close: () -> Void
+    @State private var pendingSave: PendingSave?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -869,25 +897,33 @@ struct DictionaryPopupView: View {
             if let message = popup.message {
                 Text(message).font(.subheadline)
             } else if let definitions = popup.definitions {
-                if let learning = library.learning, let deck = learning.selectedDeck {
+                if let learning = library.learning, !learning.decks.isEmpty {
+                    let deck = learning.selectedDeck
                     Menu {
                         ForEach(learning.decks) { destination in
                             Button {
                                 Task { await library.selectDeck(destination.id) }
                             } label: {
-                                if destination.id == deck.id {
-                                    Label(destination.name, systemImage: "checkmark")
+                                let name = destination.language.map { "\(destination.name) · \($0.title)" } ?? destination.name
+                                if destination.id == deck?.id {
+                                    Label(name, systemImage: "checkmark")
                                 } else {
-                                    Text(verbatim: destination.name)
+                                    Text(verbatim: name)
                                 }
                             }
                         }
                     } label: {
-                        Label("Save to \(deck.name)", systemImage: "tray")
-                            .font(.subheadline)
-                            .lineLimit(1)
+                        if let deck {
+                            Label("Save to \(deck.name)", systemImage: "tray")
+                                .font(.subheadline)
+                                .lineLimit(1)
+                        } else {
+                            Label("Choose Save Deck", systemImage: "tray")
+                                .font(.subheadline)
+                        }
                     }
-                    .accessibilityLabel("Save to \(deck.name)")
+                    .accessibilityLabel(deck.map { String(localized: "Save to \($0.name)") }
+                                        ?? String(localized: "Choose Save Deck"))
                     .accessibilityIdentifier("lookup.save-deck")
                     .disabled(library.changingDeck)
                 }
@@ -904,14 +940,14 @@ struct DictionaryPopupView: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 Button {
-                                    Task { await library.save(definition) }
+                                    saveWord(definition)
                                 } label: {
                                     Label(library.isSaved(definition) ? "Saved" : "Save word",
                                           systemImage: library.isSaved(definition) ? "checkmark" : "bookmark")
                                     .labelStyle(.iconOnly)
                                 }
                                 .buttonStyle(.glass)
-                                .disabled(library.learning == nil || library.changingDeck || library.isSaved(definition))
+                                .disabled(library.learning?.selectedDeck == nil || library.changingDeck || library.isSaved(definition))
                             }
                         }
                     }
@@ -926,6 +962,22 @@ struct DictionaryPopupView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Dictionary lookup")
         .accessibilityIdentifier("lookup.card")
+        .sheet(item: $pendingSave) { item in
+            DeckLanguageEditor(library: library, deck: item.deck) { language in
+                if await library.assignDeckLanguage(item.deck.id, language: language) {
+                    await library.save(item.definition, to: item.deck.id)
+                }
+            }
+        }
+    }
+
+    private func saveWord(_ definition: Definition) {
+        guard let deck = library.learning?.selectedDeck else { return }
+        if deck.language == nil {
+            pendingSave = PendingSave(definition: definition, deck: deck)
+        } else {
+            Task { await library.save(definition, to: deck.id) }
+        }
     }
 }
 

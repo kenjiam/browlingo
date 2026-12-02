@@ -63,7 +63,7 @@ final class BrowlingoUITests: XCTestCase {
             return
         }
         attach("reader-epub-dictionary")
-        popup.buttons["Save word"].tap()
+        tapSaveWord(popup, language: "en", in: app)
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
         popup.buttons["Close definition"].tap()
         XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
@@ -116,7 +116,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(text(in: popup, containing: "To read a book in this fixture.").waitForExistence(timeout: 5))
         XCTAssertTrue(popup.staticTexts["読む"].exists)
         attach("reader-mokuro-vertical-dictionary")
-        popup.buttons["Save word"].tap()
+        tapSaveWord(popup, language: "ja", in: app)
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
         popup.buttons["Close definition"].tap()
         XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
@@ -227,15 +227,7 @@ final class BrowlingoUITests: XCTestCase {
 
         app.tabBars.buttons["Learning"].tap()
         XCTAssertTrue(learningText(in: app, id: "learning.selected-deck", label: "General").waitForExistence(timeout: 5))
-        let addDeck = app.buttons["learning.new-deck"]
-        XCTAssertTrue(addDeck.waitForExistence(timeout: 5))
-        addDeck.tap()
-        let newDeck = app.alerts["New deck"]
-        let deckName = newDeck.textFields["Deck name"]
-        XCTAssertTrue(deckName.waitForExistence(timeout: 5))
-        deckName.tap()
-        deckName.typeText("English")
-        newDeck.buttons["Create"].tap()
+        createLanguageDeck("English", tag: "en", in: app, capture: true)
         XCTAssertTrue(learningText(in: app, id: "learning.selected-deck", label: "English").waitForExistence(timeout: 5))
         app.buttons["learning.deck.General"].tap()
         XCTAssertTrue(learningText(in: app, id: "learning.selected-deck", label: "General").waitForExistence(timeout: 5))
@@ -263,14 +255,14 @@ final class BrowlingoUITests: XCTestCase {
         let saveDeck = popup.buttons["lookup.save-deck"]
         XCTAssertTrue(saveDeck.waitForExistence(timeout: 5))
         saveDeck.tap()
-        let english = app.buttons["English"].firstMatch
+        let english = app.buttons["English · English"].firstMatch
         XCTAssertTrue(english.waitForExistence(timeout: 5))
         english.tap()
         let selectedDestination = popup.buttons.matching(NSPredicate(
             format: "identifier == %@ AND label CONTAINS %@", "lookup.save-deck", "English"
         )).firstMatch
         XCTAssertTrue(selectedDestination.waitForExistence(timeout: 5))
-        popup.buttons["Save word"].tap()
+        tapSaveWord(popup, language: "en", in: app)
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
         popup.buttons["Close definition"].tap()
         XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
@@ -355,7 +347,7 @@ final class BrowlingoUITests: XCTestCase {
         let popup = lookupCard(in: app)
         XCTAssertTrue(text(in: popup, containing: "An evergreen tree.").waitForExistence(timeout: 5))
         XCTAssertTrue(app.webViews.staticTexts["Reading fixture"].exists)
-        popup.buttons["Save word"].tap()
+        tapSaveWord(popup, language: "en", in: app, captureLanguage: true)
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
         popup.buttons["Close definition"].tap()
         XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
@@ -512,6 +504,28 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(profilePicker(in: app, id: "profile.active", value: "Island Study JP").waitForExistence(timeout: 5))
 
         app.tabBars.buttons["Learning"].tap()
+        let otherGroup = app.descendants(matching: .any).matching(identifier: "learning.deck-group.other").firstMatch
+        let general = app.buttons["learning.deck.General"]
+        let related = app.switches["learning.related-decks"]
+        XCTAssertTrue(otherGroup.waitForExistence(timeout: 5))
+        XCTAssertTrue(general.exists)
+        related.tap()
+        XCTAssertTrue(general.waitForNonExistence(timeout: 5))
+        related.tap()
+        XCTAssertTrue(general.waitForExistence(timeout: 5))
+        attach("learning-shared-decks")
+        general.tap()
+        let manageDeck = app.buttons["learning.manage-deck"]
+        XCTAssertTrue(manageDeck.waitForExistence(timeout: 5))
+        manageDeck.tap()
+        let link = app.switches["learning.deck-link"]
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        XCTAssertEqual(link.value as? String, "0")
+        link.tap()
+        let linked = app.switches.matching(NSPredicate(format: "identifier == %@ AND value == %@",
+                                                      "learning.deck-link", "1")).firstMatch
+        XCTAssertTrue(linked.waitForExistence(timeout: 5))
+        app.navigationBars["Manage Deck"].buttons["Done"].tap()
         let words = app.buttons["learning.words"]
         XCTAssertTrue(words.waitForExistence(timeout: 5))
         words.tap()
@@ -562,7 +576,7 @@ final class BrowlingoUITests: XCTestCase {
         canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let popup = lookupCard(in: app)
         XCTAssertTrue(text(in: popup, containing: "An evergreen tree.").waitForExistence(timeout: 8))
-        popup.buttons["Save word"].tap()
+        tapSaveWord(popup, language: "en", in: app)
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
         dismissMediaLookup(in: app, definition: "An evergreen tree.")
         app.buttons["pdf.page-text"].tap()
@@ -581,7 +595,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertEqual(source.label, "Recognized on this device")
         canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(text(in: popup, containing: "A sheltered place for boats.").waitForExistence(timeout: 8))
-        popup.buttons["Save word"].tap()
+        tapSaveWord(popup, language: "en", in: app)
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
         dismissMediaLookup(in: app, definition: "A sheltered place for boats.")
 
@@ -615,7 +629,7 @@ final class BrowlingoUITests: XCTestCase {
 
         let popup = lookupCard(in: app)
         XCTAssertTrue(text(in: popup, containing: "A sheltered place for boats.").waitForExistence(timeout: 8))
-        popup.buttons["Save word"].tap()
+        tapSaveWord(popup, language: "en", in: app)
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
         dismissMediaLookup(in: app, definition: "A sheltered place for boats.")
         assertSavedReaderWord(current.buttons["harbor"])
@@ -773,6 +787,9 @@ final class BrowlingoUITests: XCTestCase {
     func testWordsUseExplicitIndexLanguageWithBaiduAndInflectionOff() {
         let app = startApp(wordIndex: true)
         prepareIndexProfile("Chinese Study", provider: "Baidu", in: app)
+        app.tabBars.buttons["Learning"].tap()
+        createLanguageDeck("Chinese", tag: "zh-Hans", in: app)
+        app.tabBars.buttons["Browser"].tap()
 
         app.buttons["browser.page-tools"].tap()
         app.buttons["Look Up Word"].tap()
@@ -780,13 +797,13 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         field.typeText("cedar\n")
-        saveIndexDefinitions(["An evergreen tree."], in: app)
+        saveIndexDefinitions(["An evergreen tree."], language: "zh-Hans", in: app)
         attach("browser-manual-word-lookup")
         app.buttons["page-tools.done"].tap()
 
         switchBrowserMode(in: app)
         app.webViews.staticTexts["重庆"].tap()
-        saveIndexDefinitions(["A municipality in this fixture."], in: app)
+        saveIndexDefinitions(["A municipality in this fixture."], language: "zh-Hans", in: app)
         dismissMediaLookup(in: app, definition: "A municipality in this fixture.")
 
         app.tabBars.buttons["Learning"].tap()
@@ -882,7 +899,7 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
-    private func saveIndexDefinitions(_ definitions: [String], in app: XCUIApplication) {
+    private func saveIndexDefinitions(_ definitions: [String], language: String = "ja", in app: XCUIApplication) {
         let popup = lookupCard(in: app)
         for definition in definitions {
             XCTAssertTrue(text(in: popup, containing: definition).waitForExistence(timeout: 6))
@@ -890,11 +907,55 @@ final class BrowlingoUITests: XCTestCase {
         for expected in 1...definitions.count {
             let save = popup.buttons.matching(identifier: "Save word").firstMatch
             XCTAssertTrue(save.waitForExistence(timeout: 5))
-            save.tap()
+            tapSaveWord(popup, language: language, in: app)
             let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == %d", expected),
                                                   object: popup.buttons.matching(identifier: "Saved"))
             XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 5), .completed)
         }
+    }
+
+    @MainActor
+    private func tapSaveWord(_ popup: XCUIElement, language: String, in app: XCUIApplication,
+                             captureLanguage: Bool = false) {
+        popup.buttons.matching(identifier: "Save word").firstMatch.tap()
+        let assignment = app.navigationBars["Assign Deck Language"]
+        if assignment.waitForExistence(timeout: 1.5) {
+            let save = app.buttons["language.save"]
+            XCTAssertFalse(save.isEnabled)
+            enterLanguageTag(language, in: app)
+            XCTAssertTrue(save.isEnabled)
+            if captureLanguage { attach("learning-assign-deck-language") }
+            save.tap()
+            XCTAssertTrue(assignment.waitForNonExistence(timeout: 5))
+        } else if captureLanguage {
+            XCTFail("First save must ask for the front language of an unassigned deck.")
+        }
+    }
+
+    @MainActor
+    private func enterLanguageTag(_ tag: String, in app: XCUIApplication) {
+        let field = app.textFields["language.tag"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(tag)
+    }
+
+    @MainActor
+    private func createLanguageDeck(_ name: String, tag: String, in app: XCUIApplication, capture: Bool = false) {
+        let add = app.buttons["learning.new-deck"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        add.tap()
+        XCTAssertTrue(app.navigationBars["New deck"].waitForExistence(timeout: 5))
+        let nameField = app.textFields["Deck name"]
+        XCTAssertTrue(nameField.waitForExistence(timeout: 5))
+        nameField.tap()
+        nameField.typeText(name)
+        let create = app.buttons["learning.create-deck"]
+        XCTAssertFalse(create.isEnabled)
+        enterLanguageTag(tag, in: app)
+        XCTAssertTrue(create.isEnabled)
+        if capture { attach("learning-new-language-deck") }
+        create.tap()
     }
 
     @MainActor

@@ -8,7 +8,11 @@ struct LearningView: View {
     var testIndexRows = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var showsNewDeck = false
-    @State private var deckName = ""
+    @State private var assigningLanguage: LearningDeck?
+    @State private var managedDeckID: Int64?
+    @State private var showingDeckManagement = false
+    @State private var relatedOnly = false
+    @State private var deckOrder = DeckOrder.recommended
     #if DEBUG
     @State private var addingIndexRows = false
     #endif
@@ -16,14 +20,15 @@ struct LearningView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                if let overview = library.learning, let selected = overview.selectedDeck {
+                if let overview = library.learning {
                     VStack(alignment: .leading, spacing: 20) {
-                        reviewSummary(selected)
+                        if let selected = overview.selectedDeck {
+                            reviewSummary(selected)
+                        }
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Decks").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                            ForEach(overview.decks) { deck in
-                                deckRow(deck, selected: deck.id == selected.id)
-                            }
+                            deckControls
+                            deckGroups(overview)
                         }
                     }
                     .frame(maxWidth: 580)
@@ -36,20 +41,20 @@ struct LearningView: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button("New deck", systemImage: "plus") {
-                        deckName = ""
                         showsNewDeck = true
                     }
                     .disabled(library.learning == nil || library.changingDeck)
                     .accessibilityIdentifier("learning.new-deck")
                 }
             }
-            .alert("New deck", isPresented: $showsNewDeck) {
-                TextField("Deck name", text: $deckName)
-                Button("Cancel", role: .cancel) {}
-                Button("Create") {
-                    let name = deckName
-                    Task { await library.createDeck(name) }
+            .sheet(isPresented: $showsNewDeck) { NewDeckEditor(library: library) }
+            .sheet(item: $assigningLanguage) { deck in
+                DeckLanguageEditor(library: library, deck: deck) { language in
+                    _ = await library.assignDeckLanguage(deck.id, language: language)
                 }
+            }
+            .sheet(isPresented: $showingDeckManagement) {
+                if let managedDeckID { DeckManagementView(library: library, deckID: managedDeckID) }
             }
         }
         .task(id: isActive && scenePhase == .active) {
@@ -65,8 +70,22 @@ struct LearningView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(verbatim: deck.name).font(.title2.bold())
                 .accessibilityIdentifier("learning.selected-deck")
+            if let language = deck.language {
+                Text(verbatim: language.title)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("learning.front-language")
+            } else {
+                Button("Assign Deck Language", systemImage: "globe") { assigningLanguage = deck }
+                    .accessibilityIdentifier("learning.assign-language")
+                    .disabled(library.changingDeck || library.changingProfile)
+            }
             Text("\(deck.dueCount) due").font(.largeTitle.bold()).monospacedDigit()
                 .accessibilityIdentifier("learning.due")
+            Button("Manage Deck", systemImage: "ellipsis.circle") {
+                managedDeckID = deck.id
+                showingDeckManagement = true
+            }
+            .accessibilityIdentifier("learning.manage-deck")
             if deck.cardCount == 0 {
                 Text("Save a word from the browser to start reviewing.")
                     .foregroundStyle(.secondary)
@@ -117,6 +136,35 @@ struct LearningView: View {
         .glassEffect(in: .rect(cornerRadius: 24))
     }
 
+    private var deckControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("Related Decks Only", isOn: $relatedOnly)
+                .accessibilityIdentifier("learning.related-decks")
+            Picker("Sort Decks", selection: $deckOrder) {
+                ForEach(DeckOrder.allCases) { order in Text(order.title).tag(order) }
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("learning.sort-decks")
+        }
+    }
+
+    private func deckGroups(_ overview: LearningOverview) -> some View {
+        let groups = Dictionary(grouping: overview.decks) { deck in
+            DeckRelevance.classify(deck, languages: library.studyLanguages)
+        }
+        return ForEach(DeckRelevance.allCases) { relevance in
+            if (!relatedOnly || relevance != .other), let group = groups[relevance] {
+                Text(relevance.title)
+                    .font(.subheadline.bold())
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("learning.deck-group.\(relevance.rawValue)")
+                ForEach(deckOrder.sorted(group)) { deck in
+                    deckRow(deck, selected: deck.id == overview.selectedDeckID)
+                }
+            }
+        }
+    }
+
     private func deckRow(_ deck: LearningDeck, selected: Bool) -> some View {
         Button {
             Task { await library.selectDeck(deck.id) }
@@ -124,6 +172,8 @@ struct LearningView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: deck.name).font(.headline)
+                    Text(deck.language?.title ?? String(localized: "Language unassigned"))
+                        .font(.caption).foregroundStyle(.secondary)
                     Text("\(deck.cardCount) cards · \(deck.dueCount) due")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -140,9 +190,147 @@ struct LearningView: View {
         .buttonStyle(.plain)
         .disabled(library.changingDeck)
         .accessibilityLabel(deck.name)
-        .accessibilityValue("\(deck.cardCount) cards, \(deck.dueCount) due")
+        .accessibilityValue("\(deck.language?.title ?? String(localized: "Language unassigned")), \(deck.cardCount) cards, \(deck.dueCount) due")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("learning.deck.\(deck.name)")
+    }
+}
+
+@MainActor
+private struct NewDeckEditor: View {
+    let library: LibraryModel
+    @State private var name = ""
+    @State private var language = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Deck name", text: $name)
+                Section("Front language") {
+                    LanguageTagField(input: $language, languages: deckLanguageChoices(library))
+                }
+            }
+            .navigationTitle("New deck")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Create") {
+                        guard let tag = LanguageTag(language) else { return }
+                        let deckName = name
+                        dismiss()
+                        Task { await library.createDeck(deckName, language: tag) }
+                    }
+                    .disabled(LanguageTag(language) == nil || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("learning.create-deck")
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+struct DeckLanguageEditor: View {
+    let library: LibraryModel
+    let deck: LearningDeck
+    let commit: (LanguageTag) async -> Void
+
+    var body: some View {
+        LanguageTagSheet(title: "Assign Deck Language", languages: deckLanguageChoices(library), deck: deck.name, commit: commit)
+    }
+}
+
+@MainActor
+private func deckLanguageChoices(_ library: LibraryModel) -> [LanguageTag] {
+    let languages = library.studyLanguages
+    return languages.isEmpty ? LanguageTag.suggestions : languages
+}
+
+enum DeckRelevance: String, CaseIterable, Identifiable {
+    case linked, language, other
+    var id: Self { self }
+    var title: LocalizedStringKey {
+        switch self {
+        case .linked: "Linked to This Profile"
+        case .language: "Matching Study Languages"
+        case .other: "Other Decks"
+        }
+    }
+
+    static func classify(_ deck: LearningDeck, languages: [LanguageTag]) -> Self {
+        if deck.directlyLinked { return .linked }
+        if let tag = deck.language, languages.contains(tag) { return .language }
+        return .other
+    }
+}
+
+private enum DeckOrder: String, CaseIterable, Identifiable {
+    case recommended, name, due
+    var id: Self { self }
+    var title: LocalizedStringKey {
+        switch self {
+        case .recommended: "Recommended"
+        case .name: "Name"
+        case .due: "Most Due"
+        }
+    }
+
+    func sorted(_ decks: [LearningDeck]) -> [LearningDeck] {
+        decks.sorted {
+            if self == .due, $0.dueCount != $1.dueCount { return $0.dueCount > $1.dueCount }
+            if self != .recommended {
+                let result = $0.name.localizedStandardCompare($1.name)
+                if result != .orderedSame { return result == .orderedAscending }
+            }
+            return $0.id < $1.id
+        }
+    }
+}
+
+@MainActor
+private struct DeckManagementView: View {
+    let library: LibraryModel
+    let deckID: Int64
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmingDeletion = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let deck = library.learning?.decks.first(where: { $0.id == deckID }) {
+                    Section {
+                        LabeledContent("Deck", value: deck.name)
+                        LabeledContent("Front language", value: deck.language?.title ?? String(localized: "Language unassigned"))
+                    }
+                    Section {
+                        Toggle("Link to This Profile", isOn: Binding(
+                            get: { deck.directlyLinked },
+                            set: { linked in Task { await library.setDeckLinked(deckID, linked: linked) } }
+                        ))
+                        .accessibilityIdentifier("learning.deck-link")
+                        .disabled(library.profileControlsDisabled)
+                    } footer: {
+                        Text("Changing the link keeps the deck and its review progress.")
+                    }
+                    Button("Delete Deck", role: .destructive) { confirmingDeletion = true }
+                        .disabled(library.profileControlsDisabled)
+                }
+            }
+            .navigationTitle("Manage Deck")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .confirmationDialog("Delete this deck from all profiles?", isPresented: $confirmingDeletion, titleVisibility: .visible) {
+                Button("Delete Deck", role: .destructive) {
+                    dismiss()
+                    Task { await library.deleteDeck(deckID) }
+                }
+            } message: {
+                Text("This removes the deck and its review progress for everyone using this device.")
+            }
+        }
     }
 }
 

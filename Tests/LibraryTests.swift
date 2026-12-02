@@ -464,6 +464,7 @@ final class LibraryTests: XCTestCase {
             let now = Date(timeIntervalSince1970: 1_800_000_000)
             let cards = try await library.learningOverview(now: now)
             let deck = try XCTUnwrap(cards.selectedDeck)
+            try await library.assignDeckLanguage(deck.id, language: try XCTUnwrap(LanguageTag("ja")))
             try await library.save(saved, to: deck.id, now: now)
             let pending = try await library.nextReview(in: deck.id, now: now)
             let reviewed = try XCTUnwrap(pending)
@@ -477,6 +478,8 @@ final class LibraryTests: XCTestCase {
                 DROP TABLE dictionary_language_history;
                 ALTER TABLE dictionaries DROP COLUMN target_language;
                 ALTER TABLE profile_dictionaries DROP COLUMN target_language;
+                DROP TABLE learning_profile_decks;
+                ALTER TABLE learning_decks DROP COLUMN language_tag;
                 PRAGMA user_version = 3;
                 """)
 
@@ -511,6 +514,8 @@ final class LibraryTests: XCTestCase {
                 DROP TABLE dictionary_language_history;
                 ALTER TABLE dictionaries DROP COLUMN target_language;
                 ALTER TABLE profile_dictionaries DROP COLUMN target_language;
+                DROP TABLE learning_profile_decks;
+                ALTER TABLE learning_decks DROP COLUMN language_tag;
                 PRAGMA user_version = 4;
                 """)
             let migrated = LocalLibrary(directory: directory)
@@ -533,6 +538,12 @@ final class LibraryTests: XCTestCase {
         try await library.setInflectionLanguage(.japanese)
         for dictionary in dictionaries { try await library.assignDictionaryLanguage(dictionary, language: .japanese) }
         return try InflectionPack(data: asset("ja-v1"))
+    }
+
+    private func assignGeneralLanguage(_ library: LocalLibrary) async throws {
+        let overview = try await library.learningOverview()
+        let id = try XCTUnwrap(overview.selectedDeckID)
+        try await library.assignDeckLanguage(id, language: try XCTUnwrap(LanguageTag("en")))
     }
 
     private func withLibrary(_ body: (URL, LocalLibrary) async throws -> Void) async throws {
@@ -596,6 +607,7 @@ final class LibraryTests: XCTestCase {
             _ = try await library.importArchive(at: fixture("TestDictionary"))
             let matches = try await library.lookup(["cedar"])
             let definition = try XCTUnwrap(matches.first)
+            try await assignGeneralLanguage(library)
             try await library.save(definition)
             try await library.save(definition)
 
@@ -645,13 +657,15 @@ final class LibraryTests: XCTestCase {
             let now = Date(timeIntervalSince1970: 1_800_000_000)
             let original = try await library.learningOverview(now: now)
             let general = try XCTUnwrap(original.selectedDeck)
-            try await library.createLearningDeck("  English  ")
+            let language = try XCTUnwrap(LanguageTag("en"))
+            try await library.assignDeckLanguage(general.id, language: language)
+            try await library.createLearningDeck("  English  ", language: language)
             let afterCreation = try await library.learningOverview(now: now)
             let english = try XCTUnwrap(afterCreation.selectedDeck)
             XCTAssertEqual(english.name, "English")
             XCTAssertEqual(afterCreation.decks.map(\.name), ["General", "English"])
             do {
-                try await library.createLearningDeck("ｅｎｇｌｉｓｈ")
+                try await library.createLearningDeck("ｅｎｇｌｉｓｈ", language: language)
                 XCTFail("Expected duplicate deck name to be rejected.")
             } catch LearningError.duplicateDeckName {}
 
@@ -679,16 +693,33 @@ final class LibraryTests: XCTestCase {
             let ready = try await reopened.nextReview(in: english.id, now: due)
             XCTAssertEqual(ready?.word, card.word)
 
-            let separate = LocalLibrary(directory: directory, learningProfile: "japanese")
-            let isolated = try await separate.learningOverview(now: now)
-            XCTAssertEqual(isolated.decks.map(\.name), ["General"])
-            XCTAssertEqual(isolated.selectedDeck?.cardCount, 0)
-            let visible = try await separate.savedDecks(for: [definition])
-            XCTAssertEqual(visible[definition.id], Set<Int64>())
-            do {
-                try await separate.selectLearningDeck(english.id)
-                XCTFail("A different profile cannot select this deck.")
-            } catch LearningError.unavailableDeck {}
+            try await reopened.createProfile("Other")
+            let profiles = try await reopened.profiles()
+            let other = LocalLibrary(directory: directory, learningProfile: profiles.active.id)
+            let visible = try await other.learningOverview(now: now)
+            XCTAssertEqual(visible.decks.map(\.id), [general.id, english.id])
+            XCTAssertNil(visible.selectedDeck)
+            XCTAssertTrue(visible.decks.allSatisfy { !$0.directlyLinked })
+            try await other.selectLearningDeck(english.id)
+            let independentSelection = try await other.learningOverview(now: now)
+            XCTAssertEqual(independentSelection.selectedDeckID, english.id)
+            let unlinkedVocabulary = try await other.pageVocabulary()
+            XCTAssertTrue(unlinkedVocabulary.entries.isEmpty)
+            try await other.setDeckLinked(english.id, linked: true)
+            let afterLink = try await other.learningOverview(now: now)
+            XCTAssertTrue(afterLink.selectedDeck?.directlyLinked == true)
+            let readyInOther = try await other.nextReview(in: english.id, now: due)
+            XCTAssertEqual(readyInOther, ready)
+            let nextDue = try await other.grade(try XCTUnwrap(readyInOther), as: .good, now: due)
+            let reflected = try await reopened.learningOverview(now: due)
+            XCTAssertEqual(reflected.selectedDeck?.nextReview, nextDue)
+            try await other.setDeckLinked(english.id, linked: false)
+            let afterUnlink = try await other.learningOverview(now: due)
+            XCTAssertFalse(afterUnlink.selectedDeck?.directlyLinked == true)
+            XCTAssertEqual(afterUnlink.selectedDeck?.cardCount, 1)
+            XCTAssertEqual(afterUnlink.selectedDeck?.nextReview, nextDue)
+            let theirProfile = try await other.profiles()
+            XCTAssertEqual(theirProfile.active.id, profiles.active.id)
         }
     }
 
@@ -717,6 +748,16 @@ final class LibraryTests: XCTestCase {
             XCTAssertEqual(learning.selectedDeck?.cardCount, 1)
             XCTAssertEqual(learning.selectedDeck?.dueCount, 0)
             XCTAssertEqual(learning.selectedDeck?.nextReview, now.addingTimeInterval(3_600))
+            XCTAssertTrue(learning.selectedDeck?.directlyLinked == true)
+            XCTAssertNil(learning.selectedDeck?.language)
+            let migratedDeckID = try XCTUnwrap(learning.selectedDeckID)
+            let pending = try await library.nextReview(in: migratedDeckID, now: now.addingTimeInterval(3_600))
+            XCTAssertNotNil(pending)
+            let duplicate = Definition(id: 77, term: "cedar", reading: "", text: "Legacy", dictionary: "Fixture")
+            do {
+                try await library.save(duplicate, to: migratedDeckID, now: now)
+                XCTFail("An unassigned deck must prompt before accepting new cards.")
+            } catch LearningError.deckLanguageRequired {}
 
             try await library.moveDictionary(original[1].id, up: true)
             let reordered = try await library.lookup(["cedar"])
@@ -735,8 +776,9 @@ final class LibraryTests: XCTestCase {
             let withoutDictionaries = try await japanese.lookup(["cedar"])
             XCTAssertTrue(withoutDictionaries.isEmpty)
             let independent = try await japanese.learningOverview(now: now)
-            XCTAssertEqual(independent.selectedDeck?.name, "General")
-            XCTAssertEqual(independent.selectedDeck?.cardCount, 0)
+            XCTAssertNil(independent.selectedDeck)
+            XCTAssertEqual(independent.decks.map(\.id), learning.decks.map(\.id))
+            XCTAssertTrue(independent.decks.allSatisfy { !$0.directlyLinked })
             let settings = SearchSettings(engine: .google, language: .japanese)
             try await japanese.setSearch(settings)
             try await japanese.setDictionary(original[1].id, enabled: true)
@@ -863,13 +905,26 @@ final class LibraryTests: XCTestCase {
         }
     }
 
+    func testDeckRelevanceChoosesExactlyOneGroup() throws {
+        let ja = try XCTUnwrap(LanguageTag("ja"))
+        let source = [ja]
+        let linked = LearningDeck(id: 1, name: "One", cardCount: 0, dueCount: 0, nextReview: nil,
+                                  language: ja, directlyLinked: true)
+        let matching = LearningDeck(id: 2, name: "Two", cardCount: 0, dueCount: 0, nextReview: nil,
+                                    language: ja, directlyLinked: false)
+        let other = LearningDeck(id: 3, name: "Three", cardCount: 0, dueCount: 0, nextReview: nil,
+                                 language: nil, directlyLinked: false)
+        XCTAssertEqual([linked, matching, other].map { DeckRelevance.classify($0, languages: source) }, [.linked, .language, .other])
+    }
+
     func testVocabularyKnownRequiresSuccessfulMatureReviewInActiveProfile() async throws {
         try await withLibrary { directory, library in
             let term = Definition(id: 1, term: "cedar", reading: "", text: "Evergreen", dictionary: "Fixture")
             let start = Date(timeIntervalSince1970: 1_000_000)
+            try await assignGeneralLanguage(library)
             try await library.save(term, now: start)
             let overview = try await library.learningOverview(now: start)
-            let deck = overview.selectedDeckID
+            let deck = try XCTUnwrap(overview.selectedDeckID)
             var clock = start
             let new = try await library.pageVocabulary()
             XCTAssertEqual(new.entries, [.init(term: "cedar", status: .unlearned)])
