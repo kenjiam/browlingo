@@ -128,8 +128,8 @@ struct SettingsView<InstalledDictionaries: View>: View {
             )) {
                 Text("Exact matches only").tag(nil as InflectionLanguage?)
                 ForEach(library.inflectionChoices) { language in
-                    if library.installedPacks[language] != nil || active.inflectionLanguage == language {
-                        if library.installedPacks[language] == nil {
+                    if library.supportsInflection(language) || active.inflectionLanguage == language {
+                        if !library.supportsInflection(language) {
                             Text("\(language.title) (pack missing)").tag(Optional(language))
                         } else {
                             Text(verbatim: language.title).tag(Optional(language))
@@ -140,12 +140,18 @@ struct SettingsView<InstalledDictionaries: View>: View {
             .pickerStyle(.menu)
             .accessibilityValue(inflectionValue(active.inflectionLanguage))
             .accessibilityIdentifier("profile.inflection-language")
+            if let language = active.inflectionLanguage, !library.supportsInflection(language) {
+                Text("Exact lookup is available while this language’s rules are missing.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                NavigationLink("Download language rules") { LanguagePacksView(library: library) }
+            }
         }
     }
 
     private func inflectionValue(_ language: InflectionLanguage?) -> Text {
         guard let language else { return Text("Exact matches only") }
-        return library.installedPacks[language] != nil
+        return library.supportsInflection(language)
             ? Text(verbatim: language.title)
             : Text("\(language.title) (pack missing)")
     }

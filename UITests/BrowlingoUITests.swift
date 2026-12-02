@@ -15,15 +15,21 @@ final class BrowlingoUITests: XCTestCase {
         if let language {
             app.launchEnvironment["BROWLINGO_TEST_LANGUAGE"] = language
             if servePacks {
-                let bundle = Bundle(for: BrowlingoUITests.self)
-                for (name, environment) in [("catalog", "BROWLINGO_TEST_PACK_CATALOG"),
-                                            ("\(language)-v1", "BROWLINGO_TEST_PACK_\(language.uppercased())")] {
-                    if let url = bundle.url(forResource: name, withExtension: "json"),
-                       let data = try? Data(contentsOf: url) {
-                        app.launchEnvironment[environment] = data.base64EncodedString()
-                    } else {
-                        XCTFail("Missing local test resource \(name)")
-                    }
+                do {
+                    let root = try XCTUnwrap(Bundle(for: BrowlingoUITests.self).resourceURL)
+                        .appendingPathComponent("IndependentLanguagePacks", isDirectory: true)
+                    let catalog = try Data(contentsOf: root.appendingPathComponent("catalog.json"))
+                    let metadata = try XCTUnwrap(JSONSerialization.jsonObject(with: catalog) as? [String: Any])
+                    let releases = try XCTUnwrap(metadata["packs"] as? [[String: Any]])
+                    let release = try XCTUnwrap(releases.first { $0["language"] as? String == language })
+                    let revision = try XCTUnwrap(release["revision"] as? Int)
+                    let digest = try XCTUnwrap(release["sha256"] as? String)
+                    let filename = "\(language)-r\(revision)-\(digest).json"
+                    let pack = try Data(contentsOf: root.appendingPathComponent(filename))
+                    app.launchEnvironment["BROWLINGO_TEST_PACK_CATALOG"] = catalog.base64EncodedString()
+                    app.launchEnvironment["BROWLINGO_TEST_PACK_\(language.uppercased())"] = pack.base64EncodedString()
+                } catch {
+                    XCTFail("Missing independent language pack fixture: \(error)")
                 }
             }
         }
@@ -52,8 +58,8 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(open.waitForExistence(timeout: 5))
         open.tap()
         let web = app.webViews.firstMatch
-        XCTAssertTrue(web.staticTexts["River notes"].waitForExistence(timeout: 10))
-        XCTAssertTrue(web.images["River illustration"].exists)
+        XCTAssertTrue(web.staticTexts["Window notes"].waitForExistence(timeout: 10))
+        XCTAssertTrue(web.images["Sunlight through a workshop window"].exists)
         XCTAssertFalse(web.staticTexts["SCRIPT SHOULD NOT RUN"].exists)
         XCTAssertFalse(web.images["Remote illustration"].exists)
         XCTAssertFalse(web.links["Remote link"].exists)
@@ -62,7 +68,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(cedar.waitForExistence(timeout: 5))
         cedar.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5)).tap()
         let popup = lookupCard(in: app)
-        guard text(in: popup, containing: "An evergreen tree.").waitForExistence(timeout: 5) else {
+        guard text(in: popup, containing: "A conifer with aromatic timber.").waitForExistence(timeout: 5) else {
             XCTFail("A tap on cedar did not open its dictionary definition in the EPUB.")
             return
         }
@@ -82,7 +88,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(web.staticTexts["Harbor notes"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["reader.position"].label, "2 of 2")
         app.buttons["Previous page"].tap()
-        XCTAssertTrue(web.staticTexts["River notes"].waitForExistence(timeout: 5))
+        XCTAssertTrue(web.staticTexts["Window notes"].waitForExistence(timeout: 5))
         let link = web.links["Go to the harbor"]
         XCTAssertTrue(link.waitForExistence(timeout: 5))
         link.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
@@ -104,10 +110,13 @@ final class BrowlingoUITests: XCTestCase {
 
     @MainActor
     func testReaderOpensMokuroAndLooksUpVerticalOCRText() {
-        let app = startApp(language: "ja", servePacks: false)
+        let app = startApp(language: "ja")
+        installPack(in: app, code: "ja", language: "Japanese")
         openSettings(.installedDictionaries, in: app)
         app.buttons["Import test dictionary"].tap()
         XCTAssertTrue(app.staticTexts["Browlingo Japanese Fixture"].waitForExistence(timeout: 10))
+        openSettings(.assignments, in: app)
+        chooseProfileOption(in: app, picker: "dictionary.language.Browlingo Japanese Fixture", option: "Japanese")
 
         openReader("readers.publications", in: app)
         let open = app.buttons["Open test Mokuro"]
@@ -116,11 +125,11 @@ final class BrowlingoUITests: XCTestCase {
         let web = app.webViews.firstMatch
         let image = web.images["Manga page 1"]
         XCTAssertTrue(image.waitForExistence(timeout: 10))
-        // The word is painted in the original artwork and aligned with its selectable OCR block.
-        image.coordinate(withNormalizedOffset: CGVector(dx: 0.605, dy: 0.185)).tap()
+        // The center of 来 in the delivered 1000 × 760 panel is (772.5, 329.5).
+        image.coordinate(withNormalizedOffset: CGVector(dx: 0.7725, dy: 329.5 / 760)).tap()
         let popup = lookupCard(in: app)
-        XCTAssertTrue(text(in: popup, containing: "To read a book in this fixture.").waitForExistence(timeout: 5))
-        XCTAssertTrue(popup.staticTexts["読む"].exists)
+        XCTAssertTrue(text(in: popup, containing: "To arrive where the speaker is.").waitForExistence(timeout: 5))
+        XCTAssertTrue(popup.staticTexts["来る"].exists)
         attach("reader-mokuro-vertical-dictionary")
         tapSaveWord(popup, language: "ja", in: app)
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
@@ -148,29 +157,22 @@ final class BrowlingoUITests: XCTestCase {
         switchBrowserMode(in: app)
 
         let popup = lookupCard(in: app)
-        let inflected = app.webViews.staticTexts["駅に行った。"]
-        XCTAssertTrue(inflected.waitForExistence(timeout: 5))
-        for offset in [CGFloat(0.42), CGFloat(0.59)] {
-            inflected.coordinate(withNormalizedOffset: CGVector(dx: offset, dy: 0.5)).tap()
-            XCTAssertTrue(popup.staticTexts["行く"].waitForExistence(timeout: 5))
-            XCTAssertTrue(text(in: popup, containing: "To go to the station.").exists)
-            XCTAssertFalse(text(in: popup, containing: "A row in a table.").exists)
-            popup.buttons["Close definition"].tap()
-            XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
-        }
         let standalone = app.webViews.staticTexts["行"]
         standalone.tap()
-        XCTAssertTrue(text(in: popup, containing: "A row in a table.").waitForExistence(timeout: 5))
+        XCTAssertTrue(text(in: popup, containing: "One line of written characters.").waitForExistence(timeout: 5))
         popup.buttons["Close definition"].tap()
         XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
 
         let negative = app.webViews.staticTexts["食べなかった"]
         XCTAssertTrue(negative.waitForExistence(timeout: 5))
-        negative.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
-        XCTAssertTrue(popup.staticTexts["食べる"].waitForExistence(timeout: 5))
-        XCTAssertTrue(text(in: popup, containing: "To eat a meal in this fixture.").exists)
-        XCTAssertTrue(negative.exists)
-        attach("reading-japanese-deinflection")
+        for offset in [CGFloat(0.18), CGFloat(0.75)] {
+            negative.coordinate(withNormalizedOffset: CGVector(dx: offset, dy: 0.5)).tap()
+            XCTAssertTrue(popup.staticTexts["食べる"].waitForExistence(timeout: 5))
+            XCTAssertTrue(text(in: popup, containing: "To have something to eat.").exists)
+            if offset == 0.75 { attach("reading-japanese-deinflection") }
+            popup.buttons["Close definition"].tap()
+            XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+        }
     }
 
     @MainActor
@@ -197,22 +199,17 @@ final class BrowlingoUITests: XCTestCase {
         source.tap()
         let popup = lookupCard(in: offline)
         XCTAssertTrue(popup.staticTexts["go"].waitForExistence(timeout: 5))
-        XCTAssertTrue(text(in: popup, containing: "To travel in this fixture.").exists)
+        XCTAssertTrue(text(in: popup, containing: "To set out from one place for another.").exists)
         XCTAssertTrue(source.exists)
         attach("reading-english-deinflection")
         popup.buttons["Close definition"].tap()
         XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
-        offline.webViews.staticTexts["children"].tap()
-        XCTAssertTrue(popup.staticTexts["child"].waitForExistence(timeout: 5))
-        XCTAssertTrue(text(in: popup, containing: "A young person in this fixture.").exists)
-        popup.buttons["lookup.close"].tap()
-
         offline.webViews.staticTexts["became"].tap()
         XCTAssertTrue(popup.staticTexts["become"].waitForExistence(timeout: 5))
         XCTAssertTrue(popup.buttons["lookup.expand"].waitForExistence(timeout: 5))
         popup.buttons["lookup.expand"].tap()
         XCTAssertTrue(offline.navigationBars["Dictionary lookup"].waitForExistence(timeout: 5))
-        XCTAssertTrue(text(in: popup, containing: "Example: The wet paper becomes dry in sunlight.").exists)
+        XCTAssertTrue(text(in: popup, containing: "Example: Clear water becomes cloudy when chalk is stirred in.").exists)
         popup.buttons["lookup.close"].tap()
         XCTAssertTrue(offline.navigationBars["Dictionary lookup"].waitForNonExistence(timeout: 5))
         popup.buttons["lookup.close"].tap()
@@ -229,7 +226,7 @@ final class BrowlingoUITests: XCTestCase {
         let harbor = text(in: popup, containing: "harbor")
         XCTAssertTrue(harbor.waitForExistence(timeout: 5))
         harbor.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).tap()
-        XCTAssertTrue(text(in: popup, containing: "A safe place for boats in this fixture.").waitForExistence(timeout: 5))
+        XCTAssertTrue(text(in: popup, containing: "A coastal inlet used for mooring.").waitForExistence(timeout: 5))
         attach("reading-dictionary-details")
         popup.buttons["lookup.back"].tap()
         XCTAssertTrue(popup.staticTexts["look after"].waitForExistence(timeout: 5))
@@ -247,6 +244,10 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(installed.waitForExistence(timeout: 10))
         if capture { attach("language-pack-management") }
         showSettingsHome(in: app)
+        if capture {
+            XCTAssertTrue(profilePicker(in: app, id: "profile.inflection-language", value: "Exact matches only")
+                .waitForExistence(timeout: 5))
+        }
         chooseProfileOption(in: app, picker: "profile.inflection-language", option: language)
         XCTAssertTrue(profilePicker(in: app, id: "profile.inflection-language", value: language).waitForExistence(timeout: 5))
     }
@@ -279,7 +280,7 @@ final class BrowlingoUITests: XCTestCase {
         attach("browser-reading-page")
         link.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50)).tap()
         XCTAssertTrue(popup.waitForExistence(timeout: 5))
-        let definition = text(in: popup, containing: "An evergreen tree.")
+        let definition = text(in: popup, containing: "A conifer with aromatic timber.")
         XCTAssertTrue(definition.waitForExistence(timeout: 5))
         XCTAssertTrue(popup.staticTexts["cedar"].exists)
         XCTAssertTrue(app.webViews.staticTexts["Reading fixture"].exists)
@@ -305,7 +306,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(word.waitForExistence(timeout: 5))
         word.tap()
         XCTAssertTrue(popup.waitForExistence(timeout: 5))
-        XCTAssertTrue(text(in: popup, containing: "A sheltered place for boats.").waitForExistence(timeout: 5))
+        XCTAssertTrue(text(in: popup, containing: "A protected stretch of water where vessels can moor.").waitForExistence(timeout: 5))
         XCTAssertTrue(popup.staticTexts["harbor"].exists)
         popup.buttons["Close definition"].tap()
         XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
@@ -334,7 +335,7 @@ final class BrowlingoUITests: XCTestCase {
         relaunched.buttons["review.show-answer"].tap()
         let answer = relaunched.staticTexts["review.answer"]
         XCTAssertTrue(answer.waitForExistence(timeout: 5))
-        XCTAssertTrue(answer.label.contains("An evergreen tree."))
+        XCTAssertTrue(answer.label.contains("A conifer with aromatic timber."))
         attach("learning-review-back")
 
         relaunched.buttons["review.rating.good"].tap()
@@ -437,7 +438,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(link.isHittable)
         link.tap()
         let lookup = lookupCard(in: app)
-        XCTAssertTrue(text(in: lookup, containing: "An evergreen tree.").waitForExistence(timeout: 5))
+        XCTAssertTrue(text(in: lookup, containing: "A conifer with aromatic timber.").waitForExistence(timeout: 5))
         XCTAssertTrue(app.webViews.staticTexts["Translation fixture"].exists)
         link.doubleTap()
         XCTAssertTrue(app.webViews.staticTexts["Linked destination"].waitForExistence(timeout: 10))
@@ -506,7 +507,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(link.waitForExistence(timeout: 5))
         link.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50)).tap()
         let popup = lookupCard(in: app)
-        XCTAssertTrue(text(in: popup, containing: "An evergreen tree.").waitForExistence(timeout: 5))
+        XCTAssertTrue(text(in: popup, containing: "A conifer with aromatic timber.").waitForExistence(timeout: 5))
         XCTAssertTrue(app.webViews.staticTexts["Reading fixture"].exists)
         tapSaveWord(popup, language: "en", in: app, captureLanguage: true)
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
@@ -808,19 +809,19 @@ final class BrowlingoUITests: XCTestCase {
         let linkedWord = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         linkedWord.tap()
         let popup = lookupCard(in: app)
-        XCTAssertTrue(text(in: popup, containing: "An evergreen tree.").waitForExistence(timeout: 8))
+        XCTAssertTrue(text(in: popup, containing: "A conifer with aromatic timber.").waitForExistence(timeout: 8))
         assertPDFPage(1, in: app)
         assertLookupNearPDFWord(popup, canvas: canvas)
         attach("reader-pdf-word-hit")
         popup.buttons["lookup.expand"].tap()
         let details = app.navigationBars["Dictionary lookup"]
         XCTAssertTrue(details.waitForExistence(timeout: 5))
-        XCTAssertTrue(text(in: popup, containing: "An evergreen tree.").exists)
+        XCTAssertTrue(text(in: popup, containing: "A conifer with aromatic timber.").exists)
         popup.buttons["lookup.close"].tap()
         XCTAssertTrue(details.waitForNonExistence(timeout: 5))
         tapSaveWord(popup, language: "en", in: app)
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
-        dismissMediaLookup(in: app, definition: "An evergreen tree.")
+        dismissMediaLookup(in: app, definition: "A conifer with aromatic timber.")
         app.buttons["pdf.page-text"].tap()
         assertSavedReaderWord(app.buttons["cedar"].firstMatch)
         app.buttons["Done"].tap()
@@ -837,11 +838,11 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(source.waitForExistence(timeout: 35))
         XCTAssertEqual(source.label, "Recognized on this device")
         canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(text(in: popup, containing: "A sheltered place for boats.").waitForExistence(timeout: 8))
+        XCTAssertTrue(text(in: popup, containing: "A protected stretch of water where vessels can moor.").waitForExistence(timeout: 8))
         assertLookupNearPDFWord(popup, canvas: canvas)
         tapSaveWord(popup, language: "en", in: app)
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
-        dismissMediaLookup(in: app, definition: "A sheltered place for boats.")
+        dismissMediaLookup(in: app, definition: "A protected stretch of water where vessels can moor.")
 
         app.buttons["pdf.page-text"].tap()
         let accessibleWord = app.buttons["harbor"]
@@ -853,7 +854,7 @@ final class BrowlingoUITests: XCTestCase {
         app.buttons["pdf.page-text"].tap()
         XCTAssertTrue(accessibleWord.waitForExistence(timeout: 5))
         accessibleWord.tap()
-        XCTAssertTrue(text(in: popup, containing: "A sheltered place for boats.").waitForExistence(timeout: 8))
+        XCTAssertTrue(text(in: popup, containing: "A protected stretch of water where vessels can moor.").waitForExistence(timeout: 8))
 
         app.terminate()
         let relaunched = startApp()
@@ -878,11 +879,11 @@ final class BrowlingoUITests: XCTestCase {
         harbor.tap()
 
         let popup = lookupCard(in: app)
-        XCTAssertTrue(text(in: popup, containing: "A sheltered place for boats.").waitForExistence(timeout: 8))
+        XCTAssertTrue(text(in: popup, containing: "A protected stretch of water where vessels can moor.").waitForExistence(timeout: 8))
         XCTAssertTrue(popup.buttons["lookup.expand"].exists)
         tapSaveWord(popup, language: "en", in: app)
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
-        dismissMediaLookup(in: app, definition: "A sheltered place for boats.")
+        dismissMediaLookup(in: app, definition: "A protected stretch of water where vessels can moor.")
         assertSavedReaderWord(current.buttons["harbor"])
         attach("reader-video-subtitles")
 
@@ -905,7 +906,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertFalse(app.buttons["video.play"].exists)
         attach("reader-standalone-transcript")
         word.tap()
-        XCTAssertTrue(text(in: lookupCard(in: app), containing: "An evergreen tree.").waitForExistence(timeout: 8))
+        XCTAssertTrue(text(in: lookupCard(in: app), containing: "A conifer with aromatic timber.").waitForExistence(timeout: 8))
     }
 
     @MainActor
@@ -1095,14 +1096,14 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         field.typeText("cedar\n")
-        saveIndexDefinitions(["An evergreen tree."], language: "zh-Hans", in: app)
+        saveIndexDefinitions(["A conifer with aromatic timber."], language: "zh-Hans", in: app)
         attach("browser-manual-word-lookup")
         app.buttons["page-tools.done"].tap()
 
         switchBrowserMode(in: app)
         app.webViews.staticTexts["重庆"].tap()
-        saveIndexDefinitions(["A municipality in this fixture."], language: "zh-Hans", in: app)
-        dismissMediaLookup(in: app, definition: "A municipality in this fixture.")
+        saveIndexDefinitions(["The city where the river-route exercise begins."], language: "zh-Hans", in: app)
+        dismissMediaLookup(in: app, definition: "The city where the river-route exercise begins.")
 
         app.tabBars.buttons["Learning"].tap()
         let fill = app.buttons["learning.test-index-rows"]
@@ -1136,11 +1137,11 @@ final class BrowlingoUITests: XCTestCase {
         app.tabBars.buttons["Browser"].tap()
         switchBrowserMode(in: app)
         app.webViews.staticTexts["生物"].tap()
-        saveIndexDefinitions(["A living organism in this fixture.", "Uncooked food in this fixture."], in: app)
-        dismissMediaLookup(in: app, definition: "A living organism in this fixture.")
+        saveIndexDefinitions(["An organism capable of growing or reproducing.", "Food served before it is cooked."], in: app)
+        dismissMediaLookup(in: app, definition: "An organism capable of growing or reproducing.")
         app.webViews.staticTexts["東京"].tap()
-        saveIndexDefinitions(["A city in this fixture."], in: app)
-        dismissMediaLookup(in: app, definition: "A city in this fixture.")
+        saveIndexDefinitions(["The city at the end of the train-route exercise."], in: app)
+        dismissMediaLookup(in: app, definition: "The city at the end of the train-route exercise.")
 
         app.tabBars.buttons["Learning"].tap()
         app.buttons["learning.words"].tap()

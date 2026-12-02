@@ -8,6 +8,8 @@ on:
       - 'App/**'
       - 'Browlingo.xcodeproj/**'
       - 'LanguagePacks/**'
+      - 'IndependentLanguagePacks/**'
+      - 'Packages/BrowLingoIndependent/**'
       - 'Scripts/build-unsigned-iphone.sh'
       - 'Scripts/ios-release.py'
       - 'TestFixtures/**'

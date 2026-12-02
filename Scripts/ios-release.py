@@ -36,27 +36,62 @@ def check_release(app):
     for name in ("Reading.js", "PageAnalysis.js", "TranslatePage.js"):
         require((app / name).is_file(), f"Missing Release resource: {name}")
 
-    fixtures = {path.name for path in (ROOT / "TestFixtures").iterdir()}
+    fixtures = {path.name for path in (ROOT / "TestFixtures").rglob("*")}
     leaked = fixtures.intersection(path.name for path in app.rglob("*"))
     require(not leaked, f"Unexpected test fixture in Release app: {', '.join(sorted(leaked))}")
 
-    packs = ROOT / "LanguagePacks"
-    catalog = json.loads((packs / "catalog.json").read_bytes())
-    for release in catalog["packs"]:
-        asset = packs / f'{release["language"]}-v{release["version"]}.json'
-        data = asset.read_bytes()
-        require(len(data) == release["size"] and hashlib.sha256(data).hexdigest() == release["sha256"],
-                f"Catalog does not match {asset}.")
+    asset_source_names = {
+        "AssetSources", "app-icon.svg", "fixture-design.json", "verification.log",
+        "integration-sha256sums.txt", "noto-sans-cjk-ofl.txt", "build-and-validation-tools.md",
+        "generate.py", "integrate.py", "verify.py", "verify_integration.py",
+        "generate_dictionary_fixtures.py", "dictionary-fixtures-sha256.txt", "dictionary-fixtures.md",
+    }
+    font_suffixes = {".ttc", ".ttf", ".otf", ".woff", ".woff2"}
+    for path in app.rglob("*"):
+        require(path.name not in asset_source_names and path.suffix.lower() not in font_suffixes,
+                f"Unexpected asset source or font data in Release app: {path.name}")
 
-    published = {path.name for path in packs.glob("*.json")}
+    independent = ROOT / "IndependentLanguagePacks"
+    check_pack_distribution(independent)
+    published = {"language-rules-v1.json"}
+    for folder in (ROOT / "LanguagePacks", independent):
+        published.update(path.name for path in folder.glob("*.json"))
     for file in app.rglob("*.json"):
         require(file.name not in published, f"Production language pack or catalog found in Release app: {file.name}")
         try:
             value = json.loads(file.read_bytes())
         except (ValueError, OSError):
             continue
-        require(not (isinstance(value, dict) and {"format", "language", "version", "classes", "rules"} <= value.keys()),
-                f"Language rules found in Release app: {file.name}")
+        if isinstance(value, dict):
+            require(value.get("family") != "browlingo-independent"
+                    and not {"version", "origin", "profiles"} <= value.keys()
+                    and not {"format", "language", "version", "classes", "rules"} <= value.keys(),
+                    f"Language rules found in Release app: {file.name}")
+
+
+def check_pack_distribution(directory):
+    catalog = json.loads((directory / "catalog.json").read_bytes())
+    require(catalog.get("family") == "browlingo-independent" and catalog.get("format") == 1,
+            "Unexpected independent pack catalog format.")
+    releases = catalog["packs"]
+    codes = [release["language"] for release in releases]
+    require(sorted(codes) == ["en", "ja", "ko"], "Expected one independent release for each supported language.")
+    for release in releases:
+        code = release["language"]
+        revision = release["revision"]
+        digest = release["sha256"]
+        require(type(revision) is int and 1 <= revision <= 1_000_000 and release["schema"] == 1
+                and len(digest) == 64 and all(character in "0123456789abcdef" for character in digest),
+                f"Invalid independent release metadata: {code}.")
+        asset = directory / f"{code}-r{revision}-{digest}.json"
+        data = asset.read_bytes()
+        require(0 < len(data) <= 131_072 and len(data) == release["size"]
+                and hashlib.sha256(data).hexdigest() == digest, f"Catalog does not match {asset}.")
+        pack = json.loads(data)
+        require(pack["family"] == catalog["family"] and pack["language"] == code and pack["revision"] == revision
+                and pack["version"] == release["schema"]
+                and [profile["languages"] for profile in pack["profiles"]] == [[code]],
+                f"Independent pack identity does not match {asset}.")
 
 
 def check_executable(executable):

@@ -25,6 +25,7 @@ private final class SubtitlePlayback {
     private(set) var videoName: String?
     private(set) var subtitleName: String?
     private(set) var track: SubtitleTrack?
+    private(set) var trackID = UUID()
     private(set) var issue: String?
     @ObservationIgnored private var time: Double = 0
     @ObservationIgnored private var observation: PlaybackObservation?
@@ -86,12 +87,14 @@ private final class SubtitlePlayback {
 
     func setTrack(_ track: SubtitleTrack, name: String) {
         self.track = track
+        trackID = UUID()
         subtitleName = name
         updateTime(player.currentTime().seconds)
     }
 
     func clearTrack() {
         track = nil
+        trackID = UUID()
         subtitleName = nil
         activeCues = []
     }
@@ -211,7 +214,7 @@ struct SubtitleReader: View {
                                 Text("No subtitle at this time").foregroundStyle(.secondary)
                             } else {
                                 ForEach(playback.activeCues) { cue in
-                                    MediaWords(text: cue.text, statuses: statuses, lookup: lookUp)
+                                    cueWords(cue, current: true)
                                 }
                             }
                         }
@@ -233,13 +236,16 @@ struct SubtitleReader: View {
                     ForEach(track.cues) { cue in
                         VStack(alignment: .leading, spacing: 4) {
                             if playback.hasVideo, cue.start != nil {
-                                Button("Seek to \(cue.timeLabel)") { playback.seek(to: cue) }
+                                Button("Seek to \(cue.timeLabel)") {
+                                    library.lookup(nil)
+                                    playback.seek(to: cue)
+                                }
                                     .font(.caption)
                                     .accessibilityIdentifier("video.seek.\(cue.id)")
                             } else {
                                 Text(cue.timeLabel).font(.caption).foregroundStyle(.secondary)
                             }
-                            MediaWords(text: cue.text, statuses: statuses, lookup: lookUp)
+                            cueWords(cue)
                         }
                         Divider()
                     }
@@ -248,6 +254,13 @@ struct SubtitleReader: View {
             .padding()
         }
         .modifier(MediaLookupOverlay(library: library, isActive: isActive))
+        .onChange(of: playback.activeCues.map(\.id)) { _, cues in
+            guard isActive, let source = library.popup?.request.dictionaryInput?.source,
+                  source.documentID == playback.trackID.uuidString,
+                  source.unitID.hasPrefix("current:"),
+                  !cues.contains(where: { source.unitID == "current:\($0)" }) else { return }
+            library.lookup(nil)
+        }
         .navigationTitle("Video & Subtitles")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -427,6 +440,13 @@ struct SubtitleReader: View {
                     : "\(MediaReaderError.unavailable.localizedDescription) \(error.localizedDescription)"
             }
         }
+    }
+
+    private func cueWords(_ cue: SubtitleCue, current: Bool = false) -> some View {
+        let scope = current ? "current:" : "transcript:"
+        return MediaWords(text: cue.text, statuses: statuses, kind: .subtitles,
+                          documentID: playback.trackID.uuidString, unitID: scope + String(cue.id),
+                          selection: library.popup?.selection, lookup: lookUp)
     }
 
     private func lookUp(_ request: LookupRequest) {

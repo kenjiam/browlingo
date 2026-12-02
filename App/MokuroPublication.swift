@@ -112,7 +112,7 @@ struct MokuroPublication {
             assets[pageName] = document
             pages.append(pageName)
         }
-        return LocalPublication(title: title, pages: pages, assets: assets)
+        return LocalPublication(title: title, pages: pages, assets: assets, containsOCRText: true)
     }
 
     private static let style = """

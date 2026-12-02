@@ -113,11 +113,11 @@ final class LibraryTests: XCTestCase {
         for name in ["TestReader", "TestReader2"] {
             let url = try XCTUnwrap(Bundle(for: LibraryTests.self).url(forResource: name, withExtension: "epub"))
             let book = try EPUBPublication.open(url)
-            XCTAssertEqual(book.title, "Fixture river guide")
+            XCTAssertEqual(book.title, "A window above the harbor")
             XCTAssertEqual(book.pages, ["OEBPS/chapters/chapter-2.xhtml", "OEBPS/chapters/chapter-1.xhtml"])
             let markup = try textAsset(book, path: book.pages[0])
             XCTAssertTrue(markup.contains("<span>cedar</span>"))
-            XCTAssertTrue(markup.contains("browlingo-reader://local-publication/OEBPS/art/river.png"))
+            XCTAssertTrue(markup.contains("browlingo-reader://local-publication/OEBPS/art/window.png"))
             XCTAssertTrue(markup.contains("browlingo-reader://local-publication/OEBPS/styles/main.css"))
             XCTAssertTrue(markup.contains("browlingo-reader://local-publication/OEBPS/chapters/chapter-1.xhtml#harbor"))
             XCTAssertTrue(markup.contains("script-src 'none'"))
@@ -125,7 +125,7 @@ final class LibraryTests: XCTestCase {
             XCTAssertFalse(markup.contains("onclick"))
             XCTAssertFalse(markup.contains("example.invalid"))
             XCTAssertFalse(markup.contains("<iframe"))
-            XCTAssertEqual(book.assets["OEBPS/art/river.png"]?.mimeType, "image/png")
+            XCTAssertEqual(book.assets["OEBPS/art/window.png"]?.mimeType, "image/png")
         }
     }
 
@@ -135,8 +135,8 @@ final class LibraryTests: XCTestCase {
         XCTAssertThrowsError(try BoundedZIP(bytes: bytes, expandedLimit: 100, entryLimit: 15) { _ in 10_000 }) {
             guard case DictionaryImportError.limitsExceeded = $0 else { return XCTFail("Expected ZIP size limit: \($0)") }
         }
-        let entry = Data("OEBPS/art/river.png".utf8)
-        let traversal = Data("../PS/art/river.png".utf8)
+        let entry = Data("OEBPS/art/window.png".utf8)
+        let traversal = Data("../PS/art/window.png".utf8)
         let name = try XCTUnwrap(bytes.range(of: entry, options: .backwards))
         bytes.replaceSubrange(name, with: traversal)
         XCTAssertThrowsError(try EPUBPublication.open(bytes, fallbackTitle: "test")) {
@@ -175,8 +175,16 @@ final class LibraryTests: XCTestCase {
         XCTAssertTrue(markup.contains("writing-mode: vertical-rl"))
         XCTAssertTrue(markup.contains("user-select: text"))
         XCTAssertTrue(markup.contains("class=\"ocr vertical\""))
-        XCTAssertTrue(markup.contains(">読む</span>"))
-        XCTAssertTrue(markup.contains(">cedar</span>"))
+        XCTAssertTrue(markup.contains(">坂で雲を待つ</span>"))
+        XCTAssertTrue(markup.contains(">影が来たよ</span>"))
+        XCTAssertTrue(markup.contains("left:74.0%;top:22.36842105263158%"))
+        let horizontal = try textAsset(book, path: book.pages[1])
+        XCTAssertFalse(horizontal.contains("class=\"ocr vertical\""))
+        XCTAssertTrue(horizontal.contains(">花びらが回る。</span>"))
+        XCTAssertTrue(horizontal.contains(">風の入口だ。</span>"))
+        XCTAssertTrue(horizontal.contains("left:22.900000000000002%;top:18.815789473684212%"))
+        XCTAssertEqual(book.assets["manga/image-2"]?.data,
+                       try Data(contentsOf: folder.appending(path: "Demo/page-2.png")))
         let descriptor = try MokuroPublication.descriptor(at: folder.appending(path: "Demo.mokuro"))
         let companion = try MokuroPublication.open(folder: file.deletingLastPathComponent(), descriptor: descriptor, name: "Demo")
         XCTAssertEqual(companion.assets["manga/image-1"]?.data, book.assets["manga/image-1"]?.data)
@@ -184,9 +192,9 @@ final class LibraryTests: XCTestCase {
 
     func testMokuroRejectsEscapingMissingOrMismatchedCompanionImages() throws {
         let folder = try XCTUnwrap(Bundle(for: LibraryTests.self).url(forResource: "TestMokuro", withExtension: nil))
-        func document(path: String, width: Int = 660) -> Data {
+        func document(path: String, width: Int = 1000) -> Data {
             Data("""
-                {"pages":[{"img_path":"\(path)","img_width":\(width),"img_height":860,"blocks":[]}]}
+                {"pages":[{"img_path":"\(path)","img_width":\(width),"img_height":760,"blocks":[]}]}
                 """.utf8)
         }
         for name in ["../outside.png", "/private/outside.png", "https://example.invalid/outside.png"] {
@@ -278,7 +286,7 @@ final class LibraryTests: XCTestCase {
             }
             let became = try await library.lookup(["became"], pack: pack)
             XCTAssertEqual(became.map(\.term), ["become"])
-            XCTAssertTrue(became.first?.text.contains("Example: The wet paper") == true)
+            XCTAssertTrue(became.first?.text.contains("Example: Clear water becomes cloudy when chalk is stirred in.") == true)
             for surface in ["world’s", "world's"] {
                 let lookup = try await library.lookup([surface], pack: pack)
                 XCTAssertEqual(lookup.map(\.term), ["world"])
@@ -301,8 +309,8 @@ final class LibraryTests: XCTestCase {
             XCTAssertEqual(single.map(\.term), ["after"])
             let head = try await library.lookup(["multipage", "after"])
             let tail = try await library.lookup(["multipage", "after"], offset: head.count)
-            XCTAssertEqual(head.count, 8)
-            XCTAssertEqual(tail.map(\.text), ["Fixture sense 8.", "Fixture sense 9."])
+            XCTAssertEqual(head.map(\.text), (0..<8).map { "Practice meaning 0\($0)." })
+            XCTAssertEqual(tail.map(\.text), ["Practice meaning 08.", "Practice meaning 09."])
 
             let unrelatedClass = try await library.lookup(["wishing"], pack: pack)
             XCTAssertTrue(unrelatedClass.isEmpty)
@@ -375,9 +383,23 @@ final class LibraryTests: XCTestCase {
 
     func testPackDownloadIsDeliberateAtomicAndRetainedOfflineAfterFailedUpdate() async throws {
         try await withLibrary { directory, _ in
-            let first = try asset("en-v1")
+            let legacy = directory.appending(path: "InstalledLanguagePacks", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+            let legacyFile = legacy.appending(path: "en.json")
+            let legacyData = Data("""
+                {"format":1,"language":"en","version":1,"classes":[{"id":"verb","tags":["v"]}],
+                 "rules":[{"suffix":"skipped","replacement":"stroll","wordClass":"verb","whole":true}]}
+                """.utf8)
+            XCTAssertEqual(try InflectionPack(data: legacyData).analyses(of: "skipped").first?.word, "stroll")
+            let legacySentinel = try JSONSerialization.data(withJSONObject: [
+                "release": ["language": "en", "version": 1, "size": legacyData.count,
+                            "sha256": LanguagePackRelease.digest(legacyData)],
+                "data": legacyData.base64EncodedString()
+            ], options: .sortedKeys)
+            try legacySentinel.write(to: legacyFile)
+            let first = try syntheticIndependentPack(revision: 1)
             let transport = RecordingPackTransport()
-            try await transport.offer(first, language: .english, version: 1)
+            let release = try await transport.offer(first, language: .english, revision: 1)
             let store = LanguagePackStore(directory: directory, transport: transport)
             let initial = await store.installed()
             let initialRequests = await transport.requests
@@ -385,16 +407,16 @@ final class LibraryTests: XCTestCase {
             XCTAssertTrue(initialRequests.isEmpty)
             try await store.install(.english)
             let installed = await store.installed()
-            XCTAssertEqual(installed[.english]?.version, 1)
+            XCTAssertEqual(installed[.english]?.release.revision, 1)
+            XCTAssertEqual(try Data(contentsOf: legacyFile), legacySentinel)
             let requests = await transport.requests
-            XCTAssertEqual(requests.map(\.lastPathComponent), ["catalog.json", "en-v1.json"])
+            XCTAssertEqual(requests.map(\.lastPathComponent), ["catalog.json", release.filename])
             XCTAssertTrue(requests.allSatisfy { $0.scheme == "https" && $0.host == "raw.githubusercontent.com"
+                && $0.path.hasPrefix("/kenjiam/browlingo/main/IndependentLanguagePacks/")
                 && $0.query == nil && $0.fragment == nil })
 
-            var nextObject = try XCTUnwrap(JSONSerialization.jsonObject(with: first) as? [String: Any])
-            nextObject["version"] = 2
-            let next = try JSONSerialization.data(withJSONObject: nextObject)
-            try await transport.offer(next, language: .english, version: 2, delivered: Data("corrupt".utf8))
+            let next = try syntheticIndependentPack(revision: 2)
+            try await transport.offer(next, language: .english, revision: 2, delivered: Data("corrupt".utf8))
             do {
                 try await store.install(.english)
                 XCTFail("A corrupted update should fail.")
@@ -402,26 +424,79 @@ final class LibraryTests: XCTestCase {
             let offline = RecordingPackTransport()
             let reopened = LanguagePackStore(directory: directory, transport: offline)
             let retained = await reopened.installed()
-            XCTAssertEqual(retained[.english]?.version, 1)
-            XCTAssertEqual(retained[.english]?.analyses(of: "went").first?.word, "go")
+            XCTAssertEqual(retained[.english]?.release.revision, 1)
             let offlineRequests = await offline.requests
             XCTAssertTrue(offlineRequests.isEmpty)
 
-            try await transport.offer(next, language: .english, version: 2)
+            let wrongLanguage = try syntheticIndependentPack(revision: 2, profileLanguage: "ja")
+            try await transport.offer(wrongLanguage, language: .english, revision: 2)
+            do {
+                try await store.install(.english)
+                XCTFail("The declared language must match the rules profile.")
+            } catch {}
+            let stillInstalled = await reopened.installed()
+            XCTAssertEqual(stillInstalled[.english]?.release.revision, 1)
+
+            try await transport.offer(next, language: .english, revision: 2)
             try await store.install(.english)
             let updated = await reopened.installed()
-            XCTAssertEqual(updated[.english]?.version, 2)
-            try await transport.offer(first, language: .english, version: 1)
+            XCTAssertEqual(updated[.english]?.release.revision, 2)
+            try await transport.offer(first, language: .english, revision: 1)
             do {
                 try await store.install(.english)
                 XCTFail("A downgrade should fail.")
             } catch LanguagePackError.changedRelease {}
             let keptUpdate = await store.installed()
-            XCTAssertEqual(keptUpdate[.english]?.version, 2)
+            XCTAssertEqual(keptUpdate[.english]?.release.revision, 2)
+
+            let cache = directory.appending(path: "IndependentLanguagePacks/en.json")
+            var damaged = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: cache)) as? [String: Any])
+            damaged["payload"] = "invalid base64!"
+            try JSONSerialization.data(withJSONObject: damaged).write(to: cache, options: .atomic)
+            let damagedPacks = await reopened.installed()
+            XCTAssertTrue(damagedPacks.isEmpty)
+            do {
+                try await store.install(.english)
+                XCTFail("A damaged payload must not reset the revision floor.")
+            } catch LanguagePackError.changedRelease {}
+            try await transport.offer(next, language: .english, revision: 2)
+            try await store.install(.english)
+            let repaired = await reopened.installed()
+            XCTAssertEqual(repaired[.english]?.release.revision, 2)
+
             try await store.remove(.english)
             let removed = await reopened.installed()
             XCTAssertTrue(removed.isEmpty)
+            try await transport.offer(first, language: .english, revision: 1)
+            do {
+                try await store.install(.english)
+                XCTFail("Removal must not reset the revision floor.")
+            } catch LanguagePackError.changedRelease {}
+            let changedAtSameRevision = try syntheticIndependentPack(revision: 2, origin: "different bytes")
+            try await transport.offer(changedAtSameRevision, language: .english, revision: 2)
+            do {
+                try await store.install(.english)
+                XCTFail("The same revision with different bytes must fail.")
+            } catch LanguagePackError.changedRelease {}
+            let untrustedRecord = Data("unreadable revision record".utf8)
+            try untrustedRecord.write(to: cache, options: .atomic)
+            try await transport.offer(next, language: .english, revision: 2)
+            do {
+                try await store.install(.english)
+                XCTFail("Unreadable release metadata must fail closed.")
+            } catch {}
+            XCTAssertEqual(try Data(contentsOf: cache), untrustedRecord)
+            XCTAssertEqual(try Data(contentsOf: legacyFile), legacySentinel)
         }
+    }
+
+    private func syntheticIndependentPack(revision: Int, profileLanguage: String = "en",
+                                          origin: String = "Browlingo synthetic test") throws -> Data {
+        try JSONSerialization.data(withJSONObject: [
+            "family": "browlingo-independent", "language": "en", "version": 1, "revision": revision,
+            "origin": origin, "profiles": [["languages": [profileLanguage], "normalization": ["case"],
+                "rules": [["id": "synthetic-past", "type": "exact", "from": "skipped", "to": "skip"]]]]
+        ], options: .sortedKeys)
     }
 
     private actor RecordingPackTransport: LanguagePackTransport {
@@ -434,11 +509,14 @@ final class LibraryTests: XCTestCase {
             return data
         }
 
-        func offer(_ data: Data, language: InflectionLanguage, version: Int, delivered: Data? = nil) throws {
-            let release = LanguagePackRelease(language: language, version: version, size: data.count,
+        @discardableResult
+        func offer(_ data: Data, language: InflectionLanguage, revision: Int, delivered: Data? = nil) throws -> LanguagePackRelease {
+            let release = LanguagePackRelease(language: language, schema: 1, revision: revision, size: data.count,
                                               sha256: LanguagePackRelease.digest(data))
-            files["catalog.json"] = try JSONEncoder().encode(LanguagePackCatalog(format: 1, packs: [release]))
+            let catalog = LanguagePackCatalog(family: LanguagePackRelease.family, format: 1, packs: [release])
+            files["catalog.json"] = try JSONEncoder().encode(catalog)
             files[release.filename] = delivered ?? data
+            return release
         }
     }
 
@@ -457,7 +535,7 @@ final class LibraryTests: XCTestCase {
             ] {
                 let results = try await library.lookup([inflected], pack: pack)
                 XCTAssertEqual(results.first?.term, headword, inflected)
-                XCTAssertFalse(results.contains { $0.text.contains("intentionally") }, inflected)
+                XCTAssertFalse(results.contains { $0.text.hasPrefix("Fixture decoy:") }, inflected)
             }
             let godanReading = try await library.lookup(["きって"], pack: pack)
             XCTAssertEqual(godanReading.map(\.term), ["切る"])
@@ -629,17 +707,161 @@ final class LibraryTests: XCTestCase {
 
             let first = try await library.lookup(["unlisted", "ＣＥＤＡＲ"])
             XCTAssertEqual(first.first?.term, "cedar")
-            XCTAssertEqual(first.first?.text, "An evergreen tree.\nFixture definition.")
+            XCTAssertEqual(first.first?.text, "A conifer with aromatic timber.\nThe wood has a distinctive scent.")
 
             let second = try await library.lookup(["harbor"])
-            XCTAssertEqual(second.first?.text, "A sheltered place for boats.\nSafe landing.")
+            XCTAssertEqual(second.first?.text, "A protected stretch of water where vessels can moor.\nCheck the tide chart.")
             XCTAssertFalse(second.first?.text.contains("example.invalid") ?? true)
 
-            let byReading = try await library.lookup(["よみ"])
-            XCTAssertEqual(byReading.first?.term, "読み")
+            let byReading = try await library.lookup(["たより"])
+            XCTAssertEqual(byReading.first?.term, "便り")
             let noMatch = try await library.lookup(["missing"])
             XCTAssertTrue(noMatch.isEmpty)
         }
+    }
+
+    func testIndependentDictionaryImportsExplicitChineseSpellingsAndReplacesTheirIndex() async throws {
+        try await withLibrary { directory, library in
+            let archive = try fixture("TestExplicitChineseDictionary")
+            let original = try await library.importArchive(at: archive)
+            let surface = "🌱 去鐘錶店取表"
+            let selected = (surface as NSString).range(of: "鐘錶店")
+            let input = try XCTUnwrap(DictionaryInput.tap(in: surface, at: selected.location + 1, kind: .epub,
+                                                         documentID: "book", revision: 2, unitID: "chapter"))
+            let request = LookupRequest(candidates: ["鐘錶店"], upperHalf: true, japanese: nil, dictionaryInput: input)
+            let before = try await library.lookupPage(request, progress: nil, pageSize: 8)
+            XCTAssertTrue(before.definitions.isEmpty)
+            XCTAssertNil(before.selection)
+
+            try await finishDictionaryIndex(library)
+            let match = try await library.lookupPage(request, progress: nil, pageSize: 8)
+            XCTAssertEqual(match.definitions.map(\.term), ["钟表店", "錶店"])
+            XCTAssertEqual(match.definitions.first?.reading, "zhong1 biao3 dian4")
+            XCTAssertEqual(match.definitions.first?.dictionary, original.title)
+            XCTAssertEqual(match.selection?.text, "鐘錶店")
+            XCTAssertEqual(match.selection?.segments, [selected])
+
+            let typed = LookupRequest(candidates: ["钟表店"], upperHalf: true, japanese: nil,
+                                      dictionaryInput: .field("钟表店"))
+            let homonyms = try await library.lookupPage(typed,
+                                                         progress: nil, pageSize: 8)
+            XCTAssertEqual(homonyms.definitions.map(\.reading), ["zhong1 biao3 dian4", "zhong4 biao3 dian4"])
+            let unpaired = LookupRequest(candidates: ["舊報"], upperHalf: true, japanese: nil,
+                                         dictionaryInput: .field("舊報"))
+            let noAlias = try await library.lookupPage(unpaired,
+                                                        progress: nil, pageSize: 8)
+            XCTAssertTrue(noAlias.definitions.isEmpty)
+
+            let overview = try await library.learningOverview()
+            let deck = try XCTUnwrap(overview.selectedDeckID)
+            try await library.assignDeckLanguage(deck, language: try XCTUnwrap(LanguageTag("zh")))
+            let word = try XCTUnwrap(match.definitions.first)
+            try await library.save(word, to: deck)
+
+            let reimported = try await library.importArchive(at: fixture("TestExplicitChineseReplacement"))
+            XCTAssertEqual(reimported.id, original.id)
+            let reopening = LocalLibrary(directory: directory)
+            try await finishDictionaryIndex(reopening)
+            let after = try await reopening.lookupPage(request, progress: nil, pageSize: 8)
+            XCTAssertEqual(after.definitions.map(\.term), ["錶店"])
+            let typedAfter = try await reopening.lookupPage(typed, progress: nil, pageSize: 8)
+            let saved = try await reopening.savedDecks(for: typedAfter.definitions)
+            XCTAssertEqual(saved[try XCTUnwrap(typedAfter.definitions.first).id], Set([deck]))
+        }
+    }
+
+    func testIndependentDictionaryRespectsModeAndMapsOriginalInflectedRanges() async throws {
+        try await withLibrary { directory, library in
+            _ = try await library.dictionaries()
+            try seedLibrary(at: directory.appending(path: "library.sqlite"), sql: """
+                INSERT INTO dictionaries(id, title, revision, count, source_language) VALUES
+                    (1, 'English', '1', 5, 'en-US'), (2, 'Japanese', '1', 1, 'ja'), (3, 'Korean', '1', 1, 'ko');
+                INSERT INTO profile_dictionaries(profile_key, dictionary_id, enabled, position)
+                    VALUES ('default',1,1,0), ('default',2,1,1), ('default',3,1,2);
+                INSERT INTO definitions(dictionary_id, term, reading, term_key, reading_key, text, score) VALUES
+                    (1,'become','','become','','Change state.',1), (1,'spill the beans','','spill the beans','','Share a secret.',1),
+                    (1,'world','','world','','Earth.',1), (1,'she had','','she had','','Past.',1),
+                    (1,'she would','','she would','','Conditional.',1), (2,'逃げる','','逃げる','','Escape.',1),
+                    (3,'걷다','','걷다','','Walk.',1);
+                """)
+            try await finishDictionaryIndex(library)
+            let cases: [(String, String, String, String)] = [
+                ("en", "became", "became", "become"),
+                ("en", "She spilled the beans.", "spilled the beans", "spill the beans"),
+                ("en", "The world’s oceans.", "world’s", "world"),
+                ("ja", "逃げなかった。", "逃げなかった", "逃げる"),
+                ("ko", "걸었어요".decomposedStringWithCanonicalMapping,
+                 "걸었어요".decomposedStringWithCanonicalMapping, "걷다")
+            ]
+            for (code, source, span, word) in cases {
+                let rules = try independentFixture(code)
+                try await finishDictionaryIndex(library, using: IndependentDictionary(pack: rules))
+                let text = "🌱 " + source
+                let range = (text as NSString).range(of: span)
+                let input = try XCTUnwrap(DictionaryInput.tap(in: text, at: range.location, kind: .subtitles,
+                                                              documentID: "track", unitID: code))
+                let request = LookupRequest(candidates: [span], upperHalf: true, japanese: nil, dictionaryInput: input)
+                let exact = try await library.lookupPage(request, progress: nil, pageSize: 8)
+                XCTAssertFalse(exact.definitions.contains { $0.term == word }, code)
+                let match = try await library.lookupPage(request, rules: rules,
+                                                         progress: nil, pageSize: 8)
+                XCTAssertEqual(match.definitions.first?.term, word, code)
+                XCTAssertEqual(match.selection?.segments, [range], code)
+                XCTAssertEqual(match.selection?.text, span, code)
+            }
+            let contraction = LookupRequest(candidates: ["she’d"], upperHalf: true, japanese: nil,
+                                            dictionaryInput: .field("she’d"))
+            let ambiguous = try await library.lookupPage(contraction, rules: try independentFixture("en"),
+                                                             progress: nil, pageSize: 8)
+            XCTAssertEqual(Set(ambiguous.definitions.map(\.term)), ["she had", "she would"])
+            XCTAssertEqual(ambiguous.selection?.segments, [NSRange(location: 0, length: 5)])
+        }
+    }
+
+    func testIndependentDictionaryKeepsProfilePriorityAndLegacyPagination() async throws {
+        try await withLibrary { directory, library in
+            let legacy = try await library.importArchive(at: fixture("TestDictionary"))
+            try seedLibrary(at: directory.appending(path: "library.sqlite"), sql: """
+                INSERT INTO dictionaries(id, title, revision, count, source_language) VALUES
+                    (20,'Candidate One','1',2,'en'), (21,'Candidate Two','1',1,'en');
+                INSERT INTO profile_dictionaries(profile_key, dictionary_id, enabled, position)
+                    VALUES ('default',20,1,2),('default',21,1,1);
+                INSERT INTO definitions(dictionary_id, term, reading, term_key, reading_key, text, score) VALUES
+                    (20,'cedar','cedar','cedar','cedar','A first sense.',1),
+                    (20,'cedar','cedar','cedar','cedar','A second sense.',2),
+                    (21,'cedar','','cedar','','An earlier dictionary.',1);
+                """)
+            try await finishDictionaryIndex(library)
+            let request = LookupRequest(candidates: ["cedar"], upperHalf: true, japanese: nil,
+                                        dictionaryInput: .field("cedar"))
+            let page = try await library.lookupPage(request, progress: nil, pageSize: 2)
+            XCTAssertEqual(page.definitions.map(\.dictionary), ["Candidate Two", "Candidate One"])
+            XCTAssertTrue(page.hasMore)
+            let tail = try await library.lookupPage(request,
+                                                     progress: page.progress, pageSize: 2)
+            XCTAssertEqual(tail.definitions.map(\.dictionary), ["Candidate One", legacy.title])
+            XCTAssertFalse(tail.hasMore)
+            XCTAssertEqual(Set((page.definitions + tail.definitions).map(\.id)).count, 4)
+
+            try await library.setDictionary(21, enabled: false)
+            let disabled = try await library.lookupPage(request, progress: nil, pageSize: 8)
+            XCTAssertEqual(disabled.definitions.map(\.dictionary), ["Candidate One", "Candidate One", legacy.title])
+        }
+    }
+
+    private func independentFixture(_ code: String) throws -> InstalledLanguageRules {
+        let root = try XCTUnwrap(Bundle(for: LibraryTests.self).resourceURL)
+            .appending(path: "IndependentLanguagePacks", directoryHint: .isDirectory)
+        let catalog = try LanguagePackCatalog.read(Data(contentsOf: root.appending(path: "catalog.json")))
+        let release = try XCTUnwrap(catalog.packs.first { $0.language.rawValue == code })
+        return try release.checkedPack(Data(contentsOf: root.appending(path: release.filename)))
+    }
+
+    private func finishDictionaryIndex(_ library: LocalLibrary, using index: IndependentDictionary = .exact) async throws {
+        for _ in 0..<20 {
+            if !(try await library.prepareDictionaryIndexBatch(using: index)) { return }
+        }
+        XCTFail("The bounded fixture index did not finish")
     }
 
     func testRejectCorruptOrNonZIP() throws {
@@ -656,14 +878,21 @@ final class LibraryTests: XCTestCase {
     func testFailedReplacementRollsBackBothBanks() async throws {
         try await withLibrary { _, library in
             let original = try await library.importArchive(at: fixture("TestDictionary"))
+            let malformed = try fixture("MalformedDictionary")
+            XCTAssertEqual(try DictionaryArchive(url: malformed).banks, ["term_bank_7.json", "term_bank_12.json"])
             do {
-                _ = try await library.importArchive(at: fixture("MalformedDictionary"))
+                _ = try await library.importArchive(at: malformed)
                 XCTFail("Expected the malformed second bank to fail.")
             } catch DictionaryImportError.invalidData {}
             let dictionaries = try await library.dictionaries()
             let definitions = try await library.lookup(["cedar"])
+            let otherBank = try await library.lookup(["harbor"])
+            let rolledBack = try await library.lookup(["driftmarker"])
             XCTAssertEqual(dictionaries, [original])
-            XCTAssertEqual(definitions.first?.text, "An evergreen tree.\nFixture definition.")
+            XCTAssertEqual(definitions.first?.text, "A conifer with aromatic timber.\nThe wood has a distinctive scent.")
+            XCTAssertEqual(otherBank.first?.text,
+                           "A protected stretch of water where vessels can moor.\nCheck the tide chart.")
+            XCTAssertTrue(rolledBack.isEmpty)
         }
     }
 

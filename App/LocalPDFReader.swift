@@ -1,3 +1,4 @@
+import BrowLingoCore
 import PDFKit
 import QuartzCore
 import SwiftUI
@@ -7,6 +8,7 @@ import Vision
 struct PDFRecognizedLine: Identifiable, Sendable {
     struct Word: Sendable {
         let request: LookupRequest
+        let range: NSRange
         let bounds: CGRect
     }
 
@@ -58,7 +60,7 @@ private final class PDFRecognition: @unchecked Sendable {
         request?.cancel()
     }
 
-    func recognize(_ file: ReaderFile, page index: Int) throws -> [PDFRecognizedLine] {
+    func recognize(_ file: ReaderFile, page index: Int, documentID: String, recognitionID: UUID) throws -> [PDFRecognizedLine] {
         try checkCancellation()
         guard let document = CGPDFDocument(file.url as CFURL), let page = document.page(at: index + 1) else {
             throw MediaReaderError.unreadablePDF
@@ -111,14 +113,19 @@ private final class PDFRecognition: @unchecked Sendable {
             guard let candidate = observation.topCandidates(1).first,
                   candidate.string.utf16.count <= 2_048, count < 600 else { continue }
             let words = MediaLexicon.words(in: candidate.string, limit: min(100, 600 - count))
+            let unitID = "\(index):\(recognitionID.uuidString):\(lines.count)"
             let recognized = words.enumerated().compactMap { index, word -> PDFRecognizedLine.Word? in
                 guard let rect = try? candidate.boundingBox(for: word.range)?.boundingBox else { return nil }
                 let bounds = CGRect(x: rect.minX * pixels.width, y: rect.minY * pixels.height,
                                     width: rect.width * pixels.width, height: rect.height * pixels.height)
                     .applying(inverse).intersection(crop)
                 guard !bounds.isNull, !bounds.isEmpty else { return nil }
-                let request = MediaLexicon.lookupRequest(in: candidate.string, words: words, at: index)
-                return .init(request: request, bounds: bounds)
+                let range = NSRange(word.range, in: candidate.string)
+                let input = DictionaryInput.tap(in: candidate.string, at: range.location, kind: .pdfOCR,
+                                                documentID: documentID, unitID: unitID)
+                let request = MediaLexicon.lookupRequest(in: candidate.string, words: words, at: index,
+                                                          dictionaryInput: input)
+                return .init(request: request, range: range, bounds: bounds)
             }
             count += words.count
             if !words.isEmpty {
@@ -150,6 +157,7 @@ struct LocalPDFReader: View {
     @State private var file: ReaderFile?
     @State private var document: PDFDocument?
     @State private var embeddedTextDocument: PDFDocument?
+    @State private var dictionaryDocumentID = UUID().uuidString
     @State private var entryID: UUID?
     @State private var direction = ReaderDirection.appDefault
     @State private var pageIndex = 0
@@ -194,10 +202,12 @@ struct LocalPDFReader: View {
                 .padding(.horizontal)
                 .padding(.vertical, 5)
 
-                PDFReaderSurface(document: document, pageIndex: pageIndex, direction: direction,
+                PDFReaderSurface(document: document, dictionaryDocumentID: dictionaryDocumentID,
+                                 pageIndex: pageIndex, direction: direction,
                                  extracted: pageWords, lines: lines, selected: selected, statuses: statuses,
                                  lookupCardFrame: library.popup == nil ? .null : lookupCardFrame,
                                  presentingDetails: sheet == .lookupDetails,
+                                 dictionarySelection: isActive ? library.popup?.selection : nil,
                                  lookup: lookup, moveLookupAnchor: { lookupAnchor = $0 },
                                  pageChanged: { index in showPage(index, in: document) },
                                  dismissLookup: { if sheet != .lookupDetails { library.lookup(nil) } },
@@ -319,10 +329,10 @@ struct LocalPDFReader: View {
                     if extractedText {
                         let paragraphs = Array(pageWords.split(separator: "\n").prefix(150))
                         ForEach(paragraphs.indices, id: \.self) { index in
-                            readerLine(String(paragraphs[index]))
+                            readerLine(String(paragraphs[index]), kind: .pdfText, unit: index)
                         }
                     } else {
-                        ForEach(lines) { readerLine($0.text) }
+                        ForEach(lines) { readerLine($0.text, kind: .pdfOCR, unit: $0.id) }
                     }
                 }
                 .padding()
@@ -336,8 +346,9 @@ struct LocalPDFReader: View {
         }
     }
 
-    private func readerLine(_ text: String) -> some View {
-        MediaWords(text: text, statuses: statuses) { request in
+    private func readerLine(_ text: String, kind: DocumentKind, unit: Int) -> some View {
+        MediaWords(text: text, statuses: statuses, kind: kind, documentID: dictionaryDocumentID,
+                   unitID: "transcript:\(pageIndex):\(unit)", selection: nil) { request in
             sheet = nil
             lookup(request, nil)
         }
@@ -393,6 +404,7 @@ struct LocalPDFReader: View {
                 self.file = file
                 embeddedTextDocument = textPDF
                 document = pdf
+                dictionaryDocumentID = UUID().uuidString
                 entryID = opened?.id
                 direction = opened?.direction ?? .appDefault
                 showPage(min(opened?.page ?? 0, pdf.pageCount - 1), in: pdf)
@@ -428,6 +440,7 @@ struct LocalPDFReader: View {
     private func recognizePage() {
         guard recognition == nil, !extractedText, let file else { return }
         let page = pageIndex
+        let documentID = dictionaryDocumentID
         let id = UUID()
         let engine = PDFRecognition()
         recognitionID = id
@@ -436,7 +449,7 @@ struct LocalPDFReader: View {
             do {
                 let recognized = try await withTaskCancellationHandler {
                     try await Task.detached(priority: .userInitiated) {
-                        try engine.recognize(file, page: page)
+                        try engine.recognize(file, page: page, documentID: documentID, recognitionID: id)
                     }.value
                 } onCancel: { engine.cancel() }
                 guard !Task.isCancelled, recognitionID == id else { return }
@@ -457,7 +470,8 @@ struct LocalPDFReader: View {
 }
 
 enum PDFTextHit {
-    static func at(_ point: CGPoint, on page: PDFPage, text: String, upperHalf: Bool) -> (LookupRequest, PDFSelection)? {
+    static func at(_ point: CGPoint, on page: PDFPage, text: String, upperHalf: Bool,
+                   documentID: String = "pdf", unitID: String = "page") -> (LookupRequest, PDFSelection)? {
         let offset = page.characterIndex(at: point)
         guard offset >= 0, offset < page.numberOfCharacters else { return nil }
 
@@ -478,8 +492,11 @@ enum PDFTextHit {
                    let selected = page.selection(for: range), selected.string == tokens[index].term,
                    selected.bounds(for: page).insetBy(dx: -1, dy: -1).contains(point) {
                     let context = MediaLexicon.japaneseContext(in: text, utf16Offset: hit.location)
+                    let input = DictionaryInput.tap(in: window, at: hit.location - start, kind: .pdfText,
+                                                    documentID: documentID, unitID: unitID, sourceOffset: start)
                     let request = MediaLexicon.lookupRequest(in: window, words: tokens, at: index,
-                                                              japanese: context, upperHalf: upperHalf)
+                                                              japanese: context, upperHalf: upperHalf,
+                                                              dictionaryInput: input)
                     return (withLineContext(request, page: page, window: window, pageStart: start,
                                             words: tokens, hit: index, offset: offset - start), selected)
                 }
@@ -529,13 +546,38 @@ enum PDFTextHit {
         let startOffset = window[..<start].utf16.count
         let candidates = LatinTapContext(text: context, offset: offset - startOffset).candidates()
         guard candidates.last == word else { return request }
-        return LookupRequest(candidates: candidates, upperHalf: request.upperHalf, japanese: nil, sourceWord: word)
+        let input = request.dictionaryInput.flatMap {
+            DictionaryInput.tap(in: context, at: offset - startOffset, kind: .pdfText,
+                                documentID: $0.source.documentID, unitID: $0.source.unitID,
+                                sourceOffset: pageStart + startOffset)
+        }
+        return LookupRequest(candidates: candidates, upperHalf: request.upperHalf, japanese: nil, sourceWord: word,
+                             dictionaryInput: input)
+    }
+
+    static func validatedBounds(_ selection: DictionarySelection, on page: PDFPage, text: String) -> [CGRect]? {
+        let original = text as NSString
+        var matches: [CGRect] = []
+        var visible = ""
+        for range in selection.segments {
+            guard range.location >= 0, range.location <= original.length, range.length > 0,
+                  range.length <= original.length - range.location, NSMaxRange(range) <= page.numberOfCharacters,
+                  let hit = page.selection(for: range), hit.selectionsByLine().count == 1,
+                  let selected = hit.string,
+                  selected.utf16.elementsEqual(original.substring(with: range).utf16) else { return nil }
+            let box = hit.bounds(for: page)
+            guard !box.isNull, !box.isEmpty, !box.isInfinite else { return nil }
+            matches.append(box)
+            visible += selected
+        }
+        return !matches.isEmpty && visible.utf16.elementsEqual(selection.text.utf16) ? matches : nil
     }
 }
 
 @MainActor
 private struct PDFReaderSurface: UIViewRepresentable {
     let document: PDFDocument
+    let dictionaryDocumentID: String
     let pageIndex: Int
     let direction: ReaderDirection
     let extracted: String
@@ -544,6 +586,7 @@ private struct PDFReaderSurface: UIViewRepresentable {
     let statuses: [String: WordStudyStatus]
     let lookupCardFrame: CGRect
     let presentingDetails: Bool
+    let dictionarySelection: DictionarySelection?
     let lookup: (LookupRequest, PDFReaderHit?) -> Void
     let moveLookupAnchor: (LookupAnchor?) -> Void
     let pageChanged: (Int) -> Void
@@ -623,6 +666,38 @@ private struct PDFReaderSurface: UIViewRepresentable {
             if pageChanged, let previousPage { overlays.object(forKey: previousPage)?.setNeedsDisplay() }
         }
 
+        private func recognizedSelectionBounds() -> [CGRect]? {
+            guard let selected = source.dictionarySelection,
+                  selected.input.source.kind == .pdfOCR,
+                  selected.input.source.documentID == source.dictionaryDocumentID,
+                  let line = source.lines.first(where: {
+                      $0.words.contains { $0.request.dictionaryInput?.source.unitID == selected.input.source.unitID }
+                  }) else { return nil }
+            let original = line.text as NSString
+            var visible = ""
+            var boxes: [CGRect] = []
+            for segment in selected.segments {
+                guard segment.length > 0, NSMaxRange(segment) <= original.length else { return nil }
+                let words = line.words.filter {
+                    segment.location <= $0.range.location && NSMaxRange($0.range) <= NSMaxRange(segment)
+                }
+                guard let first = words.first, let last = words.last,
+                      first.range.location == segment.location, NSMaxRange(last.range) == NSMaxRange(segment) else {
+                    return nil
+                }
+                // Vision supplies boxes only for recognized words. Require every unboxed gap to be whitespace.
+                var end = segment.location
+                for word in words {
+                    let gap = NSRange(location: end, length: word.range.location - end)
+                    guard original.substring(with: gap).allSatisfy(\.isWhitespace) else { return nil }
+                    boxes.append(word.bounds)
+                    end = NSMaxRange(word.range)
+                }
+                visible += original.substring(with: segment)
+            }
+            return !boxes.isEmpty && visible == selected.text ? boxes : nil
+        }
+
         private func vocabularySelections(on page: PDFPage) -> [PDFSelection] {
             guard !source.extracted.isEmpty else { return [] }
             return MediaLexicon.words(in: source.extracted).compactMap { word in
@@ -646,14 +721,16 @@ private struct PDFReaderSurface: UIViewRepresentable {
             let upperHalf = location.y < view.bounds.midY
             if !source.extracted.isEmpty {
                 guard let (request, selection) = PDFTextHit.at(point, on: page, text: source.extracted,
-                                                               upperHalf: upperHalf) else {
+                                                               upperHalf: upperHalf, documentID: source.dictionaryDocumentID,
+                                                               unitID: String(source.pageIndex)) else {
                     source.dismissLookup()
                     return
                 }
                 lookUp(request, hit: .embedded(selection), point: point, in: view, page: page)
             } else if let word = source.lines.lazy.flatMap(\.words).first(where: { $0.bounds.contains(point) }) {
                 let request = LookupRequest(candidates: word.request.candidates, upperHalf: upperHalf,
-                                            japanese: word.request.japanese, sourceWord: word.request.sourceWord)
+                                            japanese: word.request.japanese, sourceWord: word.request.sourceWord,
+                                            dictionaryInput: word.request.dictionaryInput)
                 lookUp(request, hit: .recognized(word.bounds), point: point, in: view, page: page)
             } else {
                 source.dismissLookup()
@@ -680,7 +757,8 @@ private struct PDFReaderSurface: UIViewRepresentable {
                 anchorDisplayLink = link
             }
             source.lookup(LookupRequest(candidates: request.candidates, upperHalf: request.upperHalf,
-                                        japanese: request.japanese, anchor: anchor, sourceWord: request.sourceWord), hit)
+                                        japanese: request.japanese, anchor: anchor, sourceWord: request.sourceWord,
+                                        dictionaryInput: request.dictionaryInput), hit)
         }
 
         func stopTrackingAnchor() {
@@ -796,9 +874,17 @@ private struct PDFReaderSurface: UIViewRepresentable {
                 let bounds: [CGRect]
                 switch selected {
                 case .embedded(let selection):
-                    bounds = selection.selectionsByLine().map { $0.bounds(for: page) }
+                    if let resolved = source.dictionarySelection,
+                       resolved.input.source.kind == .pdfText,
+                       resolved.input.source.documentID == source.dictionaryDocumentID,
+                       resolved.input.source.unitID == String(source.pageIndex),
+                       let ranges = PDFTextHit.validatedBounds(resolved, on: page, text: source.extracted) {
+                        bounds = ranges
+                    } else {
+                        bounds = selection.selectionsByLine().map { $0.bounds(for: page) }
+                    }
                 case .recognized(let box):
-                    bounds = [box]
+                    bounds = recognizedSelectionBounds() ?? [box]
                 }
                 context.setFillColor(UIColor.systemBlue.withAlphaComponent(0.32).cgColor)
                 for box in bounds where !box.isNull && !box.isEmpty {

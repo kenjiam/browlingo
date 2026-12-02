@@ -43,6 +43,18 @@ final class MediaReaderTests: XCTestCase {
         XCTAssertTrue(track.active(at: .infinity).isEmpty)
     }
 
+    func testBundledSubtitleTrackKeepsCueBoundaries() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "TestSubtitleTrack", withExtension: "vtt"))
+        let track = try SubtitleTrack(data: Data(contentsOf: url))
+        XCTAssertEqual(track.cues.count, 2)
+        XCTAssertTrue(track.active(at: -0.01).isEmpty)
+        XCTAssertEqual(track.active(at: 0).map(\.text), ["A round sign marks the cedar path."])
+        XCTAssertEqual(track.active(at: 1.999).map(\.text), ["A round sign marks the cedar path."])
+        XCTAssertEqual(track.active(at: 2).map(\.text), ["A blue square slides toward the harbor."])
+        XCTAssertEqual(track.active(at: 17.999).map(\.text), ["A blue square slides toward the harbor."])
+        XCTAssertTrue(track.active(at: 18).isEmpty)
+    }
+
     func testTranscriptHasNoPlaybackTimingAndImportLimitsApply() throws {
         let track = try SubtitleTrack(data: Data("cedar\n\nharbor".utf8), plainTranscript: true)
         XCTAssertEqual(track.cues.map(\.timeLabel), ["Line 1", "Line 2"])
@@ -103,6 +115,8 @@ final class MediaReaderTests: XCTestCase {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "TestReader", withExtension: "pdf"))
         let pdf = try XCTUnwrap(PDFDocument(url: url))
         XCTAssertEqual(pdf.pageCount, 2)
+        let imagePage = try XCTUnwrap(pdf.page(at: 1))
+        XCTAssertTrue((imagePage.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         let page = try XCTUnwrap(pdf.page(at: 0))
         let extracted = try XCTUnwrap(page.string)
         let repeatedWord = try NSRegularExpression(pattern: "cedar")
@@ -117,6 +131,11 @@ final class MediaReaderTests: XCTestCase {
         XCTAssertFalse(request.upperHalf)
         XCTAssertEqual(selection.bounds(for: page), second)
         XCTAssertFalse(selection.bounds(for: page).intersects(first))
+        let input = try XCTUnwrap(request.dictionaryInput)
+        let mapped = DictionarySelection(input: input, text: "cedar", segments: [ranges[1]])
+        XCTAssertEqual(PDFTextHit.validatedBounds(mapped, on: page, text: extracted), [second])
+        let mismatched = DictionarySelection(input: input, text: "harbor", segments: [ranges[1]])
+        XCTAssertNil(PDFTextHit.validatedBounds(mismatched, on: page, text: extracted))
         XCTAssertTrue(page.annotations.contains { annotation in
             let destination = (annotation.action as? PDFActionGoTo)?.destination ?? annotation.destination
             return annotation.bounds.intersects(first) && destination?.page === pdf.page(at: 1)

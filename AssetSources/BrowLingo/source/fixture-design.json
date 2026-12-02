@@ -1,0 +1,51 @@
+{
+  "dictionary": [
+    {"entry": "雲待ち", "reading": "くもまち", "gloss": "雲が日陰を作るまで歩き出すのを待つこと。", "example": "坂の手前で雲待ちをした。"},
+    {"entry": "朝しるべ", "reading": "あさしるべ", "gloss": "朝だけ目印にする光や影。", "example": "窓の反射を朝しるべにして角を曲がる。"},
+    {"entry": "風ポケット", "reading": "かぜぽけっと", "gloss": "建物の間で風がくるりと回る小さな場所。", "example": "花びらが風ポケットから一枚飛び出した。"}
+  ],
+  "rules": [
+    {"id": "fixture-01", "surface": "雲待ちをした", "expected_entry": "雲待ち"},
+    {"id": "fixture-02", "surface": "朝しるべにして", "expected_entry": "朝しるべ"},
+    {"id": "fixture-03", "surface": "風ポケットから", "expected_entry": "風ポケット"}
+  ],
+  "illustration": {
+    "title": "窓辺の朝しるべ",
+    "alt": "窓の向こうに朝日がのぼり、卓上の紙に四角い光が落ちている。",
+    "caption": "朝の光が紙の端まで届いた。",
+    "sky": "#BDE1DE",
+    "sun": "#FFBA69",
+    "land": "#528179",
+    "wall": "#FFF3D7",
+    "table": "#29575B"
+  },
+  "comics": [
+    {"id": "comic-vertical", "direction": "vertical-rl", "scene": "cloud", "ink": "#1B3031",
+     "width": 1000, "height": 760, "font_px": 53,
+     "lines": [
+       {"text": "坂で雲を待つ", "x": 870, "y": 147, "step": 64},
+       {"text": "影が来たよ", "x": 772, "y": 170, "step": 64}
+     ]},
+    {"id": "comic-horizontal", "direction": "horizontal-ltr", "scene": "petal", "ink": "#1B3031",
+     "width": 1000, "height": 760, "font_px": 52,
+     "lines": [
+       {"text": "花びらが回る。", "x": 229, "y": 143, "step": 52},
+       {"text": "風の入口だ。", "x": 291, "y": 229, "step": 52}
+     ]}
+  ],
+  "pdf": {
+    "width": 1240, "height": 1754, "font_px": 52,
+    "lines": [
+      "A square of sunlight crossed the shelf.",
+      "By noon it reached the blue paper boat."
+    ]
+  },
+  "video": {
+    "width": 640, "height": 360, "fps": 24, "duration_ms": 6000,
+    "cues": [
+      {"start_ms": 500, "end_ms": 2000, "text": "黄色の丸が現れた。", "shape": "circle", "color": "#FFBA69"},
+      {"start_ms": 2500, "end_ms": 4250, "text": "青い四角が移動する。", "shape": "square", "color": "#79D4EA"},
+      {"start_ms": 4500, "end_ms": 5750, "text": "緑の三角が現れた。", "shape": "triangle", "color": "#A8E4AB"}
+    ]
+  }
+}

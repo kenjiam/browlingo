@@ -4,6 +4,63 @@
 	classes = {};
 	objectVersion = 56;
 	objects = {
+		000000000000000000000220 /* IndependentLanguagePacks */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = IndependentLanguagePacks;
+			sourceTree = SOURCE_ROOT;
+		};
+		000000000000000000000221 /* IndependentLanguagePacks in Test Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000220;
+		};
+		000000000000000000000222 /* IndependentLanguagePacks in UI Test Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000220;
+		};
+		000000000000000000000205 /* TestExplicitChineseDictionary.zip */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = archive.zip;
+			path = TestExplicitChineseDictionary.zip;
+			sourceTree = "<group>";
+		};
+		000000000000000000000206 /* TestExplicitChineseDictionary.zip in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000205;
+		};
+		000000000000000000000207 /* TestExplicitChineseReplacement.zip */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = archive.zip;
+			path = TestExplicitChineseReplacement.zip;
+			sourceTree = "<group>";
+		};
+		000000000000000000000208 /* TestExplicitChineseReplacement.zip in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000207;
+		};
+		000000000000000000000203 /* IndependentDictionary.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = IndependentDictionary.swift;
+			sourceTree = "<group>";
+		};
+		000000000000000000000204 /* IndependentDictionary.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000203 /* IndependentDictionary.swift */;
+		};
+		000000000000000000000200 /* BrowLingoIndependent */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/BrowLingoIndependent;
+		};
+		000000000000000000000201 /* BrowLingoCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 000000000000000000000200 /* BrowLingoIndependent */;
+			productName = BrowLingoCore;
+		};
+		000000000000000000000202 /* BrowLingoCore in Frameworks */ = {
+			isa = PBXBuildFile;
+			productRef = 000000000000000000000201 /* BrowLingoCore */;
+		};
 		0000000000000000000000BF /* Assets.xcassets */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = folder.assetcatalog;
@@ -158,6 +215,10 @@
 			sourceTree = "<group>";
 		};
 		00000000000000000000008F /* TestSubtitleTrack.vtt in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000008E;
+		};
+		000000000000000000000212 /* TestSubtitleTrack.vtt in Resources */ = {
 			isa = PBXBuildFile;
 			fileRef = 00000000000000000000008E;
 		};
@@ -354,6 +415,7 @@
 		00000000000000000000000C /* App */ = {
 			isa = PBXGroup;
 			children = (
+				000000000000000000000203 /* IndependentDictionary.swift */,
 				0000000000000000000000BF,
 				0000000000000000000000C1,
 				E97BB170FD3AE2F2B48B0880,
@@ -481,6 +543,9 @@
 		000000000000000000000015 /* TestFixtures */ = {
 			isa = PBXGroup;
 			children = (
+				000000000000000000000220,
+				000000000000000000000205,
+				000000000000000000000207,
 				E97BB170FD3AE2F2B48B0888,
 				E97BB170FD3AE2F2B48B0889,
 				E97BB170FD3AE2F2B48B088A,
@@ -639,6 +704,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				000000000000000000000204 /* IndependentDictionary.swift in Sources */,
 				E97BB170FD3AE2F2B48B0884,
 				E97BB170FD3AE2F2B48B0885,
 				E97BB170FD3AE2F2B48B0886,
@@ -668,6 +734,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				000000000000000000000202 /* BrowLingoCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -749,6 +816,7 @@
 			dependencies = (
 			);
 			name = Browlingo;
+			packageProductDependencies = (000000000000000000000201 /* BrowLingoCore */);
 			productName = Browlingo;
 			productReference = 000000000000000000000019;
 			productType = "com.apple.product-type.application";
@@ -861,11 +929,15 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				000000000000000000000221,
+				000000000000000000000206,
+				000000000000000000000208,
 				E97BB170FD3AE2F2B48B088B,
 				E97BB170FD3AE2F2B48B088C,
 				E97BB170FD3AE2F2B48B088D,
 				000000000000000000000030,
 				000000000000000000000090,
+				000000000000000000000212,
 				000000000000000000000031,
 				000000000000000000000053,
 				000000000000000000000054,
@@ -991,9 +1063,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				000000000000000000000060,
-				000000000000000000000061,
-				000000000000000000000062,
+				000000000000000000000222,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1143,6 +1213,7 @@
 			);
 			mainGroup = 000000000000000000000001;
 			productRefGroup = 000000000000000000000003;
+			packageReferences = (000000000000000000000200 /* BrowLingoIndependent */);
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (

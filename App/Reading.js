@@ -21,6 +21,12 @@
   const touchPointers = new Set();
   const eligibleTouchEnds = new WeakMap();
   const segmentation = new Intl.Segmenter(undefined, { granularity: "word" });
+  const graphemeSegmentation = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  const dictionaryHighlight = "browlingo-dictionary-selection";
+  let dictionaryStyles;
+  let dictionaryTarget;
+  let dictionaryObserver;
+  let dictionarySerial = 0;
   const japaneseRun = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3099\u309a\u30fc\u3005\u303b\ufe00-\ufe0f\u{e0100}-\u{e01ef}]+/gu;
   let reading = false;
   let revision = 0;
@@ -42,6 +48,8 @@
     if (nextRevision < revision) return;
     reading = enabled;
     revision = nextRevision;
+    dictionaryTarget = undefined;
+    clearDictionarySelection();
     usesNativeDoubleTap = hasNativeDoubleTap;
     usesNativePublicationTap = hasNativePublicationTap;
     lastPublicationTap = null;
@@ -101,6 +109,55 @@
     return anchor[0] < anchor[2] && anchor[1] < anchor[3] ? anchor : undefined;
   }
 
+  function clearDictionarySelection() {
+    dictionaryObserver?.disconnect();
+    dictionaryObserver = undefined;
+    globalThis.CSS?.highlights?.delete(dictionaryHighlight);
+  }
+
+  globalThis.browlingoShowDictionarySelection = (unit, expectedRevision, segments, visible) => {
+    if (revision !== expectedRevision || (unit && dictionaryTarget?.unit !== unit)) return;
+    clearDictionarySelection();
+    if (!reading || !unit || !globalThis.CSS?.highlights || !globalThis.Highlight) return;
+    const { node, original, from, to } = dictionaryTarget;
+    if (!node.isConnected || node.data !== original || !Array.isArray(segments) || !segments.length) return;
+    const ranges = [];
+    let end = from;
+    let actual = "";
+    for (const [start, next] of segments) {
+      if (!Number.isInteger(start) || !Number.isInteger(next) || start < end || next <= start || next > to) return;
+      const range = document.createRange();
+      range.setStart(node, start);
+      range.setEnd(node, next);
+      ranges.push(range);
+      actual += original.slice(start, next);
+      end = next;
+    }
+    if (actual !== visible) return;
+    if (!dictionaryStyles) {
+      dictionaryStyles = new CSSStyleSheet();
+      dictionaryStyles.replaceSync("::highlight(browlingo-dictionary-selection) { background-color: rgba(38, 132, 255, .3); }");
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, dictionaryStyles];
+    }
+    CSS.highlights.set(dictionaryHighlight, new Highlight(...ranges));
+    if (globalThis.MutationObserver) {
+      dictionaryObserver = new MutationObserver(clearDictionarySelection);
+      dictionaryObserver.observe(node, { characterData: true });
+      if (node.parentNode) dictionaryObserver.observe(node.parentNode, { childList: true });
+    }
+  };
+
+  function captureDictionaryText(node, index) {
+    if (node.parentElement?.closest("rt, rp, [aria-hidden='true']")) return undefined;
+    const original = node.data;
+    if (original.length > 1_048_576) return undefined;
+    const graphemes = graphemeSegmentation.segment(original);
+    const hit = graphemes.containing(index);
+    const first = graphemes.containing(Math.max(0, hit.index - 160));
+    const last = graphemes.containing(Math.min(original.length - 1, hit.index + 160));
+    return { node, original, from: first.index, to: last.index + last.segment.length, hit: hit.index };
+  }
+
   function candidatesAt(event, target, link, pointBased) {
     if (pointBased) {
       const range = document.caretRangeFromPoint(event.clientX, event.clientY);
@@ -123,7 +180,7 @@
             const candidates = wordCandidates(segment, offset);
             if (candidates.length) {
               const japanese = japaneseContext(text, index);
-              const lookup = { candidates };
+              const lookup = { candidates, capture: captureDictionaryText(node, index) };
               const anchor = lookupAnchor(glyph);
               if (anchor) lookup.anchor = anchor;
               if (japanese) lookup.japanese = japanese;
@@ -142,7 +199,7 @@
   function reportLookup(event, target, link, deferForDoubleTap = false, publicationSource) {
     cancelDeferredLookup();
     const pointBased = event.type !== "click" || event.detail !== 0;
-    const lookup = candidatesAt(event, target, link, pointBased);
+    const { capture, ...lookup } = candidatesAt(event, target, link, pointBased);
     const y = pointBased ? event.clientY : target.getBoundingClientRect().top;
     const message = lookup.candidates.length
       ? { kind: "lookup", ...lookup, upperHalf: y <= window.innerHeight / 2 }
@@ -154,6 +211,14 @@
       if (sameTap && (lastPublicationTap.found || !lookup.candidates.length)) return;
       lastPublicationTap = { source: publicationSource, target, time, x: event.clientX, y: event.clientY,
         found: lookup.candidates.length > 0 };
+    }
+    dictionaryTarget = undefined;
+    clearDictionarySelection();
+    if (message.kind === "lookup" && capture) {
+      const unit = String(++dictionarySerial);
+      dictionaryTarget = { ...capture, unit };
+      message.dictionaryContext = { unit, text: capture.original.slice(capture.from, capture.to),
+        offset: capture.hit - capture.from, start: capture.from };
     }
     if (deferForDoubleTap) {
       // Mount the native dictionary card once the second tap has had a chance to arrive.

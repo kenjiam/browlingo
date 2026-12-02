@@ -1,3 +1,4 @@
+import BrowLingoCore
 import CoreFoundation
 import Foundation
 import SQLite3
@@ -86,7 +87,7 @@ private struct DatabaseError: LocalizedError {
     var errorDescription: String? { "Browlingo couldn’t access the local library." }
 }
 
-private final class Database {
+final class Database {
     private let handle: OpaquePointer
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
@@ -116,8 +117,8 @@ private final class Database {
         return try body(statement)
     }
 
-    func transaction<T>(_ body: () throws -> T) throws -> T {
-        try execute("BEGIN IMMEDIATE")
+    func transaction<T>(writing: Bool = true, _ body: () throws -> T) throws -> T {
+        try execute(writing ? "BEGIN IMMEDIATE" : "BEGIN")
         do {
             let result = try body()
             try execute("COMMIT")
@@ -171,6 +172,7 @@ actor LocalLibrary {
     private let directory: URL
     private let learningProfile: String
     private var database: Database?
+    private var dictionaryIndexSchemaReady = false
 
     init(directory: URL, learningProfile: String = LocalLibrary.defaultLearningProfile) {
         self.directory = directory
@@ -234,6 +236,20 @@ actor LocalLibrary {
                     """)
                 try Self.normalizeLegacyDictionarySources(in: db)
             }
+            if version < 10 {
+                try db.execute("""
+                    CREATE TABLE IF NOT EXISTS dictionary_spelling_aliases(
+                        dictionary_id INTEGER NOT NULL REFERENCES dictionaries(id) ON DELETE CASCADE,
+                        term TEXT NOT NULL, reading TEXT NOT NULL, alias TEXT NOT NULL,
+                        PRIMARY KEY(dictionary_id, term, reading, alias)
+                    ) WITHOUT ROWID;
+                    CREATE TRIGGER IF NOT EXISTS reset_dictionary_spelling_aliases AFTER UPDATE OF count ON dictionaries
+                    BEGIN
+                        DELETE FROM dictionary_spelling_aliases WHERE dictionary_id = new.id;
+                    END;
+                    PRAGMA user_version = 10;
+                    """)
+            }
         }
         database = db
         return db
@@ -272,6 +288,7 @@ actor LocalLibrary {
             throw DictionaryImportError.invalidData
         }
         guard (index.format ?? index.version) == 3 else { throw DictionaryImportError.unsupportedVersion }
+        try DictionaryIndex.validateAliases(index.aliases)
 
         let db = try connection()
         return try db.transaction {
@@ -330,9 +347,91 @@ actor LocalLibrary {
                 try Database.check(sqlite3_bind_int64(statement, 2, id))
                 try Database.check(sqlite3_step(statement), SQLITE_DONE)
             }
+            try Self.importSpellingAliases(index.aliases, dictionary: id, in: db)
             try addDictionaryToProfiles(id, in: db)
             try Self.recordDictionaryLanguages(id, in: db)
             return DictionaryInfo(id: id, title: title, revision: index.revision, count: count)
+        }
+    }
+
+    private static func importSpellingAliases(_ spellings: [DictionaryIndex.Spelling], dictionary: Int64,
+                                              in db: Database) throws {
+        guard !spellings.isEmpty else { return }
+        try db.evaluate("""
+            INSERT INTO dictionary_spelling_aliases(dictionary_id, term, reading, alias)
+            SELECT ?1, ?2, ?3, ?4
+            WHERE EXISTS (
+                SELECT 1 FROM definitions
+                WHERE dictionary_id = ?1 AND term_key = ?5 AND term = ?2 AND reading = ?3
+            ) RETURNING alias
+            """) { statement in
+            try Database.bind(dictionary, to: 1, in: statement)
+            for spelling in spellings {
+                try Database.bind(spelling.term, to: 2, in: statement)
+                try Database.bind(spelling.reading, to: 3, in: statement)
+                try Database.bind(key(spelling.term), to: 5, in: statement)
+                for alias in spelling.aliases {
+                    try Database.bind(alias, to: 4, in: statement)
+                    let result = sqlite3_step(statement)
+                    guard result != SQLITE_DONE else { throw DictionaryImportError.invalidData }
+                    try Database.check(result, SQLITE_ROW)
+                    try Database.check(sqlite3_step(statement), SQLITE_DONE)
+                    try Database.check(sqlite3_reset(statement))
+                }
+            }
+        }
+    }
+
+    func prepareDictionaryIndexBatch(using independent: IndependentDictionary = .exact) throws -> Bool {
+        let db = try connection()
+        if !dictionaryIndexSchemaReady {
+            try independent.createSchema(in: db)
+            dictionaryIndexSchemaReady = true
+        }
+        return try independent.prepareBatch(in: db)
+    }
+
+    func lookupPage(_ request: LookupRequest, rules: InstalledLanguageRules? = nil,
+                    progress: DictionaryLookupProgress?, pageSize: Int) throws -> DictionaryLookupPage {
+        try Task.checkCancellation()
+        let db = try connection()
+        return try db.transaction(writing: false) {
+            var state: DictionaryLookupProgress
+            if let progress {
+                state = progress
+            } else {
+                var match: IndependentDictionaryMatch?
+                if let input = request.dictionaryInput, let sources = try? profileDictionaries(in: db) {
+                    if let rules {
+                        match = try? IndependentDictionary(pack: rules).lookup(input, profile: learningProfile,
+                                                                               dictionaries: sources, in: db)
+                    }
+                    if match == nil {
+                        match = try? IndependentDictionary.exact.lookup(input, profile: learningProfile,
+                                                                         dictionaries: sources, in: db)
+                    }
+                }
+                state = DictionaryLookupProgress(match: match)
+            }
+            let limit = min(max(pageSize, 1), 31)
+            var definitions: [Definition] = []
+            while definitions.count <= limit {
+                try Task.checkCancellation()
+                if let next = state.takeNext() {
+                    definitions.append(next)
+                } else if state.legacyHasMore {
+                    let fetchLimit = limit + 1 - definitions.count
+                    let batch = try lookup(request.candidates, limit: fetchLimit, offset: state.legacyOffset)
+                    state.appendLegacy(batch, fetchLimit: fetchLimit)
+                } else {
+                    break
+                }
+            }
+            if definitions.count > limit {
+                state.lookahead = definitions.removeLast()
+            }
+            return DictionaryLookupPage(definitions: definitions, selection: state.selection,
+                                        hasMore: state.lookahead != nil, progress: state)
         }
     }
 
@@ -1343,8 +1442,38 @@ private struct DictionaryIndex: Decodable {
     let version: Int?
     let sourceLanguage: LanguageTag?
     let targetLanguage: LanguageTag?
+    let aliases: [Spelling]
 
-    private enum CodingKeys: CodingKey { case title, revision, format, version, sourceLanguage, targetLanguage }
+    struct Spelling: Decodable {
+        let term: String
+        let reading: String
+        let aliases: [String]
+    }
+
+    private struct SpellingTarget: Hashable {
+        let term: String
+        let reading: String
+    }
+
+    private enum CodingKeys: CodingKey {
+        case title, revision, format, version, sourceLanguage, targetLanguage, browlingoAliases
+    }
+
+    static func validateAliases(_ spellings: [Spelling]) throws {
+        guard spellings.count <= 4_096 else { throw DictionaryImportError.limitsExceeded }
+        var targets: Set<SpellingTarget> = []
+        for spelling in spellings {
+            let target = SpellingTarget(term: spelling.term, reading: spelling.reading)
+            guard !spelling.term.isEmpty, spelling.term.utf8.count <= 512, spelling.reading.utf8.count <= 512,
+                  !spelling.term.contains("\0"), !spelling.reading.contains("\0"),
+                  targets.insert(target).inserted, (1...16).contains(spelling.aliases.count),
+                  Set(spelling.aliases).count == spelling.aliases.count,
+                  spelling.aliases.allSatisfy({
+                      !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                          $0.utf8.count <= 512 && !$0.contains("\0")
+                  }) else { throw DictionaryImportError.invalidData }
+        }
+    }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -1354,6 +1483,7 @@ private struct DictionaryIndex: Decodable {
         version = try values.decodeIfPresent(Int.self, forKey: .version)
         sourceLanguage = (try? values.decode(String.self, forKey: .sourceLanguage)).flatMap { LanguageTag($0) }
         targetLanguage = (try? values.decode(String.self, forKey: .targetLanguage)).flatMap { LanguageTag($0) }
+        aliases = try values.decodeIfPresent([Spelling].self, forKey: .browlingoAliases) ?? []
     }
 }
 

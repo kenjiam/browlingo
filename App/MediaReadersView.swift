@@ -1,3 +1,4 @@
+import BrowLingoCore
 import SwiftUI
 import UIKit
 
@@ -192,7 +193,19 @@ struct MediaVocabularySnapshot {
 struct MediaWords: View {
     let text: String
     let statuses: [String: WordStudyStatus]
+    let kind: DocumentKind
+    let documentID: String
+    let unitID: String
+    let selection: DictionarySelection?
     let lookup: (LookupRequest) -> Void
+
+    private func isSelected(_ range: NSRange) -> Bool {
+        guard let selection, selection.input.source.kind == kind,
+              selection.input.source.documentID == documentID, selection.input.source.unitID == unitID else {
+            return false
+        }
+        return selection.segments.contains { $0.location <= range.location && NSMaxRange($0) >= NSMaxRange(range) }
+    }
 
     var body: some View {
         let limit = 250
@@ -208,12 +221,16 @@ struct MediaWords: View {
                     let end = index + 1 < words.count ? words[index + 1].range.lowerBound
                         : (words.count == limit ? word.range.upperBound : text.endIndex)
                     let label = String(text[start..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let range = NSRange(word.range, in: text)
                     Button {
-                        lookup(MediaLexicon.lookupRequest(in: text, words: words, at: index))
+                        let input = DictionaryInput.tap(in: text, at: range.location, kind: kind,
+                                                        documentID: documentID, unitID: unitID)
+                        lookup(MediaLexicon.lookupRequest(in: text, words: words, at: index, dictionaryInput: input))
                     } label: {
                         Text(verbatim: label).underline(status != nil, color: status?.color)
                             .foregroundStyle(.primary)
                             .padding(.vertical, 4)
+                            .background(label == word.term && isSelected(range) ? Color.accentColor.opacity(0.22) : .clear)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(word.term)

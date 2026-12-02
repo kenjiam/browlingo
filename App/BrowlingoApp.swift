@@ -16,6 +16,8 @@ struct LookupPanel {
     let id = UUID()
     let request: LookupRequest
     var definitions: [Definition]?
+    var progress: DictionaryLookupProgress?
+    var selection: DictionarySelection?
     var message: String?
     var savedDecks: [Int64: Set<Int64>] = [:]
     var hasMoreDefinitions = false
@@ -28,7 +30,7 @@ final class LibraryModel {
     private let directory: URL
     private let catalog: LocalLibrary
     private let packStore: LanguagePackStore
-    private(set) var installedPacks: [InflectionLanguage: InflectionPack] = [:]
+    private(set) var installedPacks: [InflectionLanguage: InstalledLanguageRules] = [:]
     private(set) var packOperation: InflectionLanguage?
     private(set) var checkingPackCatalog = false
     private(set) var catalogLanguages: [InflectionLanguage] = []
@@ -52,6 +54,7 @@ final class LibraryModel {
     private(set) var updatingDictionaries = false
     var error: String?
     @ObservationIgnored private var lookupTask: Task<Void, Never>?
+    @ObservationIgnored private var dictionaryIndexTask: Task<Void, Never>?
     @ObservationIgnored private var learningRefresh = 0
 
     init(directory: URL, packStore: LanguagePackStore, fixtureTranslation: Bool = false) {
@@ -155,11 +158,18 @@ final class LibraryModel {
     }
 
     func refreshPacks() async {
+        let language = activeProfile?.inflectionLanguage
+        let before = language.flatMap { installedPacks[$0]?.release }
         installedPacks = await packStore.installed()
+        if before != language.flatMap({ installedPacks[$0]?.release }) {
+            lookup(nil)
+            prepareDictionaryIndex()
+        }
     }
 
     var sharedPackLanguages: Set<InflectionLanguage> {
-        Set(InflectionLanguage.initialChoices + catalogLanguages + Array(installedPacks.keys))
+        Set(LanguagePackRelease.supportedCodes.compactMap(InflectionLanguage.init(rawValue:)) +
+            catalogLanguages + Array(installedPacks.keys))
     }
 
     var inflectionChoices: [InflectionLanguage] {
@@ -205,6 +215,10 @@ final class LibraryModel {
         await changeProfile { try await storage.setInflectionLanguage(language) }
     }
 
+    func supportsInflection(_ language: InflectionLanguage) -> Bool {
+        installedPacks[language] != nil
+    }
+
     private func changeProfile(_ update: () async throws -> Void) async {
         guard activeProfile != nil, !profileControlsDisabled else { return }
         changingProfile = true
@@ -244,10 +258,32 @@ final class LibraryModel {
                 dictionaries = current
                 languageSearchCandidates = candidates
                 translationPreferences = translation
+                prepareDictionaryIndex()
             }
         } catch { self.error = error.localizedDescription }
         await refreshLearning()
         await refreshReadingList()
+    }
+
+    private func prepareDictionaryIndex() {
+        dictionaryIndexTask?.cancel()
+        guard !dictionaries.isEmpty else { return }
+        // The cache is shared by profiles. Yield between commits so reading and imports can proceed.
+        let catalog = catalog
+        let pack = activeProfile?.inflectionLanguage.flatMap { installedPacks[$0] }
+        var indexes: [IndependentDictionary] = [.exact]
+        if let pack { indexes.append(IndependentDictionary(pack: pack)) }
+        dictionaryIndexTask = Task(priority: .utility) {
+            do {
+                for index in indexes {
+                    while !Task.isCancelled, try await catalog.prepareDictionaryIndexBatch(using: index) {
+                        try await Task.sleep(for: .milliseconds(15))
+                    }
+                }
+            } catch {
+                // Exact SQLite lookup remains available while an index is unavailable.
+            }
+        }
     }
 
     func refreshReadingList() async {
@@ -346,6 +382,7 @@ final class LibraryModel {
         do {
             let source = storage
             let imported = try await source.importArchive(at: url)
+            lookup(nil)
             await refresh()
             Task { await suggestTranslationData(for: imported.id, using: source) }
         } catch { self.error = error.localizedDescription }
@@ -373,6 +410,7 @@ final class LibraryModel {
     private func changeDictionaries(_ update: () async throws -> Void) async {
         guard !changingProfile, !updatingDictionaries, !importing else { return }
         updatingDictionaries = true
+        lookup(nil)
         defer { updatingDictionaries = false }
         do {
             try await update()
@@ -387,19 +425,24 @@ final class LibraryModel {
 
     func lookUpDefinitionWord(in text: String, at offset: Int) {
         guard var parent = popup, parent.definitions != nil, !changingProfile else { return }
+        let input = DictionaryInput.tap(in: text, at: offset, kind: .definition,
+                                        documentID: parent.id.uuidString, unitID: "glossary")
         let latin = LatinTapContext(text: text, offset: offset).candidates()
         let request: LookupRequest
         if !latin.isEmpty {
             request = LookupRequest(candidates: latin, upperHalf: parent.request.upperHalf, japanese: nil,
-                                    anchor: parent.request.anchor, sourceWord: latin.last)
+                                    anchor: parent.request.anchor, sourceWord: latin.last, dictionaryInput: input)
         } else {
             let words = MediaLexicon.words(in: text, limit: 12_000)
             guard let index = words.firstIndex(where: { NSLocationInRange(offset, NSRange($0.range, in: text)) }) else { return }
             let selected = MediaLexicon.lookupRequest(in: text, words: words, at: index)
             request = LookupRequest(candidates: selected.candidates, upperHalf: parent.request.upperHalf,
-                                    japanese: selected.japanese, anchor: parent.request.anchor, sourceWord: words[index].term)
+                                    japanese: selected.japanese, anchor: parent.request.anchor,
+                                    sourceWord: words[index].term, dictionaryInput: input)
         }
-        guard request.candidates != parent.request.candidates else { return }
+        if request.candidates == parent.request.candidates,
+           input?.source.original == parent.request.dictionaryInput?.source.original,
+           input?.entryPoint == parent.request.dictionaryInput?.entryPoint { return }
         if lookupHistory.count == 12 { lookupHistory.removeFirst() }
         parent.isLoadingMore = false
         lookupHistory.append(parent)
@@ -414,38 +457,41 @@ final class LibraryModel {
 
     private func showLookup(_ request: LookupRequest?) {
         lookupTask?.cancel()
-        guard let request, !changingProfile, activeProfile != nil else {
+        guard let request, !changingProfile, !updatingDictionaries, activeProfile != nil else {
             popup = nil
             return
         }
         let pending = LookupPanel(request: request)
         popup = pending
-        fetchDefinitions(for: pending, pageSize: 8, offset: 0)
+        fetchDefinitions(for: pending, pageSize: 8)
     }
 
     func loadMoreDefinitions() {
-        guard let current = popup, let definitions = current.definitions, current.hasMoreDefinitions,
+        guard let current = popup, current.progress != nil, current.hasMoreDefinitions,
               !current.isLoadingMore, !changingProfile else { return }
         popup?.isLoadingMore = true
-        fetchDefinitions(for: current, pageSize: 24, offset: definitions.count)
+        fetchDefinitions(for: current, pageSize: 24)
     }
 
-    private func fetchDefinitions(for panel: LookupPanel, pageSize: Int, offset: Int) {
+    private func fetchDefinitions(for panel: LookupPanel, pageSize: Int) {
         let storage = storage
-        let pack = activeProfile?.inflectionLanguage.flatMap { installedPacks[$0] }
+        let rules = activeProfile?.inflectionLanguage.flatMap { installedPacks[$0] }
+        let initial = panel.progress == nil
         lookupTask = Task {
             do {
-                let matches = try await storage.lookup(panel.request.candidates, japanese: panel.request.japanese,
-                                                       pack: pack, limit: pageSize + 1, offset: offset)
-                let definitions = Array(matches.prefix(pageSize))
+                let page = try await storage.lookupPage(panel.request, rules: rules,
+                                                        progress: panel.progress, pageSize: pageSize)
+                let definitions = page.definitions
                 let savedDecks = try await storage.savedDecks(for: definitions)
                 guard !Task.isCancelled, popup?.id == panel.id else { return }
                 popup?.savedDecks.merge(savedDecks) { $0.union($1) }
                 let previous = popup?.definitions ?? []
                 popup?.definitions = previous + definitions
-                popup?.hasMoreDefinitions = matches.count > pageSize
+                popup?.selection = page.selection
+                popup?.progress = page.progress
+                popup?.hasMoreDefinitions = page.hasMore
                 popup?.isLoadingMore = false
-                if definitions.isEmpty, offset == 0 {
+                if definitions.isEmpty, initial {
                     if dictionaries.isEmpty {
                         popup?.message = String(localized: "Add a dictionary in Settings → Import Dictionary…")
                     } else if !dictionaries.contains(where: \.enabled) {
@@ -457,7 +503,7 @@ final class LibraryModel {
             } catch {
                 guard !Task.isCancelled, popup?.id == panel.id else { return }
                 popup?.isLoadingMore = false
-                if offset == 0 { popup?.message = error.localizedDescription }
+                if initial { popup?.message = error.localizedDescription }
                 else { self.error = error.localizedDescription }
             }
         }
@@ -520,9 +566,15 @@ private struct RootView: View {
         let packs: LanguagePackStore
         #if DEBUG
         if session != nil {
-            let files = ["catalog.json": "BROWLINGO_TEST_PACK_CATALOG", "ja-v1.json": "BROWLINGO_TEST_PACK_JA",
-                         "en-v1.json": "BROWLINGO_TEST_PACK_EN"]
-            let assets = files.compactMapValues { process.environment[$0].flatMap { Data(base64Encoded: $0) } }
+            var assets: [String: Data] = [:]
+            if let encoded = process.environment["BROWLINGO_TEST_PACK_CATALOG"],
+               let bytes = Data(base64Encoded: encoded), let catalog = try? LanguagePackCatalog.read(bytes) {
+                assets["catalog.json"] = bytes
+                for release in catalog.packs {
+                    let key = "BROWLINGO_TEST_PACK_\(release.language.rawValue.uppercased())"
+                    assets[release.filename] = process.environment[key].flatMap { Data(base64Encoded: $0) }
+                }
+            }
             packs = LanguagePackStore(directory: location, transport: OfflineFixturePackTransport(assets: assets))
         } else {
             packs = .production
@@ -777,6 +829,9 @@ private struct BrowserView: View {
         .onChange(of: library.activeProfile?.id) { _, _ in
             highlightsEnabled = false
             sheet = nil
+        }
+        .onChange(of: isActive && sheet == nil ? library.popup?.selection : nil) { _, selection in
+            browser.updateDictionarySelection(selection)
         }
         .task(id: translationContext) {
             await translation.synchronize(translationContext, in: browser, library: library)
@@ -1062,7 +1117,8 @@ private struct BrowserView: View {
         guard !word.isEmpty, word.utf8.count <= 512 else { return }
         editingLookup = false
         let japanese = MediaLexicon.japaneseContext(in: word, utf16Offset: 0)
-        library.lookup(LookupRequest(candidates: [word], upperHalf: true, japanese: japanese))
+        library.lookup(LookupRequest(candidates: [word], upperHalf: true, japanese: japanese,
+                                     dictionaryInput: .field(word)))
     }
 
     private func analyzeCurrentPage() async {
@@ -1187,7 +1243,8 @@ private struct DictionaryLookupContent: View {
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     heading
-                    if let word = popup.request.sourceWord, let term = popup.definitions?.first?.term,
+                    if let word = popup.selection?.text ?? popup.request.sourceWord,
+                       let term = popup.definitions?.first?.term,
                        word.caseInsensitiveCompare(term) != .orderedSame {
                         Text("Looked up: \(word)").font(.caption).foregroundStyle(.secondary)
                     }

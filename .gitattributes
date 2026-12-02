@@ -1,0 +1,4 @@
+AssetSources/BrowLingo/** text eol=lf
+TestFixtures/TestMokuro/Demo.mokuro text eol=lf
+TestFixtures/TestSubtitleTrack.vtt text eol=lf
+AssetSources/BrowLingo/notices/noto-sans-cjk-ofl.txt whitespace=-blank-at-eof

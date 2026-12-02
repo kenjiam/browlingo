@@ -1,0 +1,1063 @@
+{
+  "version": 1,
+  "origin": "BrowLingo independent specification and synthetic examples, 2026-12-02",
+  "profiles": [
+    {
+      "languages": [
+        "en"
+      ],
+      "normalization": [
+        "width",
+        "case",
+        "apostrophe",
+        "hyphen"
+      ],
+      "rules": [
+        {
+          "id": "en-possessive",
+          "type": "suffix",
+          "from": "'s",
+          "to": "",
+          "part": "noun",
+          "minStem": 2
+        },
+        {
+          "id": "en-irregular-became",
+          "type": "exact",
+          "from": "became",
+          "to": "become",
+          "part": "verb"
+        },
+        {
+          "id": "en-irregular-went",
+          "type": "exact",
+          "from": "went",
+          "to": "go",
+          "part": "verb"
+        },
+        {
+          "id": "en-irregular-gone",
+          "type": "exact",
+          "from": "gone",
+          "to": "go",
+          "part": "verb"
+        },
+        {
+          "id": "en-irregular-was",
+          "type": "exact",
+          "from": "was",
+          "to": "be",
+          "part": "verb"
+        },
+        {
+          "id": "en-irregular-were",
+          "type": "exact",
+          "from": "were",
+          "to": "be",
+          "part": "verb"
+        },
+        {
+          "id": "en-irregular-took",
+          "type": "exact",
+          "from": "took",
+          "to": "take",
+          "part": "verb"
+        },
+        {
+          "id": "en-irregular-taken",
+          "type": "exact",
+          "from": "taken",
+          "to": "take",
+          "part": "verb"
+        },
+        {
+          "id": "en-irregular-gave",
+          "type": "exact",
+          "from": "gave",
+          "to": "give",
+          "part": "verb"
+        },
+        {
+          "id": "en-irregular-given",
+          "type": "exact",
+          "from": "given",
+          "to": "give",
+          "part": "verb"
+        },
+        {
+          "id": "en-irregular-held",
+          "type": "exact",
+          "from": "held",
+          "to": "hold",
+          "part": "verb"
+        },
+        {
+          "id": "en-irregular-said",
+          "type": "exact",
+          "from": "said",
+          "to": "say",
+          "part": "verb"
+        },
+        {
+          "id": "en-irregular-made",
+          "type": "exact",
+          "from": "made",
+          "to": "make",
+          "part": "verb"
+        },
+        {
+          "id": "en-contraction-shed-1",
+          "type": "exact",
+          "from": "she'd",
+          "to": "she had"
+        },
+        {
+          "id": "en-contraction-shed-2",
+          "type": "exact",
+          "from": "she'd",
+          "to": "she would"
+        },
+        {
+          "id": "en-contraction-hed-1",
+          "type": "exact",
+          "from": "he'd",
+          "to": "he had"
+        },
+        {
+          "id": "en-contraction-hed-2",
+          "type": "exact",
+          "from": "he'd",
+          "to": "he would"
+        },
+        {
+          "id": "en-contraction-id-1",
+          "type": "exact",
+          "from": "i'd",
+          "to": "i had"
+        },
+        {
+          "id": "en-contraction-id-2",
+          "type": "exact",
+          "from": "i'd",
+          "to": "i would"
+        },
+        {
+          "id": "en-contraction-theyd-1",
+          "type": "exact",
+          "from": "they'd",
+          "to": "they had"
+        },
+        {
+          "id": "en-contraction-theyd-2",
+          "type": "exact",
+          "from": "they'd",
+          "to": "they would"
+        },
+        {
+          "id": "en-contraction-shes-1",
+          "type": "exact",
+          "from": "she's",
+          "to": "she is"
+        },
+        {
+          "id": "en-contraction-shes-2",
+          "type": "exact",
+          "from": "she's",
+          "to": "she has"
+        },
+        {
+          "id": "en-contraction-cant-1",
+          "type": "exact",
+          "from": "can't",
+          "to": "cannot"
+        },
+        {
+          "id": "en-contraction-cant-2",
+          "type": "exact",
+          "from": "can't",
+          "to": "can not"
+        },
+        {
+          "id": "en-contraction-wont-1",
+          "type": "exact",
+          "from": "won't",
+          "to": "will not"
+        },
+        {
+          "id": "en-contraction-dont-1",
+          "type": "exact",
+          "from": "don't",
+          "to": "do not"
+        },
+        {
+          "id": "en-contraction-didnt-1",
+          "type": "exact",
+          "from": "didn't",
+          "to": "did not"
+        },
+        {
+          "id": "en-ing-undouble",
+          "type": "suffix",
+          "from": "ing",
+          "to": "",
+          "part": "verb",
+          "minStem": 2,
+          "undouble": true
+        },
+        {
+          "id": "en-ing-restore-e",
+          "type": "suffix",
+          "from": "ing",
+          "to": "e",
+          "part": "verb",
+          "minStem": 2
+        },
+        {
+          "id": "en-ing-remove",
+          "type": "suffix",
+          "from": "ing",
+          "to": "",
+          "part": "verb",
+          "minStem": 2
+        },
+        {
+          "id": "en-ed-undouble",
+          "type": "suffix",
+          "from": "ed",
+          "to": "",
+          "part": "verb",
+          "minStem": 2,
+          "undouble": true
+        },
+        {
+          "id": "en-ed-restore-e",
+          "type": "suffix",
+          "from": "ed",
+          "to": "e",
+          "part": "verb",
+          "minStem": 2
+        },
+        {
+          "id": "en-ed-remove",
+          "type": "suffix",
+          "from": "ed",
+          "to": "",
+          "part": "verb",
+          "minStem": 2
+        },
+        {
+          "id": "en-er-undouble",
+          "type": "suffix",
+          "from": "er",
+          "to": "",
+          "part": "adjective",
+          "minStem": 2,
+          "undouble": true
+        },
+        {
+          "id": "en-er-restore-e",
+          "type": "suffix",
+          "from": "er",
+          "to": "e",
+          "part": "adjective",
+          "minStem": 2
+        },
+        {
+          "id": "en-er-remove",
+          "type": "suffix",
+          "from": "er",
+          "to": "",
+          "part": "adjective",
+          "minStem": 2
+        },
+        {
+          "id": "en-est-undouble",
+          "type": "suffix",
+          "from": "est",
+          "to": "",
+          "part": "adjective",
+          "minStem": 2,
+          "undouble": true
+        },
+        {
+          "id": "en-est-restore-e",
+          "type": "suffix",
+          "from": "est",
+          "to": "e",
+          "part": "adjective",
+          "minStem": 2
+        },
+        {
+          "id": "en-est-remove",
+          "type": "suffix",
+          "from": "est",
+          "to": "",
+          "part": "adjective",
+          "minStem": 2
+        },
+        {
+          "id": "en-verb-ied",
+          "type": "suffix",
+          "from": "ied",
+          "to": "y",
+          "part": "verb",
+          "minStem": 2
+        },
+        {
+          "id": "en-verb-ies",
+          "type": "suffix",
+          "from": "ies",
+          "to": "y",
+          "part": "verb",
+          "minStem": 2
+        },
+        {
+          "id": "en-verb-es",
+          "type": "suffix",
+          "from": "es",
+          "to": "",
+          "part": "verb",
+          "minStem": 2
+        },
+        {
+          "id": "en-verb-s",
+          "type": "suffix",
+          "from": "s",
+          "to": "",
+          "part": "verb",
+          "minStem": 2
+        },
+        {
+          "id": "en-noun-ies",
+          "type": "suffix",
+          "from": "ies",
+          "to": "y",
+          "part": "noun",
+          "minStem": 2
+        },
+        {
+          "id": "en-noun-es",
+          "type": "suffix",
+          "from": "es",
+          "to": "",
+          "part": "noun",
+          "minStem": 2
+        },
+        {
+          "id": "en-noun-s",
+          "type": "suffix",
+          "from": "s",
+          "to": "",
+          "part": "noun",
+          "minStem": 2
+        },
+        {
+          "id": "en-comparative-ier",
+          "type": "suffix",
+          "from": "ier",
+          "to": "y",
+          "part": "adjective",
+          "minStem": 2
+        },
+        {
+          "id": "en-comparative-iest",
+          "type": "suffix",
+          "from": "iest",
+          "to": "y",
+          "part": "adjective",
+          "minStem": 2
+        }
+      ],
+      "phraseHead": true,
+      "negativePrefixes": [
+        "don't",
+        "doesn't",
+        "didn't"
+      ],
+      "particles": [
+        "back",
+        "up",
+        "off",
+        "out",
+        "in",
+        "on",
+        "down",
+        "over",
+        "away",
+        "through",
+        "around",
+        "together",
+        "apart"
+      ]
+    },
+    {
+      "languages": [
+        "ja"
+      ],
+      "normalization": [
+        "japanese"
+      ],
+      "unspaced": true,
+      "rules": [
+        {
+          "id": "ja-negative-past",
+          "type": "suffix",
+          "from": "なかった",
+          "to": "ない",
+          "part": "verb",
+          "chain": true
+        },
+        {
+          "id": "ja-negative-わない",
+          "type": "suffix",
+          "from": "わない",
+          "to": "う",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-negative-かない",
+          "type": "suffix",
+          "from": "かない",
+          "to": "く",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-negative-がない",
+          "type": "suffix",
+          "from": "がない",
+          "to": "ぐ",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-negative-さない",
+          "type": "suffix",
+          "from": "さない",
+          "to": "す",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-negative-たない",
+          "type": "suffix",
+          "from": "たない",
+          "to": "つ",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-negative-なない",
+          "type": "suffix",
+          "from": "なない",
+          "to": "ぬ",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-negative-ばない",
+          "type": "suffix",
+          "from": "ばない",
+          "to": "ぶ",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-negative-まない",
+          "type": "suffix",
+          "from": "まない",
+          "to": "む",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-negative-らない",
+          "type": "suffix",
+          "from": "らない",
+          "to": "る",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-verb-ていた",
+          "type": "suffix",
+          "from": "ていた",
+          "to": "る",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-verb-ている",
+          "type": "suffix",
+          "from": "ている",
+          "to": "る",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-verb-ました",
+          "type": "suffix",
+          "from": "ました",
+          "to": "る",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-verb-ます",
+          "type": "suffix",
+          "from": "ます",
+          "to": "る",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-verb-なかった",
+          "type": "suffix",
+          "from": "なかった",
+          "to": "る",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-verb-ない",
+          "type": "suffix",
+          "from": "ない",
+          "to": "る",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-verb-た",
+          "type": "suffix",
+          "from": "た",
+          "to": "る",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-verb-て",
+          "type": "suffix",
+          "from": "て",
+          "to": "る",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-verb-いでいた",
+          "type": "suffix",
+          "from": "いでいた",
+          "to": "ぐ",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-verb-いていた",
+          "type": "suffix",
+          "from": "いていた",
+          "to": "く",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-verb-んでいた",
+          "type": "suffix",
+          "from": "んでいた",
+          "to": "む",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-verb-していた",
+          "type": "suffix",
+          "from": "していた",
+          "to": "す",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-verb-いて",
+          "type": "suffix",
+          "from": "いて",
+          "to": "く",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-verb-いで",
+          "type": "suffix",
+          "from": "いで",
+          "to": "ぐ",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-verb-して",
+          "type": "suffix",
+          "from": "して",
+          "to": "す",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ja-suru-した",
+          "type": "suffix",
+          "from": "した",
+          "to": "する",
+          "part": "verb",
+          "minStem": 0
+        },
+        {
+          "id": "ja-suru-しない",
+          "type": "suffix",
+          "from": "しない",
+          "to": "する",
+          "part": "verb",
+          "minStem": 0
+        },
+        {
+          "id": "ja-adjective-くなかった",
+          "type": "suffix",
+          "from": "くなかった",
+          "to": "い",
+          "part": "adjective",
+          "minStem": 1
+        },
+        {
+          "id": "ja-adjective-かった",
+          "type": "suffix",
+          "from": "かった",
+          "to": "い",
+          "part": "adjective",
+          "minStem": 1
+        }
+      ]
+    },
+    {
+      "languages": [
+        "ko"
+      ],
+      "normalization": [
+        "korean"
+      ],
+      "rules": [
+        {
+          "id": "ko-irregular-walk",
+          "type": "exact",
+          "from": "걸었어요",
+          "to": "걷다",
+          "part": "verb"
+        },
+        {
+          "id": "ko-irregular-go",
+          "type": "exact",
+          "from": "갔어요",
+          "to": "가다",
+          "part": "verb"
+        },
+        {
+          "id": "ko-do-polite",
+          "type": "exact",
+          "from": "했어요",
+          "to": "하다",
+          "part": "verb"
+        },
+        {
+          "id": "ko-verb-와줬어요",
+          "type": "suffix",
+          "from": "와줬어요",
+          "to": "와주다",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ko-verb-했어요",
+          "type": "suffix",
+          "from": "했어요",
+          "to": "하다",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ko-verb-았어요",
+          "type": "suffix",
+          "from": "았어요",
+          "to": "다",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ko-verb-었어요",
+          "type": "suffix",
+          "from": "었어요",
+          "to": "다",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ko-verb-습니다",
+          "type": "suffix",
+          "from": "습니다",
+          "to": "다",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ko-verb-어요",
+          "type": "suffix",
+          "from": "어요",
+          "to": "다",
+          "part": "verb",
+          "minStem": 1
+        },
+        {
+          "id": "ko-verb-아요",
+          "type": "suffix",
+          "from": "아요",
+          "to": "다",
+          "part": "verb",
+          "minStem": 1
+        }
+      ]
+    },
+    {
+      "languages": [
+        "zh"
+      ],
+      "normalization": [
+        "width",
+        "case",
+        "radicals"
+      ],
+      "unspaced": true
+    },
+    {
+      "languages": [
+        "yue"
+      ],
+      "normalization": [
+        "width",
+        "radicals"
+      ],
+      "unspaced": true
+    },
+    {
+      "languages": [
+        "und",
+        "mul",
+        "he",
+        "hi",
+        "kn"
+      ],
+      "normalization": []
+    },
+    {
+      "languages": [
+        "lo",
+        "km",
+        "th"
+      ],
+      "normalization": [],
+      "unspaced": true
+    },
+    {
+      "languages": [
+        "be",
+        "bg",
+        "br",
+        "cs",
+        "da",
+        "et",
+        "fi",
+        "gd",
+        "gv",
+        "haw",
+        "hu",
+        "lv",
+        "kk",
+        "kw",
+        "mn",
+        "mt",
+        "hy",
+        "nl",
+        "no",
+        "nb",
+        "nn",
+        "pl",
+        "pt",
+        "sv",
+        "tok",
+        "cy",
+        "eu",
+        "ga",
+        "sq",
+        "vi",
+        "yi"
+      ],
+      "normalization": [
+        "case"
+      ]
+    },
+    {
+      "languages": [
+        "ka"
+      ],
+      "normalization": []
+    },
+    {
+      "languages": [
+        "tr"
+      ],
+      "normalization": [
+        "turkishCase"
+      ]
+    },
+    {
+      "languages": [
+        "syr",
+        "aii",
+        "ar",
+        "ar-eg",
+        "arz",
+        "fa"
+      ],
+      "normalization": [
+        "semiticMarks"
+      ]
+    },
+    {
+      "languages": [
+        "de"
+      ],
+      "normalization": [
+        "case",
+        "german"
+      ]
+    },
+    {
+      "languages": [
+        "el",
+        "grc"
+      ],
+      "normalization": [
+        "case",
+        "marks",
+        "greek"
+      ]
+    },
+    {
+      "languages": [
+        "eo"
+      ],
+      "normalization": [
+        "case"
+      ],
+      "rules": [
+        {
+          "id": "eo-noun-ojn",
+          "type": "suffix",
+          "from": "ojn",
+          "to": "o",
+          "part": "noun",
+          "minStem": 2
+        },
+        {
+          "id": "eo-noun-oj",
+          "type": "suffix",
+          "from": "oj",
+          "to": "o",
+          "part": "noun",
+          "minStem": 2
+        },
+        {
+          "id": "eo-noun-on",
+          "type": "suffix",
+          "from": "on",
+          "to": "o",
+          "part": "noun",
+          "minStem": 2
+        },
+        {
+          "id": "eo-adjective-ajn",
+          "type": "suffix",
+          "from": "ajn",
+          "to": "a",
+          "part": "adjective",
+          "minStem": 2
+        },
+        {
+          "id": "eo-adjective-aj",
+          "type": "suffix",
+          "from": "aj",
+          "to": "a",
+          "part": "adjective",
+          "minStem": 2
+        },
+        {
+          "id": "eo-adjective-an",
+          "type": "suffix",
+          "from": "an",
+          "to": "a",
+          "part": "adjective",
+          "minStem": 2
+        }
+      ]
+    },
+    {
+      "languages": [
+        "es"
+      ],
+      "normalization": [
+        "case"
+      ],
+      "rules": [
+        {
+          "id": "es-verb-ábamos",
+          "type": "suffix",
+          "from": "ábamos",
+          "to": "ar",
+          "part": "verb",
+          "minStem": 2
+        },
+        {
+          "id": "es-verb-íamos",
+          "type": "suffix",
+          "from": "íamos",
+          "to": "er",
+          "part": "verb",
+          "minStem": 2
+        },
+        {
+          "id": "es-verb-aban",
+          "type": "suffix",
+          "from": "aban",
+          "to": "ar",
+          "part": "verb",
+          "minStem": 2
+        },
+        {
+          "id": "es-ir-íamos",
+          "type": "suffix",
+          "from": "íamos",
+          "to": "ir",
+          "part": "verb",
+          "minStem": 2
+        }
+      ]
+    },
+    {
+      "languages": [
+        "fr"
+      ],
+      "normalization": [
+        "case",
+        "apostrophe"
+      ],
+      "rules": [
+        {
+          "id": "fr-verb-ions",
+          "type": "suffix",
+          "from": "ions",
+          "to": "er",
+          "part": "verb",
+          "minStem": 2
+        },
+        {
+          "id": "fr-verb-iez",
+          "type": "suffix",
+          "from": "iez",
+          "to": "er",
+          "part": "verb",
+          "minStem": 2
+        },
+        {
+          "id": "fr-verb-aient",
+          "type": "suffix",
+          "from": "aient",
+          "to": "er",
+          "part": "verb",
+          "minStem": 2
+        },
+        {
+          "id": "fr-noun-s",
+          "type": "suffix",
+          "from": "s",
+          "to": "",
+          "part": "noun",
+          "minStem": 2
+        }
+      ]
+    },
+    {
+      "languages": [
+        "id",
+        "ro",
+        "sga",
+        "sh",
+        "tl"
+      ],
+      "normalization": [
+        "case",
+        "marks"
+      ]
+    },
+    {
+      "languages": [
+        "it"
+      ],
+      "normalization": [
+        "case",
+        "marks",
+        "apostrophe"
+      ]
+    },
+    {
+      "languages": [
+        "la"
+      ],
+      "normalization": [
+        "case",
+        "marks",
+        "latin"
+      ]
+    },
+    {
+      "languages": [
+        "ru"
+      ],
+      "normalization": [
+        "case",
+        "marks",
+        "russian"
+      ]
+    },
+    {
+      "languages": [
+        "uk"
+      ],
+      "normalization": [
+        "case",
+        "marks",
+        "apostrophe"
+      ],
+      "rules": [
+        {
+          "id": "uk-noun-ами",
+          "type": "suffix",
+          "from": "ами",
+          "to": "",
+          "part": "noun",
+          "minStem": 2
+        },
+        {
+          "id": "uk-noun-ями",
+          "type": "suffix",
+          "from": "ями",
+          "to": "я",
+          "part": "noun",
+          "minStem": 2
+        }
+      ]
+    }
+  ]
+}

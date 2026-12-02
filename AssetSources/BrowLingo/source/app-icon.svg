@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>BrowLingo open book and lookup mark</title>
+  <rect width="1024" height="1024" fill="#123A41"/>
+  <path d="M512 365C420 304 310 286 188 326V692C305 652 413 673 512 738C611 673 719 652 836 692V326C714 286 604 304 512 365Z" fill="#FFF3D7"/>
+  <path d="M512 376V693" stroke="#123A41" stroke-width="26" stroke-linecap="round"/>
+  <path d="M263 408Q354 382 435 430M263 484Q354 458 435 506M263 560Q354 534 435 582" fill="none" stroke="#678982" stroke-width="25" stroke-linecap="round"/>
+  <path d="M706 520L815 629" stroke="#FFF3D7" stroke-width="100" stroke-linecap="round"/>
+  <path d="M706 520L815 629" stroke="#123A41" stroke-width="63" stroke-linecap="round"/>
+  <circle cx="671" cy="472" r="102" fill="#123A41"/>
+  <circle cx="671" cy="472" r="66" fill="#FFBA69"/>
+</svg>

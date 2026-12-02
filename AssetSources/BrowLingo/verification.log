@@ -1,0 +1,47 @@
+BrowLingo synthetic assets verification — 2026-12-02 UTC
+
+$ python3 verify.py --tessdata <models> --epubcheck <jar>
+SHA-256: 13 generated files matched
+Icon: geometric SVG and opaque 1024×1024 RGB PNG
+Dictionary: 3 entries and 3 matching lookup cases
+EPUB: ZIP and XML valid, navigation and image resolve, standalone PNG matches embedded bytes
+Validating using EPUB version 3.3 rules.
+No errors or warnings detected.
+Messages: 0 fatals / 0 errors / 0 warnings / 0 infos
+
+EPUBCheck completed
+OCR layout: comic-vertical, 2 lines and 11 tight glyph boxes
+OCR layout: comic-horizontal, 2 lines and 13 tight glyph boxes
+Japanese OCR: comic-vertical speech region: 坂で雲を待つ / 影が来たよ
+Japanese OCR: comic-horizontal speech region: 花びらが回る。 / 風の入口だ。
+PDF: single raster page, empty text extraction, English OCR matches both original sentences
+  A square of sunlight crossed the shelf.
+  By noon it reached the blue paper boat.
+Video: H.264/yuv420p 640×360, 144 frames at 24 fps
+Subtitles: SRT and WebVTT parsed by FFprobe, color verified in every decoded frame
+
+$ python3 generate.py --output <fresh-directory>
+
+** (inkscape:1213): WARNING **: 16:43:43.647: Failed to wrap object of type 'PangoFT2FontMap'. Hint: this error is commonly caused by failing to call a library init() function.
+
+** (inkscape:1213): WARNING **: 16:43:44.051: Failed to wrap object of type 'GtkRecentManager'. Hint: this error is commonly caused by failing to call a library init() function.
+$ python3 verify.py --output <fresh-directory>
+SHA-256: 13 generated files matched
+Icon: geometric SVG and opaque 1024×1024 RGB PNG
+Dictionary: 3 entries and 3 matching lookup cases
+EPUB: ZIP and XML valid, navigation and image resolve, standalone PNG matches embedded bytes
+OCR layout: comic-vertical, 2 lines and 11 tight glyph boxes
+OCR layout: comic-horizontal, 2 lines and 13 tight glyph boxes
+PDF: single raster page, empty text extraction, English OCR matches both original sentences
+  A square of sunlight crossed the shelf.
+  By noon it reached the blue paper boat.
+Video: H.264/yuv420p 640×360, 144 frames at 24 fps
+Subtitles: SRT and WebVTT parsed by FFprobe, color verified in every decoded frame
+$ diff -qr generated <fresh-directory>
+Byte-for-byte match between the delivered outputs and independent rebuild.
+
+Source SHA-256 (editable icon, design and scripts)
+fecf1e5803587db5df0fa4df1d0bd187008f97ce9bb0b7fd1254b41a43cb2e82  source/app-icon.svg
+fb96ee72f6abc19dd0b2d8380b07959829bd8133a37c3030d061d05768783b02  source/fixture-design.json
+e13257daefec5941926863c21a6540e52c203c9d3ad16182edc0ba3ac6659279  generate.py
+91b89b4b1ea38523b29943ee0698b1d7e2f198fb5d7c603dddf3dee9e1dd259d  verify.py

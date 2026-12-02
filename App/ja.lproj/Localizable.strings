@@ -20,6 +20,8 @@
 "Dictionary Assignments" = "使用する辞書";
 "Inflected lookup" = "活用形の検索";
 "Exact matches only" = "完全一致のみ";
+"Exact lookup is available while this language’s rules are missing." = "この言語の規則をダウンロードするまでは、完全一致検索が使えます。";
+"Download language rules" = "言語規則をダウンロード";
 "%@ (pack missing)" = "%@（パック未インストール）";
 "Web search" = "ウェブ検索";
 "Search engine" = "検索エンジン";

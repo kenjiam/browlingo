@@ -1,27 +1,56 @@
+import BrowLingoCore
 import CryptoKit
 import Foundation
 
 struct LanguagePackRelease: Codable, Equatable, Sendable {
+    static let family = "browlingo-independent"
+    static let byteLimit = 131_072
+    static let supportedCodes = ["en", "ja", "ko"]
+
     let language: InflectionLanguage
-    let version: Int
+    let schema: Int
+    let revision: Int
     let size: Int
     let sha256: String
 
-    var filename: String { "\(language.rawValue)-v\(version).json" }
+    var filename: String { "\(language.rawValue)-r\(revision)-\(sha256).json" }
+
+    private struct Identity: Decodable {
+        let family: String
+        let language: InflectionLanguage
+        let version: Int
+        let revision: Int
+    }
 
     func validate() throws {
-        guard (1...InflectionPack.versionLimit).contains(version), (1...InflectionPack.byteLimit).contains(size),
-              sha256.utf8.count == 64, sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+        guard Self.supportedCodes.contains(language.rawValue), schema == 1,
+              (1...1_000_000).contains(revision), (1...Self.byteLimit).contains(size),
+              sha256.utf8.count == 64,
+              sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
             throw LanguagePackError.invalidData
         }
     }
 
-    func checkedPack(_ data: Data) throws -> InflectionPack {
+    func checkedPack(_ data: Data) throws -> InstalledLanguageRules {
         try validate()
         guard data.count == size, Self.digest(data) == sha256 else { throw LanguagePackError.invalidData }
-        let pack = try InflectionPack(data: data)
-        guard pack.language == language, pack.version == version else { throw LanguagePackError.invalidData }
-        return pack
+        let object = try PackJSON.object(data, limit: Self.byteLimit)
+        try PackJSON.keys(object, required: ["family", "language", "version", "revision", "origin", "profiles"])
+        guard let profiles = object["profiles"] as? [[String: Any]], profiles.count == 1,
+              let profile = profiles.first else { throw LanguagePackError.invalidData }
+        try PackJSON.keys(profile, required: ["languages", "normalization"],
+                          optional: ["unspaced", "rules", "negativePrefixes", "particles", "phraseHead"])
+        if let rules = profile["rules"] as? [[String: Any]] {
+            for rule in rules {
+                try PackJSON.keys(rule, required: ["id", "type", "from", "to"],
+                                  optional: ["part", "minStem", "undouble", "chain"])
+            }
+        }
+        let identity = try JSONDecoder().decode(Identity.self, from: data)
+        guard identity.family == Self.family, identity.language == language,
+              identity.version == schema, identity.revision == revision else { throw LanguagePackError.invalidData }
+        let rules = try LanguageRules(data: data, onlyLanguage: language.rawValue)
+        return InstalledLanguageRules(release: self, rules: rules)
     }
 
     static func digest(_ bytes: Data) -> String {
@@ -29,21 +58,30 @@ struct LanguagePackRelease: Codable, Equatable, Sendable {
     }
 }
 
+struct InstalledLanguageRules: Sendable {
+    let release: LanguagePackRelease
+    let rules: LanguageRules
+}
+
 struct LanguagePackCatalog: Codable, Sendable {
     static let byteLimit = 8_192
+    let family: String
     let format: Int
     let packs: [LanguagePackRelease]
 
     static func read(_ bytes: Data) throws -> Self {
         let object = try PackJSON.object(bytes, limit: byteLimit)
-        try PackJSON.keys(object, required: ["format", "packs"])
+        try PackJSON.keys(object, required: ["family", "format", "packs"])
         guard let rows = object["packs"] as? [[String: Any]],
-              (1...32).contains(rows.count) else { throw LanguagePackError.invalidData }
-        for row in rows { try PackJSON.keys(row, required: ["language", "version", "size", "sha256"]) }
-        let catalog = try JSONDecoder().decode(Self.self, from: bytes)
-        guard catalog.format == 1, Set(catalog.packs.map(\.language)).count == catalog.packs.count else {
+              (1...LanguagePackRelease.supportedCodes.count).contains(rows.count) else {
             throw LanguagePackError.invalidData
         }
+        for row in rows {
+            try PackJSON.keys(row, required: ["language", "schema", "revision", "size", "sha256"])
+        }
+        let catalog = try JSONDecoder().decode(Self.self, from: bytes)
+        guard catalog.family == LanguagePackRelease.family, catalog.format == 1,
+              Set(catalog.packs.map(\.language)).count == catalog.packs.count else { throw LanguagePackError.invalidData }
         for release in catalog.packs { try release.validate() }
         return catalog
     }
@@ -64,7 +102,7 @@ struct GitHubLanguagePackTransport: LanguagePackTransport {
     func fetch(_ url: URL, limit: Int) async throws -> Data {
         guard url.scheme == "https", url.host == "raw.githubusercontent.com", url.port == nil,
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
-              url.path.hasPrefix("/kenjiam/browlingo/main/LanguagePacks/") else { throw LanguagePackError.invalidData }
+              url.path.hasPrefix("/kenjiam/browlingo/main/IndependentLanguagePacks/") else { throw LanguagePackError.invalidData }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 20
         configuration.timeoutIntervalForResource = 30
@@ -89,11 +127,31 @@ struct GitHubLanguagePackTransport: LanguagePackTransport {
 
 actor LanguagePackStore {
     static let production = LanguagePackStore(directory: URL.applicationSupportDirectory.appending(path: "Browlingo"))
-    private static let origin = URL(string: "https://raw.githubusercontent.com/kenjiam/browlingo/main/LanguagePacks/")!
+    private static let origin = URL(string: "https://raw.githubusercontent.com/kenjiam/browlingo/main/IndependentLanguagePacks/")!
 
-    private struct Installed: Codable {
+    private struct Stored: Codable {
+        let family: String
         let release: LanguagePackRelease
-        let data: Data
+        // Keep the accepted release even after a user removes its bytes or the payload is corrupt.
+        let payload: String?
+
+        init(release: LanguagePackRelease, data: Data?) {
+            family = LanguagePackRelease.family
+            self.release = release
+            payload = data?.base64EncodedString()
+        }
+
+        init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            family = try values.decode(String.self, forKey: .family)
+            release = try values.decode(LanguagePackRelease.self, forKey: .release)
+            payload = try? values.decodeIfPresent(String.self, forKey: .payload)
+        }
+
+        var installed: InstalledLanguageRules? {
+            guard let payload, let data = Data(base64Encoded: payload) else { return nil }
+            return try? release.checkedPack(data)
+        }
     }
 
     private let directory: URL
@@ -101,17 +159,15 @@ actor LanguagePackStore {
     private var busy = Set<InflectionLanguage>()
 
     init(directory: URL, transport: any LanguagePackTransport = GitHubLanguagePackTransport()) {
-        self.directory = directory.appending(path: "InstalledLanguagePacks", directoryHint: .isDirectory)
+        self.directory = directory.appending(path: "IndependentLanguagePacks", directoryHint: .isDirectory)
         self.transport = transport
     }
 
-    func installed() -> [InflectionLanguage: InflectionPack] {
-        var packs: [InflectionLanguage: InflectionPack] = [:]
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        for name in names.sorted().prefix(32) where name.hasSuffix(".json") {
-            guard let language = InflectionLanguage(rawValue: String(name.dropLast(5))) else { continue }
-            if let stored = try? read(language), let pack = try? stored.release.checkedPack(stored.data) {
-                packs[language] = pack
+    func installed() -> [InflectionLanguage: InstalledLanguageRules] {
+        var packs: [InflectionLanguage: InstalledLanguageRules] = [:]
+        for language in LanguagePackRelease.supportedCodes.compactMap(InflectionLanguage.init(rawValue:)) {
+            if let stored = try? read(language), let installed = stored.installed {
+                packs[language] = installed
             }
         }
         return packs
@@ -125,43 +181,57 @@ actor LanguagePackStore {
     func install(_ language: InflectionLanguage) async throws {
         guard busy.insert(language).inserted else { throw LanguagePackError.alreadyRunning }
         defer { busy.remove(language) }
+        let previous = try read(language)
         let manifest = try await catalog()
         guard let release = manifest.packs.first(where: { $0.language == language }) else { throw LanguagePackError.unavailable }
-        if let previous = try? read(language), (try? previous.release.checkedPack(previous.data)) != nil {
-            guard release.version >= previous.release.version else { throw LanguagePackError.changedRelease }
-            if release.version == previous.release.version {
+        if let previous {
+            guard release.revision >= previous.release.revision else { throw LanguagePackError.changedRelease }
+            if release.revision == previous.release.revision {
                 guard release == previous.release else { throw LanguagePackError.changedRelease }
-                return
+                if previous.installed != nil { return }
             }
-        } else if installed().count >= 32 {
-            throw LanguagePackError.invalidData
         }
         let bytes = try await transport.fetch(Self.origin.appending(path: release.filename), limit: release.size)
         _ = try release.checkedPack(bytes)
         try Task.checkCancellation()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let encoded = try JSONEncoder().encode(Installed(release: release, data: bytes))
-        try encoded.write(to: file(for: language), options: .atomic)
+        try write(Stored(release: release, data: bytes))
     }
 
     func remove(_ language: InflectionLanguage) throws {
         guard !busy.contains(language) else { throw LanguagePackError.alreadyRunning }
-        let url = file(for: language)
-        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        if let previous = try read(language) {
+            try write(Stored(release: previous.release, data: nil))
+        }
     }
 
     private func file(for language: InflectionLanguage) -> URL {
         directory.appending(path: "\(language.rawValue).json")
     }
 
-    private func read(_ language: InflectionLanguage) throws -> Installed {
-        let file = try FileHandle(forReadingFrom: file(for: language))
+    private func read(_ language: InflectionLanguage) throws -> Stored? {
+        let file: FileHandle
+        do { file = try FileHandle(forReadingFrom: self.file(for: language)) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return nil
+        }
+        catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) {
+            return nil
+        }
         defer { try? file.close() }
-        let max = 2 * InflectionPack.byteLimit
+        let max = 2 * LanguagePackRelease.byteLimit
         guard let bytes = try file.read(upToCount: max + 1), bytes.count <= max else { throw LanguagePackError.invalidData }
-        let previous = try JSONDecoder().decode(Installed.self, from: bytes)
-        guard previous.release.language == language else { throw LanguagePackError.invalidData }
-        return previous
+        let stored = try JSONDecoder().decode(Stored.self, from: bytes)
+        guard stored.family == LanguagePackRelease.family, stored.release.language == language else {
+            throw LanguagePackError.invalidData
+        }
+        try stored.release.validate()
+        return stored
+    }
+
+    private func write(_ stored: Stored) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let encoded = try JSONEncoder().encode(stored)
+        try encoded.write(to: file(for: stored.release.language), options: .atomic)
     }
 }
 

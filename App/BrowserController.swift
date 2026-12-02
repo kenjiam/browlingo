@@ -1,3 +1,4 @@
+import BrowLingoCore
 import Foundation
 import Observation
 import UIKit
@@ -30,14 +31,16 @@ struct LookupRequest: Sendable {
     let japanese: JapaneseTapContext?
     let anchor: LookupAnchor?
     let sourceWord: String?
+    let dictionaryInput: DictionaryInput?
 
     init(candidates: [String], upperHalf: Bool, japanese: JapaneseTapContext?,
-         anchor: LookupAnchor? = nil, sourceWord: String? = nil) {
+         anchor: LookupAnchor? = nil, sourceWord: String? = nil, dictionaryInput: DictionaryInput? = nil) {
         self.candidates = candidates
         self.upperHalf = upperHalf
         self.japanese = japanese
         self.anchor = anchor
         self.sourceWord = sourceWord
+        self.dictionaryInput = dictionaryInput
     }
 }
 
@@ -120,6 +123,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private let publication: PublicationSchemeHandler?
+    private let dictionaryDocumentID = UUID().uuidString
     private let world = WKContentWorld.world(name: "BrowlingoReading")
     private let readingSource: String
     private let pageToolsWorld = WKContentWorld.world(name: "BrowlingoPageTools")
@@ -546,9 +550,33 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
             let anchor = (payload["anchor"] as? [Double]).flatMap {
                 LookupAnchor($0, viewportRevision: viewportRevision)
             }
+            let input: DictionaryInput?
+            if let context = payload["dictionaryContext"] as? [String: Any],
+               let text = context["text"] as? String, text.utf16.count <= 1_024,
+               let unit = context["unit"] as? String, unit.utf8.count <= 24,
+               let offset = context["offset"] as? Int, let start = context["start"] as? Int {
+                let kind: DocumentKind = publication.map { $0.containsOCRText ? .imageOCR : .epub } ?? .web
+                input = DictionaryInput.tap(in: text, at: offset, kind: kind, documentID: dictionaryDocumentID,
+                                            revision: UInt64(revision), unitID: unit, sourceOffset: start)
+            } else {
+                input = nil
+            }
             onLookup?(LookupRequest(candidates: nearby.isEmpty ? candidates : nearby, upperHalf: upper,
-                                    japanese: japanese, anchor: anchor, sourceWord: nearby.last ?? candidates.first))
+                                    japanese: japanese, anchor: anchor, sourceWord: nearby.last ?? candidates.first,
+                                    dictionaryInput: input))
         }
+    }
+
+    func updateDictionarySelection(_ selection: DictionarySelection?) {
+        let source = selection?.input.source
+        let current = source?.documentID == dictionaryDocumentID && source?.revision == UInt64(revision)
+        let segments = current ? selection?.segments.map { [$0.location, NSMaxRange($0)] } ?? [] : []
+        webView.callAsyncJavaScript(
+            "globalThis.browlingoShowDictionarySelection?.(unit, revision, segments, visible);",
+            arguments: ["unit": current ? source?.unitID ?? "" : "", "revision": revision,
+                        "segments": segments, "visible": current ? selection?.text ?? "" : ""],
+            in: nil, in: world, completionHandler: nil
+        )
     }
 
     func goBack() { webView.goBack() }

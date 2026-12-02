@@ -7,9 +7,11 @@ import WebKit
 final class PublicationSchemeHandler: NSObject, WKURLSchemeHandler {
     private let assets: [String: PublicationAsset]
     private let pages: Set<String>
+    let containsOCRText: Bool
 
     init(_ book: LocalPublication) {
         assets = book.assets
+        containsOCRText = book.containsOCRText
         pages = Set(book.pages)
     }
 
@@ -351,6 +353,9 @@ private struct LocalPublicationView: View {
             guard let current else { return }
             updatePosition(current.url)
             positionChanged(page)
+        }
+        .onChange(of: isActive ? library.popup?.selection : nil) { _, selection in
+            browser.updateDictionarySelection(selection)
         }
         .onChange(of: browser.viewportRevision) { _, _ in
             // A scroll, zoom, or the deck editor's keyboard can invalidate the WebView rectangle.

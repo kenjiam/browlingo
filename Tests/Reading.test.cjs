@@ -24,6 +24,8 @@ function reader() {
   let currentOffset = 0;
   const messages = [];
   const activations = [];
+  const highlights = new Map();
+  let mutationObserver;
 
   class Element {
     constructor(selector = "") { this.selector = selector; }
@@ -50,8 +52,8 @@ function reader() {
     createRange() {
       let start;
       return {
-        setStart(_node, index) { start = index; },
-        setEnd() {},
+        setStart(_node, index) { start = index; this.start = index; },
+        setEnd(_node, index) { this.end = index; },
         getClientRects() { return [{ left: start * 10, right: (start + 1) * 10, top: 0, bottom: 20 }]; },
       };
     },
@@ -71,6 +73,12 @@ function reader() {
   };
   const context = vm.createContext({
     window, document, Element, MouseEvent, Node: { TEXT_NODE: 3 }, CSSStyleSheet: Stylesheet,
+    CSS: { highlights }, Highlight: class { constructor(...ranges) { this.ranges = ranges; } },
+    MutationObserver: class {
+      constructor(callback) { this.callback = callback; }
+      observe() { mutationObserver = this; }
+      disconnect() { if (mutationObserver === this) mutationObserver = undefined; }
+    },
     performance: { now: () => clock },
     setTimeout(callback, delay) {
       const id = ++timerID;
@@ -81,7 +89,7 @@ function reader() {
   });
   vm.runInContext(source, context);
   function dispatch(type, target, text, offset, props = {}) {
-    currentText = { nodeType: 3, data: text, target };
+    currentText = { nodeType: 3, data: text, target, isConnected: true };
     currentOffset = offset;
     const pointer = type.startsWith("pointer");
     const event = {
@@ -120,6 +128,11 @@ function reader() {
     setHitTest: callback => { hitTest = callback; },
     followDoubleTap: context.browlingoFollowDoubleTap, lookUpPublicationTap: context.browlingoLookUpPublicationTap,
     setMode: context.browlingoSetReading,
+    showDictionarySelection: context.browlingoShowDictionarySelection,
+    replaceCurrentText: text => {
+      currentText.data = text;
+      mutationObserver?.callback();
+    }, highlights,
   };
 }
 
@@ -152,6 +165,30 @@ test("Latin context is taken from the tapped occurrence and includes the glyph a
   assert.deepEqual(browser.messages.at(-1).anchor, [index * 10 / 500, 0, (index + 1) * 10 / 500, 20 / 500]);
   browser.click(null, "world’s", 5);
   assert.deepEqual(browser.messages.at(-1).candidates, ["world’s"]);
+});
+
+test("Dictionary ranges paint only the captured occurrence in the current text node", () => {
+  const browser = reader();
+  browser.setMode(true, 1);
+  const text = "\u{1F331} harbor harbor";
+  const start = text.lastIndexOf("harbor");
+  browser.click(null, text, start + 2);
+  const input = browser.messages.at(-1).dictionaryContext;
+  assert.deepEqual(input, { unit: "1", text, start: 0, offset: start + 2 });
+  const paint = (unit, revision, from, to) =>
+    browser.showDictionarySelection(unit, revision, [[from, to]], "harbor");
+  paint(input.unit, 1, start, start + 6);
+  assert.deepEqual(Array.from(browser.highlights.values())[0].ranges.map(range => [range.start, range.end]),
+    [[start, start + 6]]);
+  paint("older", 1, 3, 9);
+  assert.equal(browser.highlights.size, 1);
+  browser.replaceCurrentText(text.replace("harbor", "cedar!"));
+  assert.equal(browser.highlights.size, 0);
+  paint(input.unit, 1, start, start + 6);
+  assert.equal(browser.highlights.size, 0);
+  browser.setMode(true, 2);
+  paint(input.unit, 1, start, start + 6);
+  assert.equal(browser.highlights.size, 0);
 });
 
 test("Japanese link taps keep the native double-tap and cancellation behavior", () => {

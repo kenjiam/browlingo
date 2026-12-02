@@ -11,7 +11,7 @@ struct LanguagePacksView: View {
                     row(language)
                 }
             } footer: {
-                Text("Installed packs supply offline inflection rules and are shared on this device. Choose a pack for each profile in Settings.")
+                Text("Download rules for the languages you use. In each profile, choose a language to enable inflected lookup offline.")
             }
         }
         .navigationTitle("Language packs")
@@ -30,7 +30,7 @@ struct LanguagePacksView: View {
         return VStack(alignment: .leading, spacing: 10) {
             Text(language.title).font(.headline)
             if let pack {
-                Text("Version \(pack.version) · Available offline")
+                Text("Version \(pack.release.revision) · Available offline")
                     .font(.subheadline).foregroundStyle(.secondary)
                     .accessibilityIdentifier("pack.status.\(language.rawValue)")
             } else {
