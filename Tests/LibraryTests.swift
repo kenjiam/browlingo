@@ -261,12 +261,40 @@ final class LibraryTests: XCTestCase {
                 XCTFail("A declared English dictionary cannot be reassigned.")
             } catch ProfileError.dictionaryUnavailable {}
 
-            for (form, lemma) in [("went", "go"), ("gone", "go"), ("walked", "walk"), ("WALKING", "walk"),
+            for (form, lemma) in [("went", "go"), ("gone", "go"), ("became", "become"), ("walked", "walk"), ("WALKING", "walk"),
                                   ("studied", "study"), ("running", "run"), ("children", "child"),
                                   ("mice", "mouse"), ("boxes", "box")] {
                 let result = try await library.lookup([form], pack: pack)
                 XCTAssertEqual(result.first?.term, lemma, form)
             }
+            let became = try await library.lookup(["became"], pack: pack)
+            XCTAssertEqual(became.map(\.term), ["become"])
+            XCTAssertTrue(became.first?.text.contains("Example: The wet paper") == true)
+            for surface in ["world’s", "world's"] {
+                let lookup = try await library.lookup([surface], pack: pack)
+                XCTAssertEqual(lookup.map(\.term), ["world"])
+            }
+            let exactPossessive = try await library.lookup(["owner’s"], pack: pack)
+            XCTAssertEqual(exactPossessive.map(\.term), ["owner's"])
+            let withoutPack = try await library.lookup(["owner’s"])
+            XCTAssertEqual(withoutPack.map(\.term), ["owner's"])
+            let noPossessiveFallback = try await library.lookup(["world’s"])
+            XCTAssertTrue(noPossessiveFallback.isEmpty)
+            for form in ["made", "it's"] {
+                let invalid = try await library.lookup([form], pack: pack)
+                XCTAssertTrue(invalid.isEmpty, form)
+            }
+            let phrase = try await library.lookup(["looked after", "after"], pack: pack)
+            XCTAssertEqual(phrase.map(\.term), ["look after"])
+            let exactPhrase = try await library.lookup(["look after", "after"])
+            XCTAssertEqual(exactPhrase.map(\.term), ["look after"])
+            let single = try await library.lookup(["moved after", "after"], pack: pack)
+            XCTAssertEqual(single.map(\.term), ["after"])
+            let head = try await library.lookup(["multipage", "after"])
+            let tail = try await library.lookup(["multipage", "after"], offset: head.count)
+            XCTAssertEqual(head.count, 8)
+            XCTAssertEqual(tail.map(\.text), ["Fixture sense 8.", "Fixture sense 9."])
+
             let unrelatedClass = try await library.lookup(["wishing"], pack: pack)
             XCTAssertTrue(unrelatedClass.isEmpty)
             let exact = try await library.lookup(["wished"], pack: pack)
@@ -289,6 +317,14 @@ final class LibraryTests: XCTestCase {
             let assigned = try await separate.lookup(["食べなかった"], pack: wrongPack)
             XCTAssertEqual(assigned.map(\.term), ["食べる"])
         }
+    }
+
+    func testLatinTapCandidatesContainTheHitAndStopAtPunctuationAndLineBreaks() {
+        let text = "after. Look after\nnext"
+        XCTAssertEqual(LatinTapContext(text: text, offset: 2).candidates(), ["after"])
+        XCTAssertEqual(LatinTapContext(text: text, offset: 14).candidates(), ["Look after", "after"])
+        XCTAssertEqual(LatinTapContext(text: "world’s", offset: 5).candidates(), ["world’s"])
+        XCTAssertTrue(LatinTapContext(text: "after. next", offset: 5).candidates().isEmpty)
     }
 
     func testPackSchemaRejectsUnknownOperationsMalformedAndUnboundedData() throws {

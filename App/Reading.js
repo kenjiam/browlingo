@@ -87,6 +87,20 @@
     return undefined;
   }
 
+  function lookupAnchor(rect) {
+    if (!rect) return undefined;
+    const viewport = window.visualViewport;
+    const width = viewport?.width ?? window.innerWidth;
+    const height = viewport?.height ?? window.innerHeight;
+    const x = viewport?.offsetLeft ?? 0;
+    const y = viewport?.offsetTop ?? 0;
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return undefined;
+    const clamp = value => Math.max(0, Math.min(1, value));
+    const anchor = [clamp((rect.left - x) / width), clamp((rect.top - y) / height),
+      clamp((rect.right - x) / width), clamp((rect.bottom - y) / height)];
+    return anchor[0] < anchor[2] && anchor[1] < anchor[3] ? anchor : undefined;
+  }
+
   function candidatesAt(event, target, link, pointBased) {
     if (pointBased) {
       const range = document.caretRangeFromPoint(event.clientX, event.clientY);
@@ -98,15 +112,23 @@
           if (index < 0 || index >= text.length) continue;
           hit.setStart(node, index);
           hit.setEnd(node, index + 1);
-          if (Array.from(hit.getClientRects()).some(rect =>
+          const glyph = Array.from(hit.getClientRects()).find(rect =>
             rect.left <= event.clientX && event.clientX <= rect.right &&
             rect.top <= event.clientY && event.clientY <= rect.bottom
-          )) {
-            const start = Math.max(0, index - 192);
-            const candidates = wordCandidates(text.slice(start, index + 96), index - start);
+          );
+          if (glyph) {
+            const start = Math.max(0, index - 160);
+            const segment = text.slice(start, index + 161);
+            const offset = index - start;
+            const candidates = wordCandidates(segment, offset);
             if (candidates.length) {
               const japanese = japaneseContext(text, index);
-              return japanese ? { candidates, japanese } : { candidates };
+              const lookup = { candidates };
+              const anchor = lookupAnchor(glyph);
+              if (anchor) lookup.anchor = anchor;
+              if (japanese) lookup.japanese = japanese;
+              else if (/^\p{Script=Latin}/u.test(candidates[0])) lookup.latin = { text: segment, offset };
+              return lookup;
             }
           }
         }

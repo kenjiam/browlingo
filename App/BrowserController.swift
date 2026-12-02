@@ -9,10 +9,34 @@ enum BrowserMode: String {
     case reading = "Reading Mode"
 }
 
+struct LookupAnchor: Sendable {
+    let left: Double
+    let top: Double
+    let right: Double
+    let bottom: Double
+
+    init?(_ edges: [Double]) {
+        guard edges.count == 4, edges.allSatisfy({ $0.isFinite && (0...1).contains($0) }),
+              edges[0] < edges[2], edges[1] < edges[3] else { return nil }
+        (left, top, right, bottom) = (edges[0], edges[1], edges[2], edges[3])
+    }
+}
+
 struct LookupRequest: Sendable {
     let candidates: [String]
     let upperHalf: Bool
     let japanese: JapaneseTapContext?
+    let anchor: LookupAnchor?
+    let sourceWord: String?
+
+    init(candidates: [String], upperHalf: Bool, japanese: JapaneseTapContext?,
+         anchor: LookupAnchor? = nil, sourceWord: String? = nil) {
+        self.candidates = candidates
+        self.upperHalf = upperHalf
+        self.japanese = japanese
+        self.anchor = anchor
+        self.sourceWord = sourceWord
+    }
 }
 
 @MainActor
@@ -509,7 +533,17 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
             } else {
                 japanese = nil
             }
-            onLookup?(LookupRequest(candidates: candidates, upperHalf: upper, japanese: japanese))
+            let latin = payload["latin"] as? [String: Any]
+            let nearby: [String]
+            if let text = latin?["text"] as? String, text.utf16.count <= 325, let offset = latin?["offset"] as? Int {
+                let contextual = LatinTapContext(text: text, offset: offset).candidates()
+                nearby = contextual.last == candidates.first ? contextual : []
+            } else {
+                nearby = []
+            }
+            let anchor = (payload["anchor"] as? [Double]).flatMap(LookupAnchor.init)
+            onLookup?(LookupRequest(candidates: nearby.isEmpty ? candidates : nearby, upperHalf: upper,
+                                    japanese: japanese, anchor: anchor, sourceWord: nearby.last ?? candidates.first))
         }
     }
 

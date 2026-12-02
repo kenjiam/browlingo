@@ -142,6 +142,18 @@ test("Japanese taps send the whole run and preserve the exact UTF-16 hit", () =>
   assert.deepEqual(browser.messages.at(-1).candidates, ["cedar"]);
 });
 
+test("Latin context is taken from the tapped occurrence and includes the glyph anchor", () => {
+  const browser = reader();
+  browser.setMode(true, 1);
+  const text = "after. looked after us";
+  const index = text.lastIndexOf("after") + 1;
+  browser.click(null, text, index);
+  assert.deepEqual(browser.messages.at(-1).latin, { text, offset: index });
+  assert.deepEqual(browser.messages.at(-1).anchor, [index * 10 / 500, 0, (index + 1) * 10 / 500, 20 / 500]);
+  browser.click(null, "world’s", 5);
+  assert.deepEqual(browser.messages.at(-1).candidates, ["world’s"]);
+});
+
 test("Japanese link taps keep the native double-tap and cancellation behavior", () => {
   const browser = reader();
   const anchor = browser.link("食べなかった");

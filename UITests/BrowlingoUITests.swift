@@ -203,6 +203,34 @@ final class BrowlingoUITests: XCTestCase {
         offline.webViews.staticTexts["children"].tap()
         XCTAssertTrue(popup.staticTexts["child"].waitForExistence(timeout: 5))
         XCTAssertTrue(text(in: popup, containing: "A young person in this fixture.").exists)
+        popup.buttons["lookup.close"].tap()
+
+        offline.webViews.staticTexts["became"].tap()
+        XCTAssertTrue(popup.staticTexts["become"].waitForExistence(timeout: 5))
+        XCTAssertTrue(popup.buttons["lookup.expand"].waitForExistence(timeout: 5))
+        popup.buttons["lookup.expand"].tap()
+        XCTAssertTrue(offline.navigationBars["Dictionary lookup"].waitForExistence(timeout: 5))
+        XCTAssertTrue(text(in: popup, containing: "Example: The wet paper becomes dry in sunlight.").exists)
+        popup.buttons["lookup.close"].tap()
+        XCTAssertTrue(offline.navigationBars["Dictionary lookup"].waitForNonExistence(timeout: 5))
+        popup.buttons["lookup.close"].tap()
+
+        offline.webViews.staticTexts["world’s"].tap()
+        XCTAssertTrue(popup.staticTexts["world"].waitForExistence(timeout: 5))
+        popup.buttons["lookup.close"].tap()
+
+        let phrase = offline.webViews.staticTexts["looked after"]
+        phrase.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.5)).tap()
+        XCTAssertTrue(popup.staticTexts["look after"].waitForExistence(timeout: 5))
+        popup.buttons["lookup.expand"].tap()
+        XCTAssertTrue(offline.navigationBars["Dictionary lookup"].waitForExistence(timeout: 5))
+        let harbor = text(in: popup, containing: "harbor")
+        XCTAssertTrue(harbor.waitForExistence(timeout: 5))
+        harbor.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).tap()
+        XCTAssertTrue(text(in: popup, containing: "A safe place for boats in this fixture.").waitForExistence(timeout: 5))
+        attach("reading-dictionary-details")
+        popup.buttons["lookup.back"].tap()
+        XCTAssertTrue(popup.staticTexts["look after"].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -1104,6 +1132,10 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     private func saveIndexDefinitions(_ definitions: [String], language: String = "ja", in app: XCUIApplication) {
         let popup = lookupCard(in: app)
+        if definitions.count > 1 {
+            popup.buttons["lookup.expand"].tap()
+            XCTAssertTrue(app.navigationBars["Dictionary lookup"].waitForExistence(timeout: 5))
+        }
         for definition in definitions {
             XCTAssertTrue(text(in: popup, containing: definition).waitForExistence(timeout: 6))
         }
@@ -1114,6 +1146,10 @@ final class BrowlingoUITests: XCTestCase {
             let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == %d", expected),
                                                   object: popup.buttons.matching(identifier: "Saved"))
             XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 5), .completed)
+        }
+        if definitions.count > 1 {
+            popup.buttons["lookup.close"].tap()
+            XCTAssertTrue(app.navigationBars["Dictionary lookup"].waitForNonExistence(timeout: 5))
         }
     }
 

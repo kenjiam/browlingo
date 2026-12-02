@@ -35,7 +35,7 @@ SHARDS = {
     },
     "study": {
         "testEnglishPackIsDeliberateAndWorksAfterOfflineRelaunch": (
-            "language-pack-management", "reading-english-deinflection",
+            "language-pack-management", "reading-english-deinflection", "reading-dictionary-details",
         ),
         "testProfilesPersistSearchSettingsAndDictionaryUse": (
             "settings-profile-switch-closed", "settings-profile-menu", "settings-inflected-lookup-menu",

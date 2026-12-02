@@ -114,3 +114,8 @@
 "Translated %lld text sections. Some content was skipped." = "%lld か所を翻訳しました。一部の内容は省略されました。";
 "Translated %lld text sections on this device." = "この端末で %lld か所を翻訳しました。";
 "Translated one text section on this device." = "この端末で1か所を翻訳しました。";
+"Show all definitions" = "すべての語義を表示";
+"Previous lookup" = "前の辞書結果";
+"Load more definitions" = "さらに語義を表示";
+"Looked up: %@" = "検索した語：%@";
+"No definition found." = "語義が見つかりませんでした。";

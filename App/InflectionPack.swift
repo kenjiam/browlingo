@@ -122,6 +122,7 @@ struct InflectionPack: Sendable {
         let word: String
         let wordClass: String
         let alternate: Bool
+        let wholeWord: Bool
     }
 
     private struct Payload: Decodable {
@@ -233,7 +234,8 @@ struct InflectionPack: Sendable {
                     let result = stem + rule.replacement
                     guard !result.isEmpty, result.count <= 32, result.utf8.count <= 128 else { continue }
                     if let tag = rule.wordClass, result != word {
-                        let lemma = Lemma(word: result, wordClass: tag, alternate: rule.alternate ?? false)
+                        let lemma = Lemma(word: result, wordClass: tag, alternate: rule.alternate ?? false,
+                                          wholeWord: rule.whole == true)
                         if seen.insert(lemma).inserted { results.append(lemma) }
                         if results.count >= 40 { return results }
                     }
@@ -274,5 +276,49 @@ struct JapaneseTapContext: Sendable {
             }
         }
         return spans
+    }
+}
+
+// Latin phrases are searched only within a short contiguous run around this exact UTF-16 hit.
+struct LatinTapContext: Sendable {
+    let text: String
+    let offset: Int
+
+    private static let words = try? NSRegularExpression(
+        pattern: #"(?<![\p{L}\p{N}\p{M}])[\p{Latin}][\p{Latin}\p{M}]*(?:['’][\p{Latin}][\p{Latin}\p{M}]*)*(?![\p{L}\p{N}\p{M}])"#
+    )
+
+    func candidates() -> [String] {
+        let source = text as NSString
+        guard offset >= 0, offset < source.length, let matcher = Self.words else { return [] }
+        let lower = max(0, offset - 160)
+        let upper = min(source.length, offset + 161)
+        let window = NSRange(location: lower, length: upper - lower)
+        let runs = matcher.matches(in: text, range: window).map(\.range)
+        guard let hit = runs.firstIndex(where: { NSLocationInRange(offset, $0) }) else { return [] }
+
+        func joined(_ left: Int, _ right: Int) -> Bool {
+            let edge = NSMaxRange(runs[left])
+            let gap = NSRange(location: edge, length: runs[right].location - edge)
+            return gap.length > 0 && source.substring(with: gap).unicodeScalars.allSatisfy(CharacterSet.whitespaces.contains)
+        }
+
+        var first = hit
+        var last = hit
+        while first > max(0, hit - 3), joined(first - 1, first) { first -= 1 }
+        while last < min(runs.count - 1, hit + 3), joined(last, last + 1) { last += 1 }
+        let word = source.substring(with: runs[hit])
+        guard word.utf8.count <= 128 else { return [] }
+        var candidates: [String] = []
+        for length in stride(from: min(4, last - first + 1), through: 1, by: -1) {
+            let start = max(first, hit - length + 1)
+            let end = min(hit, last - length + 1)
+            guard start <= end else { continue }
+            for index in start...end {
+                let phrase = runs[index..<(index + length)].map { source.substring(with: $0) }.joined(separator: " ")
+                if phrase.utf8.count <= 128 { candidates.append(phrase) }
+            }
+        }
+        return candidates
     }
 }

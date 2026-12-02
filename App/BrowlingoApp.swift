@@ -1,5 +1,6 @@
 import Observation
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 import WebKit
 
@@ -12,10 +13,13 @@ struct BrowlingoApp: App {
 }
 
 struct LookupPanel {
+    let id = UUID()
     let request: LookupRequest
     var definitions: [Definition]?
     var message: String?
     var savedDecks: [Int64: Set<Int64>] = [:]
+    var hasMoreDefinitions = false
+    var isLoadingMore = false
 }
 
 @MainActor
@@ -40,6 +44,8 @@ final class LibraryModel {
     let fixtureTranslation: Bool
     private(set) var learning: LearningOverview?
     private(set) var popup: LookupPanel?
+    private var lookupHistory: [LookupPanel] = []
+    var canGoBackInLookup: Bool { !lookupHistory.isEmpty }
     private(set) var importing = false
     private(set) var changingDeck = false
     private(set) var changingProfile = false
@@ -375,31 +381,84 @@ final class LibraryModel {
     }
 
     func lookup(_ request: LookupRequest?) {
+        lookupHistory.removeAll()
+        showLookup(request)
+    }
+
+    func lookUpDefinitionWord(in text: String, at offset: Int) {
+        guard var parent = popup, parent.definitions != nil, !changingProfile else { return }
+        let latin = LatinTapContext(text: text, offset: offset).candidates()
+        let request: LookupRequest
+        if !latin.isEmpty {
+            request = LookupRequest(candidates: latin, upperHalf: parent.request.upperHalf, japanese: nil,
+                                    anchor: parent.request.anchor, sourceWord: latin.last)
+        } else {
+            let words = MediaLexicon.words(in: text, limit: 12_000)
+            guard let index = words.firstIndex(where: { NSLocationInRange(offset, NSRange($0.range, in: text)) }) else { return }
+            let selected = MediaLexicon.lookupRequest(in: text, words: words, at: index)
+            request = LookupRequest(candidates: selected.candidates, upperHalf: parent.request.upperHalf,
+                                    japanese: selected.japanese, anchor: parent.request.anchor, sourceWord: words[index].term)
+        }
+        guard request.candidates != parent.request.candidates else { return }
+        if lookupHistory.count == 12 { lookupHistory.removeFirst() }
+        parent.isLoadingMore = false
+        lookupHistory.append(parent)
+        showLookup(request)
+    }
+
+    func goBackInLookup() {
+        guard let previous = lookupHistory.popLast() else { return }
         lookupTask?.cancel()
-        popup = nil
-        guard let request, !changingProfile, activeProfile != nil else { return }
-        popup = LookupPanel(request: request)
+        popup = previous
+    }
+
+    private func showLookup(_ request: LookupRequest?) {
+        lookupTask?.cancel()
+        guard let request, !changingProfile, activeProfile != nil else {
+            popup = nil
+            return
+        }
+        let pending = LookupPanel(request: request)
+        popup = pending
+        fetchDefinitions(for: pending, pageSize: 8, offset: 0)
+    }
+
+    func loadMoreDefinitions() {
+        guard let current = popup, let definitions = current.definitions, current.hasMoreDefinitions,
+              !current.isLoadingMore, !changingProfile else { return }
+        popup?.isLoadingMore = true
+        fetchDefinitions(for: current, pageSize: 24, offset: definitions.count)
+    }
+
+    private func fetchDefinitions(for panel: LookupPanel, pageSize: Int, offset: Int) {
         let storage = storage
         let pack = activeProfile?.inflectionLanguage.flatMap { installedPacks[$0] }
         lookupTask = Task {
             do {
-                let definitions = try await storage.lookup(request.candidates, japanese: request.japanese, pack: pack)
+                let matches = try await storage.lookup(panel.request.candidates, japanese: panel.request.japanese,
+                                                       pack: pack, limit: pageSize + 1, offset: offset)
+                let definitions = Array(matches.prefix(pageSize))
                 let savedDecks = try await storage.savedDecks(for: definitions)
-                guard !Task.isCancelled else { return }
-                popup?.savedDecks = savedDecks
-                popup?.definitions = definitions
-                if definitions.isEmpty {
+                guard !Task.isCancelled, popup?.id == panel.id else { return }
+                popup?.savedDecks.merge(savedDecks) { $0.union($1) }
+                let previous = popup?.definitions ?? []
+                popup?.definitions = previous + definitions
+                popup?.hasMoreDefinitions = matches.count > pageSize
+                popup?.isLoadingMore = false
+                if definitions.isEmpty, offset == 0 {
                     if dictionaries.isEmpty {
                         popup?.message = String(localized: "Add a dictionary in Settings → Import Dictionary…")
                     } else if !dictionaries.contains(where: \.enabled) {
                         popup?.message = String(localized: "Enable a dictionary for this profile in Settings → Dictionary Assignments.")
                     } else {
-                        popup?.message = "No definition found."
+                        popup?.message = String(localized: "No definition found.")
                     }
                 }
             } catch {
-                guard !Task.isCancelled else { return }
-                popup?.message = error.localizedDescription
+                guard !Task.isCancelled, popup?.id == panel.id else { return }
+                popup?.isLoadingMore = false
+                if offset == 0 { popup?.message = error.localizedDescription }
+                else { self.error = error.localizedDescription }
             }
         }
     }
@@ -417,6 +476,9 @@ final class LibraryModel {
             guard self.storage === storage else { return }
             if popup?.definitions?.contains(definition) == true {
                 popup?.savedDecks[definition.id, default: []].insert(deckID)
+            }
+            for index in lookupHistory.indices where lookupHistory[index].definitions?.contains(definition) == true {
+                lookupHistory[index].savedDecks[definition.id, default: []].insert(deckID)
             }
             await refreshLearning()
         } catch { self.error = error.localizedDescription }
@@ -655,32 +717,34 @@ private struct BrowserView: View {
                 PageWordHighlights(browser: browser, library: library,
                                    enabled: browser.mode == .reading && highlightsEnabled && !browser.isProtectedVideoPage,
                                    isActive: isActive && sheet == nil && !editingAddress) { marks in
-                    GeometryReader { geometry in
-                        WebContent(view: browser.webView)
-                            .overlay {
-                                if !marks.isEmpty {
-                                    PageHighlightOverlay(marks: marks)
+                    WebContent(view: browser.webView)
+                        .overlay {
+                            if !marks.isEmpty {
+                                PageHighlightOverlay(marks: marks)
+                            }
+                        }
+                        .overlay {
+                            if !browser.hasOpenedPage {
+                                ContentUnavailableView("Open a website", systemImage: "safari",
+                                                       description: Text("Enter an address or search to start reading."))
+                            }
+                        }
+                        .overlay {
+                            if isActive, !browser.isProtectedVideoPage, sheet == nil, let popup = library.popup {
+                                LookupPlacement(anchor: popup.request.anchor, upperHalf: popup.request.upperHalf,
+                                                insets: browser.webView.scrollView.adjustedContentInset) {
+                                    DictionaryPopupView(popup: popup, library: library, close: browser.resetReading, compact: true)
                                 }
                             }
-                            .overlay {
-                                if !browser.hasOpenedPage {
-                                    ContentUnavailableView("Open a website", systemImage: "safari",
-                                                           description: Text("Enter an address or search to start reading."))
-                                }
-                            }
-                            .overlay(alignment: library.popup?.request.upperHalf == false ? .top : .bottom) {
-                                if isActive, !browser.isProtectedVideoPage, sheet == nil, let popup = library.popup {
-                                    DictionaryPopupView(popup: popup, library: library, close: browser.resetReading)
-                                        .frame(maxHeight: min(255, max(0, geometry.size.height * 0.5 - 20)))
-                                        .padding(10)
-                                }
-                            }
-                    }
+                        }
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
             .onAppear(perform: updateAddress)
             .onChange(of: browser.currentURL) { _, _ in updateAddress() }
+            .onChange(of: browser.viewportRevision) { _, _ in
+                if library.popup?.request.anchor != nil, sheet == nil { library.lookup(nil) }
+            }
         }
         .onChange(of: library.activeProfile?.id) { _, _ in
             highlightsEnabled = false
@@ -1023,6 +1087,43 @@ private struct BrowserView: View {
 
 @MainActor
 struct DictionaryPopupView: View {
+    let popup: LookupPanel
+    let library: LibraryModel
+    let close: () -> Void
+    let compact: Bool
+    @State private var showingDetails = false
+
+    init(popup: LookupPanel, library: LibraryModel, close: @escaping () -> Void, compact: Bool = false) {
+        self.popup = popup
+        self.library = library
+        self.close = close
+        self.compact = compact
+    }
+
+    var body: some View {
+        DictionaryLookupContent(popup: popup, library: library, close: close,
+                                expand: compact ? { showingDetails = true } : nil)
+            .padding(compact ? 10 : 14)
+            .frame(maxWidth: 520, alignment: .leading)
+            .glassEffect(in: .rect(cornerRadius: compact ? 18 : 24))
+            .accessibilityHidden(showingDetails)
+            .sheet(isPresented: $showingDetails) {
+                NavigationStack {
+                    if let current = library.popup {
+                        DictionaryLookupContent(popup: current, library: library,
+                                                close: { showingDetails = false }, expand: nil)
+                            .padding()
+                            .navigationTitle("Dictionary lookup")
+                            .navigationBarTitleDisplayMode(.inline)
+                    }
+                }
+                .presentationDetents([.medium, .large])
+            }
+    }
+}
+
+@MainActor
+private struct DictionaryLookupContent: View {
     private struct PendingSave: Identifiable {
         let definition: Definition
         let deck: LearningDeck
@@ -1032,89 +1133,46 @@ struct DictionaryPopupView: View {
     let popup: LookupPanel
     let library: LibraryModel
     let close: () -> Void
+    let expand: (() -> Void)?
     @State private var pendingSave: PendingSave?
+    private var compact: Bool { expand != nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(popup.definitions?.first?.term ?? popup.request.candidates[0])
-                    .font(.headline)
-                    .lineLimit(2)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button(action: close) {
-                    Label("Close definition", systemImage: "xmark")
-                        .labelStyle(.iconOnly)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityIdentifier("lookup.close")
-            }
-            if let message = popup.message {
-                Text(message).font(.subheadline)
-            } else if let definitions = popup.definitions {
-                if let learning = library.learning, !learning.decks.isEmpty {
-                    let deck = learning.selectedDeck
-                    Menu {
-                        ForEach(learning.decks) { destination in
-                            Button {
-                                Task { await library.selectDeck(destination.id) }
-                            } label: {
-                                let name = destination.language.map { "\(destination.name) · \($0.title)" } ?? destination.name
-                                if destination.id == deck?.id {
-                                    Label(name, systemImage: "checkmark")
-                                } else {
-                                    Text(verbatim: name)
-                                }
-                            }
-                        }
-                    } label: {
-                        if let deck {
-                            Label("Save to \(deck.name)", systemImage: "tray")
-                                .font(.subheadline)
-                                .lineLimit(1)
-                        } else {
-                            Label("Choose Save Deck", systemImage: "tray")
-                                .font(.subheadline)
-                        }
-                    }
-                    .accessibilityLabel(deck.map { String(localized: "Save to \($0.name)") }
-                                        ?? String(localized: "Choose Save Deck"))
-                    .accessibilityIdentifier("lookup.save-deck")
-                    .disabled(library.changingDeck)
-                }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(definitions) { definition in
-                            HStack(alignment: .top) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    if !definition.reading.isEmpty {
-                                        Text(definition.reading).font(.subheadline).foregroundStyle(.secondary)
-                                    }
-                                    Text(verbatim: definition.text)
-                                    Text(verbatim: definition.dictionary).font(.caption).foregroundStyle(.secondary)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                Button {
-                                    saveWord(definition)
-                                } label: {
-                                    Label(library.isSaved(definition) ? "Saved" : "Save word",
-                                          systemImage: library.isSaved(definition) ? "checkmark" : "bookmark")
-                                    .labelStyle(.iconOnly)
-                                }
-                                .buttonStyle(.glass)
-                                .disabled(library.learning?.selectedDeck == nil || library.changingDeck || library.isSaved(definition))
-                            }
-                        }
-                    }
+        Group {
+            if compact {
+                ViewThatFits(in: .vertical) {
+                    preview
+                    ScrollView { preview }
                 }
             } else {
-                ProgressView("Looking up…")
+                VStack(alignment: .leading, spacing: 8) {
+                    heading
+                    if let word = popup.request.sourceWord, let term = popup.definitions?.first?.term,
+                       word.caseInsensitiveCompare(term) != .orderedSame {
+                        Text("Looked up: \(word)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let message = popup.message {
+                        Text(message).font(.subheadline)
+                    } else if let definitions = popup.definitions {
+                        destinationMenu
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 12) {
+                                ForEach(definitions) { definition in
+                                    definitionRow(definition, lines: 0)
+                                }
+                                if popup.hasMoreDefinitions {
+                                    Button("Load more definitions", action: library.loadMoreDefinitions)
+                                        .disabled(popup.isLoadingMore)
+                                }
+                            }
+                        }
+                        .id(popup.id)
+                    } else {
+                        ProgressView("Looking up…")
+                    }
+                }
             }
         }
-        .padding(14)
-        .frame(maxWidth: 520, alignment: .leading)
-        .glassEffect(in: .rect(cornerRadius: 24))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Dictionary lookup")
         .accessibilityIdentifier("lookup.card")
@@ -1127,6 +1185,108 @@ struct DictionaryPopupView: View {
         }
     }
 
+    private var preview: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            heading
+            if let message = popup.message {
+                Text(message).font(.subheadline)
+            } else if let definition = popup.definitions?.first {
+                definitionRow(definition, lines: 3)
+                HStack {
+                    destinationMenu
+                    Spacer(minLength: 4)
+                    if let expand {
+                        Button("Show all definitions", systemImage: "arrow.up.left.and.arrow.down.right", action: expand)
+                            .labelStyle(.iconOnly)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .accessibilityIdentifier("lookup.expand")
+                    }
+                }
+            } else {
+                ProgressView("Looking up…").font(.subheadline)
+            }
+        }
+    }
+
+    private var heading: some View {
+        HStack(spacing: 6) {
+            if library.canGoBackInLookup {
+                Button("Previous lookup", systemImage: "chevron.backward", action: library.goBackInLookup)
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityIdentifier("lookup.back")
+            }
+            Text(popup.definitions?.first?.term ?? popup.request.sourceWord ?? popup.request.candidates.first ?? "")
+                .font(.headline)
+                .lineLimit(2)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 4)
+            Button(action: close) {
+                Label("Close definition", systemImage: "xmark")
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("lookup.close")
+        }
+    }
+
+    private func definitionRow(_ definition: Definition, lines: Int) -> some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 4) {
+                if !definition.reading.isEmpty, definition.reading != definition.term {
+                    Text(definition.reading).font(.subheadline).foregroundStyle(.secondary)
+                }
+                LookupGlossaryText(text: definition.text, lines: lines) { offset in
+                    library.lookUpDefinitionWord(in: definition.text, at: offset)
+                }
+                .accessibilityRepresentation { Text(verbatim: definition.text) }
+                Text(verbatim: definition.dictionary).font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button { saveWord(definition) } label: {
+                Label(library.isSaved(definition) ? "Saved" : "Save word",
+                      systemImage: library.isSaved(definition) ? "checkmark" : "bookmark")
+                    .labelStyle(.iconOnly)
+            }
+            .buttonStyle(.glass)
+            .disabled(library.learning?.selectedDeck == nil || library.changingDeck || library.isSaved(definition))
+        }
+    }
+
+    @ViewBuilder
+    private var destinationMenu: some View {
+        if let learning = library.learning, !learning.decks.isEmpty {
+            let deck = learning.selectedDeck
+            Menu {
+                ForEach(learning.decks) { destination in
+                    Button {
+                        Task { await library.selectDeck(destination.id) }
+                    } label: {
+                        let name = destination.language.map { "\(destination.name) · \($0.title)" } ?? destination.name
+                        if destination.id == deck?.id {
+                            Label(name, systemImage: "checkmark")
+                        } else {
+                            Text(verbatim: name)
+                        }
+                    }
+                }
+            } label: {
+                if let deck {
+                    Label("Save to \(deck.name)", systemImage: "tray")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                } else {
+                    Label("Choose Save Deck", systemImage: "tray").font(.subheadline)
+                }
+            }
+            .accessibilityLabel(deck.map { String(localized: "Save to \($0.name)") }
+                                ?? String(localized: "Choose Save Deck"))
+            .accessibilityIdentifier("lookup.save-deck")
+            .disabled(library.changingDeck)
+        }
+    }
+
     private func saveWord(_ definition: Definition) {
         guard let deck = library.learning?.selectedDeck else { return }
         if deck.language == nil {
@@ -1134,6 +1294,99 @@ struct DictionaryPopupView: View {
         } else {
             Task { await library.save(definition, to: deck.id) }
         }
+    }
+}
+
+@MainActor
+private struct LookupGlossaryText: UIViewRepresentable {
+    let text: String
+    let lines: Int
+    let onTap: (Int) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView(usingTextLayoutManager: false)
+        view.isEditable = false
+        view.isSelectable = false
+        view.isScrollEnabled = false
+        view.backgroundColor = .clear
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.adjustsFontForContentSizeCategory = true
+        view.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap)))
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.onTap = onTap
+        view.textContainer.maximumNumberOfLines = lines
+        view.textContainer.lineBreakMode = lines == 0 ? .byWordWrapping : .byTruncatingTail
+        view.font = .preferredFont(forTextStyle: lines == 0 ? .body : .subheadline)
+        view.textColor = .label
+        if view.text != text { view.text = text }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width > 0 else { return nil }
+        return uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var onTap: ((Int) -> Void)?
+
+        @objc func tap(_ recognizer: UITapGestureRecognizer) {
+            guard let view = recognizer.view as? UITextView, let onTap else { return }
+            let point = recognizer.location(in: view)
+            let layout = view.layoutManager
+            let container = view.textContainer
+            let glyph = layout.glyphIndex(for: point, in: container)
+            let displayed = layout.glyphRange(for: container)
+            guard NSLocationInRange(glyph, displayed),
+                  !NSLocationInRange(glyph, layout.truncatedGlyphRange(inLineFragmentForGlyphAt: glyph)),
+                  layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).contains(point)
+            else { return }
+            onTap(layout.characterIndexForGlyph(at: glyph))
+        }
+    }
+}
+
+private struct LookupPlacement: Layout {
+    let anchor: LookupAnchor?
+    let upperHalf: Bool
+    let insets: UIEdgeInsets
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let panel = subviews.first else { return }
+        let viewport = bounds.inset(by: insets)
+        let safe = viewport.insetBy(dx: 8, dy: 8)
+        guard safe.width > 0, safe.height > 0 else { return }
+        let width = min(326, safe.width)
+        let ideal = panel.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+
+        guard let anchor else {
+            let height = min(ideal, safe.height)
+            panel.place(at: CGPoint(x: safe.midX - width / 2, y: upperHalf ? safe.maxY - height : safe.minY),
+                        anchor: .topLeading, proposal: ProposedViewSize(width: width, height: height))
+            return
+        }
+        let left = viewport.minX + CGFloat(anchor.left) * viewport.width
+        let right = viewport.minX + CGFloat(anchor.right) * viewport.width
+        let top = viewport.minY + CGFloat(anchor.top) * viewport.height
+        let bottom = viewport.minY + CGFloat(anchor.bottom) * viewport.height
+        let above = max(0, top - 8 - safe.minY)
+        let below = max(0, safe.maxY - (bottom + 8))
+        let placeBelow = below >= ideal || below >= above
+        let height = min(ideal, placeBelow ? below : above)
+        let x = min(max((left + right - width) / 2, safe.minX), safe.maxX - width)
+        let y = placeBelow ? bottom + 8 : top - 8 - height
+        panel.place(at: CGPoint(x: x, y: y), anchor: .topLeading,
+                    proposal: ProposedViewSize(width: width, height: height))
     }
 }
 

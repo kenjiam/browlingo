@@ -337,23 +337,26 @@ actor LocalLibrary {
     }
 
     func lookup(_ candidates: [String], japanese: JapaneseTapContext? = nil,
-                pack: InflectionPack? = nil) throws -> [Definition] {
+                pack: InflectionPack? = nil, limit: Int = 8, offset: Int = 0) throws -> [Definition] {
         let db = try connection()
+        let limit = Int64(min(max(limit, 1), 32))
+        let offset = Int64(max(offset, 0))
         var tried = Set<String>()
         let keys = candidates.prefix(20).filter { $0.utf8.count <= 512 }.map(Self.key)
         let normalized = keys.filter { !$0.isEmpty && tried.insert($0).inserted }
-        if let pack {
-            let probes = Self.lookupProbes(normalized, japanese: japanese, pack: pack)
-            if probes.contains(where: { !$0.exact }) { return try lookupInflections(probes, language: pack.language, in: db) }
+        let probes = Self.lookupProbes(normalized, japanese: japanese, pack: pack)
+        if probes.count > normalized.count || offset > 0 {
+            return try lookupInflections(probes, language: pack?.language, limit: limit, offset: offset, in: db)
         }
         return try db.evaluate("""
             SELECT d.id, d.term, d.reading, d.text, b.title
             FROM definitions d JOIN dictionaries b ON d.dictionary_id = b.id
             JOIN profile_dictionaries p ON p.dictionary_id = b.id AND p.profile_key = ?2 AND p.enabled = 1
             WHERE d.term_key = ?1 OR d.reading_key = ?1
-            ORDER BY (d.term_key = ?1) DESC, p.position, d.score DESC, d.id LIMIT 8
+            ORDER BY (d.term_key = ?1) DESC, p.position, d.score DESC, d.id LIMIT ?3
             """) { statement in
             try Database.bind(learningProfile, to: 2, in: statement)
+            try Database.bind(limit, to: 3, in: statement)
             for key in normalized {
                 try Database.bind(key, to: 1, in: statement)
                 let found = try Database.rows(statement) { Self.definition(from: statement) }
@@ -371,41 +374,80 @@ actor LocalLibrary {
         let tags: [String]
         let bit: Int64
         let alternate: Bool
+        var headwordOnly = false
+        var allowUntaggedHeadword = false
     }
 
-    private static func lookupProbes(_ words: [String], japanese: JapaneseTapContext?, pack: InflectionPack) -> [LookupProbe] {
-        var surfaces = words.map { (word: $0, analyses: pack.analyses(of: $0)) }
-        if pack.language == .japanese, let japanese {
+    private static func spellingKeys(_ word: String) -> [String] {
+        let straight = word.replacingOccurrences(of: "’", with: "'")
+        let curly = straight.replacingOccurrences(of: "'", with: "’")
+        return [word] + [straight, curly].filter { $0 != word && straight != curly }
+    }
+
+    private static func lookupProbes(_ words: [String], japanese: JapaneseTapContext?, pack: InflectionPack?) -> [LookupProbe] {
+        var surfaces = words
+        if let pack, pack.language == .japanese, let japanese {
             var seen = Set(words)
-            var recovered: [(word: String, analyses: [InflectionPack.Lemma])] = []
-            for raw in japanese.nearbySpans() {
-                let word = key(raw)
-                guard seen.insert(word).inserted else { continue }
-                let analyses = pack.analyses(of: word)
-                if !analyses.isEmpty { recovered.append((word, analyses)) }
+            let recovered = japanese.nearbySpans().map(key).filter {
+                seen.insert($0).inserted && !pack.analyses(of: $0).isEmpty
             }
-            surfaces += recovered.sorted { $0.word.count > $1.word.count }.prefix(48)
-            surfaces.sort { $0.word.count > $1.word.count }
+            surfaces += recovered.sorted { $0.count > $1.count }.prefix(48)
+            surfaces.sort { $0.count > $1.count }
         }
         var probes: [LookupProbe] = []
         for (rank, surface) in surfaces.enumerated() {
-            probes.append(LookupProbe(word: surface.word, span: rank, exact: true, tags: [], bit: 0, alternate: false))
-            for lemma in surface.analyses {
-                guard let entry = pack.classes[lemma.wordClass] else { continue }
-                probes.append(LookupProbe(word: lemma.word, span: rank, exact: false, tags: entry.tags,
-                                          bit: entry.legacyBit ?? 0, alternate: lemma.alternate))
+            for (variant, word) in spellingKeys(surface).enumerated() {
+                probes.append(LookupProbe(word: word, span: rank, exact: true, tags: [], bit: 0, alternate: variant > 0))
+            }
+            guard let pack else { continue }
+            if pack.language == .english {
+                probes += englishProbes(surface, rank: rank, pack: pack)
+            } else {
+                for lemma in pack.analyses(of: surface) {
+                    guard let entry = pack.classes[lemma.wordClass] else { continue }
+                    probes.append(LookupProbe(word: lemma.word, span: rank, exact: false, tags: entry.tags,
+                                              bit: entry.legacyBit ?? 0, alternate: lemma.alternate))
+                }
             }
         }
         return probes
     }
 
-    private func lookupInflections(_ probes: [LookupProbe], language: InflectionLanguage, in db: Database) throws -> [Definition] {
+    private static let contractionBases: Set<String> = [
+        "he", "she", "it", "that", "what", "who", "where", "when", "how", "there", "here", "let", "which"
+    ]
+
+    private static func englishProbes(_ surface: String, rank: Int, pack: InflectionPack) -> [LookupProbe] {
+        let parts = surface.split(separator: " ", maxSplits: 1)
+        guard let first = parts.first else { return [] }
+        let tail = parts.count == 2 ? " " + String(parts[1]) : ""
+        var probes = pack.analyses(of: String(first)).compactMap { lemma -> LookupProbe? in
+            guard (tail.isEmpty || lemma.wordClass == "verb"), let entry = pack.classes[lemma.wordClass] else { return nil }
+            return LookupProbe(word: lemma.word + tail, span: rank, exact: false, tags: entry.tags, bit: 0,
+                               alternate: lemma.alternate, headwordOnly: true,
+                               allowUntaggedHeadword: lemma.wholeWord || !tail.isEmpty)
+        }
+        if tail.isEmpty, surface.hasSuffix("'s") || surface.hasSuffix("’s"), let nouns = pack.classes["noun"] {
+            let base = String(surface.dropLast(2))
+            if base.count > 1, !contractionBases.contains(base) {
+                for (variant, word) in spellingKeys(base).enumerated() {
+                    probes.append(LookupProbe(word: word, span: rank, exact: false, tags: nouns.tags, bit: 0,
+                                              alternate: variant > 0, headwordOnly: true, allowUntaggedHeadword: true))
+                }
+            }
+        }
+        return probes
+    }
+
+    private func lookupInflections(_ probes: [LookupProbe], language: InflectionLanguage?,
+                                   limit: Int64, offset: Int64, in db: Database) throws -> [Definition] {
         let payload = String(decoding: try JSONEncoder().encode(probes), as: UTF8.self)
         return try db.evaluate("""
-            WITH probes(word, span, exact, tags, bit, alternate) AS (
+            WITH probes(word, span, exact, tags, bit, alternate, headword_only, allow_untagged) AS (
                 SELECT json_extract(value, '$.word'), json_extract(value, '$.span'),
                        json_extract(value, '$.exact'), json_extract(value, '$.tags'),
-                       json_extract(value, '$.bit'), json_extract(value, '$.alternate')
+                       json_extract(value, '$.bit'), json_extract(value, '$.alternate'),
+                       json_extract(value, '$.headwordOnly'), json_extract(value, '$.allowUntaggedHeadword')
                 FROM json_each(?1)
             ),
             matches AS MATERIALIZED (
@@ -422,7 +464,9 @@ actor LocalLibrary {
                         OR COALESCE(NULLIF(NULLIF(b.source_language, ''), 'und'), p.inflection_language) LIKE (?3 || '-%')
                     )
                     AND EXISTS (SELECT 1 FROM study_profiles WHERE id = ?2 AND inflection_language = ?3)
-                    AND ((d.inflection_classes & probes.bit) != 0 OR EXISTS (
+                    AND (NOT probes.headword_only OR d.term_key = probes.word)
+                    AND ((probes.allow_untagged AND d.term_key = probes.word AND d.inflection_tags = '')
+                         OR (d.inflection_classes & probes.bit) != 0 OR EXISTS (
                         SELECT 1 FROM json_each(probes.tags) tag WHERE instr(d.inflection_tags, ' ' || tag.value || ' ') > 0
                     ))
                 )
@@ -431,11 +475,14 @@ actor LocalLibrary {
             SELECT m.id, m.term, m.reading, m.text, m.title
             FROM matches m JOIN best ON m.span = best.span AND m.exact = best.exact
             GROUP BY m.id
-            ORDER BY MAX(m.headword) DESC, m.position, MIN(m.alternate), m.score DESC, m.id LIMIT 8
+            ORDER BY MAX(m.headword) DESC, MIN(CASE WHEN m.exact THEN m.alternate ELSE 0 END),
+                     m.position, MIN(m.alternate), m.score DESC, m.id LIMIT ?4 OFFSET ?5
             """) { statement in
             try Database.bind(payload, to: 1, in: statement)
             try Database.bind(learningProfile, to: 2, in: statement)
-            try Database.bind(language.rawValue, to: 3, in: statement)
+            try Database.bind(language?.rawValue ?? "", to: 3, in: statement)
+            try Database.bind(limit, to: 4, in: statement)
+            try Database.bind(offset, to: 5, in: statement)
             return try Database.rows(statement) { Self.definition(from: statement) }
         }
     }
