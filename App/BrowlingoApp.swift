@@ -676,6 +676,7 @@ private struct BrowserView: View {
     @State private var lookupInput = ""
     @State private var address = ""
     @State private var sheet: PageSheet?
+    @State private var showingLookupDetails = false
     @State private var estimate: PageEstimate?
     @State private var estimateFailure: String?
     @State private var estimatePartial = false
@@ -743,7 +744,9 @@ private struct BrowserView: View {
                                 }
                                 LookupPlacement(anchor: anchor, upperHalf: popup.request.upperHalf,
                                                 insets: browser.webView.scrollView.adjustedContentInset) {
-                                    DictionaryPopupView(popup: popup, library: library, close: browser.resetReading, compact: true)
+                                    DictionaryPopupView(popup: popup, library: library, close: browser.resetReading,
+                                                        compact: true, showDetails: { showingLookupDetails = true })
+                                        .accessibilityHidden(showingLookupDetails)
                                 }
                             }
                         }
@@ -752,6 +755,13 @@ private struct BrowserView: View {
             .toolbar(.hidden, for: .navigationBar)
             .onAppear(perform: updateAddress)
             .onChange(of: browser.currentURL) { _, _ in updateAddress() }
+            // The browser owns the full sheet independently of the transient word preview.
+            .sheet(isPresented: $showingLookupDetails) {
+                DictionaryLookupDetails(library: library, close: { showingLookupDetails = false })
+            }
+        }
+        .onChange(of: library.popup == nil) { _, closed in
+            if closed { showingLookupDetails = false }
         }
         .onChange(of: library.activeProfile?.id) { _, _ in
             highlightsEnabled = false
