@@ -225,7 +225,9 @@ struct MediaWords: View {
                     Button {
                         let input = DictionaryInput.tap(in: text, at: range.location, kind: kind,
                                                         documentID: documentID, unitID: unitID)
-                        lookup(MediaLexicon.lookupRequest(in: text, words: words, at: index, dictionaryInput: input))
+                        let context = StudyContext.atTap(in: text, offset: range.location)
+                        lookup(MediaLexicon.lookupRequest(in: text, words: words, at: index,
+                                                          dictionaryInput: input, studyContext: context))
                     } label: {
                         Text(verbatim: label).underline(status != nil, color: status?.color)
                             .foregroundStyle(.primary)

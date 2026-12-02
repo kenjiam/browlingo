@@ -328,6 +328,12 @@
 			path = "LocalLibrary.swift";
 			sourceTree = "<group>";
 		};
+		A2B301E7AE5C4199A8052120 /* StudyContext.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = StudyContext.swift;
+			sourceTree = "<group>";
+		};
 		000000000000000000000008 /* ArchiveSupport.h */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.c.h;
@@ -433,6 +439,7 @@
 				000000000000000000000005,
 				000000000000000000000006,
 				000000000000000000000007,
+				A2B301E7AE5C4199A8052120 /* StudyContext.swift */,
 				000000000000000000000008,
 				000000000000000000000009,
 				00000000000000000000000A,
@@ -656,6 +663,10 @@
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000007;
 		};
+		A2B301E7AE5C4199A8052121 /* StudyContext.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A2B301E7AE5C4199A8052120 /* StudyContext.swift */;
+		};
 		000000000000000000000021 /* ArchiveSupport.c in Sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000009;
@@ -718,6 +729,7 @@
 				00000000000000000000001E,
 				00000000000000000000001F,
 				000000000000000000000020,
+				A2B301E7AE5C4199A8052121 /* StudyContext.swift in Sources */,
 				000000000000000000000021,
 				000000000000000000000043,
 				000000000000000000000046,

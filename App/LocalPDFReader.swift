@@ -585,7 +585,8 @@ enum PDFTextHit {
                                 sourceOffset: pageStart + startOffset)
         } ?? request.dictionaryInput
         return LookupRequest(candidates: candidates, upperHalf: request.upperHalf, japanese: nil, sourceWord: word,
-                             dictionaryInput: input)
+                             dictionaryInput: input,
+                             studyContext: StudyContext.atTap(in: context, offset: offset - startOffset))
     }
 
     static func validatedBounds(_ selection: DictionarySelection, on page: PDFPage, text: String) -> [CGRect]? {
@@ -760,10 +761,14 @@ private struct PDFReaderSurface: UIViewRepresentable {
                     return
                 }
                 lookUp(request, hit: .embedded(selection), point: point, in: view, page: page)
-            } else if let word = source.lines.lazy.flatMap(\.words).first(where: { $0.bounds.contains(point) }) {
+            } else if let hit = source.lines.lazy.compactMap({ line in
+                line.words.first { $0.bounds.contains(point) }.map { (line.text, $0) }
+            }).first {
+                let (text, word) = hit
                 let request = LookupRequest(candidates: word.request.candidates, upperHalf: upperHalf,
                                             japanese: word.request.japanese, sourceWord: word.request.sourceWord,
-                                            dictionaryInput: word.request.dictionaryInput)
+                                            dictionaryInput: word.request.dictionaryInput,
+                                            studyContext: StudyContext.atTap(in: text, offset: word.range.location))
                 lookUp(request, hit: .recognized(word.bounds), point: point, in: view, page: page)
             } else {
                 source.dismissLookup()
@@ -791,7 +796,7 @@ private struct PDFReaderSurface: UIViewRepresentable {
             }
             source.lookup(LookupRequest(candidates: request.candidates, upperHalf: request.upperHalf,
                                         japanese: request.japanese, anchor: anchor, sourceWord: request.sourceWord,
-                                        dictionaryInput: request.dictionaryInput), hit)
+                                        dictionaryInput: request.dictionaryInput, studyContext: request.studyContext), hit)
         }
 
         func stopTrackingAnchor() {

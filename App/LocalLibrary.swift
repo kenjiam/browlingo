@@ -48,6 +48,7 @@ struct ReviewCard: Equatable, Sendable {
     let word: SavedWord
     let intervalSeconds: Int
     let revision: Int64
+    let studyContext: StudyContext?
 }
 
 enum ReviewRating: String, CaseIterable, Identifiable, Sendable {
@@ -248,6 +249,13 @@ actor LocalLibrary {
                         DELETE FROM dictionary_spelling_aliases WHERE dictionary_id = new.id;
                     END;
                     PRAGMA user_version = 10;
+                    """)
+            }
+            if version < 11 {
+                try db.execute("""
+                    ALTER TABLE learning_cards ADD COLUMN study_excerpt TEXT;
+                    ALTER TABLE learning_cards ADD COLUMN study_source_label TEXT;
+                    PRAGMA user_version = 11;
                     """)
             }
         }
@@ -1206,7 +1214,8 @@ extension LocalLibrary {
         }
     }
 
-    func save(_ definition: Definition, to deckID: Int64? = nil, now: Date = .now) throws {
+    func save(_ definition: Definition, to deckID: Int64? = nil, studyContext: StudyContext? = nil,
+              now: Date = .now) throws {
         let db = try connection()
         try db.transaction {
             let deck = try db.evaluate("""
@@ -1233,13 +1242,17 @@ extension LocalLibrary {
                 try Database.check(sqlite3_step(statement), SQLITE_DONE)
             }
             try db.evaluate("""
-                INSERT INTO learning_cards(deck_id, word_id, due_at)
-                SELECT ?5, id, ?6 FROM saved WHERE term = ?1 AND reading = ?2 AND text = ?3 AND dictionary = ?4
+                INSERT INTO learning_cards(deck_id, word_id, due_at, study_excerpt, study_source_label)
+                SELECT ?5, id, ?6, ?7, ?8 FROM saved WHERE term = ?1 AND reading = ?2 AND text = ?3 AND dictionary = ?4
                 ON CONFLICT(deck_id, word_id) DO NOTHING
                 """) { statement in
                 try Self.bindDefinition(definition, in: statement)
                 try Database.bind(deck, to: 5, in: statement)
                 try Database.bind(now, to: 6, in: statement)
+                if let studyContext {
+                    try Database.bind(studyContext.excerpt, to: 7, in: statement)
+                    if let label = studyContext.sourceLabel { try Database.bind(label, to: 8, in: statement) }
+                }
                 try Database.check(sqlite3_step(statement), SQLITE_DONE)
             }
         }
@@ -1263,7 +1276,8 @@ extension LocalLibrary {
 
     func nextReview(in deckID: Int64, now: Date = .now) throws -> ReviewCard? {
         try connection().evaluate("""
-            SELECT w.id, w.term, w.reading, w.text, w.dictionary, c.interval_seconds, c.revision
+            SELECT w.id, w.term, w.reading, w.text, w.dictionary, c.interval_seconds, c.revision,
+                   c.study_excerpt, c.study_source_label
             FROM learning_cards c JOIN saved w ON w.id = c.word_id
             WHERE c.deck_id = ?1 AND c.due_at <= ?2
             ORDER BY c.due_at, c.word_id LIMIT 1
@@ -1275,7 +1289,9 @@ extension LocalLibrary {
                                      reading: Database.text(statement, 2), text: Database.text(statement, 3),
                                      dictionary: Database.text(statement, 4))
                 return ReviewCard(deckID: deckID, word: word, intervalSeconds: Int(sqlite3_column_int64(statement, 5)),
-                                  revision: sqlite3_column_int64(statement, 6))
+                                  revision: sqlite3_column_int64(statement, 6),
+                                  studyContext: StudyContext(storedExcerpt: Database.text(statement, 7),
+                                                             sourceLabel: Database.text(statement, 8)))
             }.first
         }
     }

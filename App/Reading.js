@@ -22,6 +22,9 @@
   const eligibleTouchEnds = new WeakMap();
   const segmentation = new Intl.Segmenter(undefined, { granularity: "word" });
   const graphemeSegmentation = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  const studyInlineDisplays = new Set(["inline", "contents", "ruby", "ruby-base"]);
+  const studyExcluded = "script, style, template, noscript, rt, rp, iframe, svg, canvas, select, textarea, button, " +
+    "[hidden], [inert], [aria-hidden='true'], [aria-private='true']";
   const dictionaryHighlight = "browlingo-dictionary-selection";
   let dictionaryStyles;
   let dictionaryTarget;
@@ -33,6 +36,7 @@
   let pendingLinkTap = null;
   let usesNativeDoubleTap = false;
   let usesNativePublicationTap = false;
+  let allowsStudyContext = false;
   let lastPublicationTap = null;
   let deferredLookup;
   let lastLinkActivation = null;
@@ -44,7 +48,8 @@
     window.webkit.messageHandlers.browlingo.postMessage({ revision, ...message });
   }
 
-  globalThis.browlingoSetReading = (enabled, nextRevision, hasNativeDoubleTap = false, hasNativePublicationTap = false) => {
+  globalThis.browlingoSetReading = (enabled, nextRevision, hasNativeDoubleTap = false,
+    hasNativePublicationTap = false, capturesStudyContext = false) => {
     if (nextRevision < revision) return;
     reading = enabled;
     revision = nextRevision;
@@ -52,6 +57,7 @@
     clearDictionarySelection();
     usesNativeDoubleTap = hasNativeDoubleTap;
     usesNativePublicationTap = hasNativePublicationTap;
+    allowsStudyContext = enabled && capturesStudyContext;
     lastPublicationTap = null;
     pendingLinkTap = null;
     lastLinkActivation = null;
@@ -158,6 +164,109 @@
     return { node, original, from: first.index, to: last.index + last.segment.length, hit: hit.index };
   }
 
+  function excludesStudyText(element, style) {
+    return element.isContentEditable || element.matches(studyExcluded) || style.display === "none" ||
+      style.visibility === "hidden" || style.visibility === "collapse" || style.opacity === "0" ||
+      style.contentVisibility === "hidden" || (style.clipPath && style.clipPath !== "none") ||
+      (style.clip && style.clip !== "auto");
+  }
+
+  function captureStudyText({ node, original, hit }) {
+    if (node.getRootNode() !== document) return undefined;
+    const styles = new Map();
+    const styleOf = element => {
+      if (!styles.has(element)) styles.set(element, getComputedStyle(element));
+      return styles.get(element);
+    };
+    const transparent = color => color === "transparent" || /^rgba\(.*,\s*0\)$/.test(color);
+    let block;
+    let depth = 0;
+    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+      const style = styleOf(parent);
+      if (++depth > 48 || excludesStudyText(parent, style)) return undefined;
+      if (!block && !studyInlineDisplays.has(style.display)) block = parent;
+    }
+    if (!block || transparent(styleOf(node.parentElement).color) ||
+        transparent(styleOf(node.parentElement).webkitTextFillColor)) return undefined;
+    const measuring = document.createRange();
+
+    // Walk only nearby siblings in the tapped block. Keep the hit in original UTF-16 coordinates.
+    function side(backward) {
+      const pieces = [];
+      let remaining = 180;
+      let visits = 48;
+      let cut = false;
+      const first = backward ? "lastChild" : "firstChild";
+      const next = backward ? "previousSibling" : "nextSibling";
+
+      function append(textNode, text, start, end) {
+        if (start === end) return true;
+        const from = backward ? Math.max(start, end - remaining) : start;
+        const to = backward ? end : Math.min(end, start + remaining);
+        const segments = graphemeSegmentation.segment(text);
+        const startCluster = segments.containing(from);
+        const endCluster = segments.containing(to - 1);
+        // Omit a cluster if it would cross the capture limit.
+        const safeFrom = startCluster.index === from ? from : startCluster.index + startCluster.segment.length;
+        const safeTo = endCluster.index + endCluster.segment.length === to ? to : endCluster.index;
+        if (safeFrom < safeTo) {
+          let piece = text.slice(safeFrom, safeTo);
+          const style = styleOf(textNode.parentElement);
+          if (textNode !== node && piece.trim()) {
+            if (transparent(style.color) || transparent(style.webkitTextFillColor)) return true;
+            measuring.setStart(textNode, safeFrom);
+            measuring.setEnd(textNode, safeTo);
+            if (!Array.from(measuring.getClientRects()).some(rect => rect.width > 0 && rect.height > 0)) return true;
+          }
+          if (style.whiteSpace === "normal" || style.whiteSpace === "nowrap") piece = piece.replace(/[\t\n\f\r]/g, " ");
+          pieces.push(piece);
+          remaining -= piece.length;
+        }
+        cut = from !== start || to !== end;
+        return !cut;
+      }
+
+      function visit(neighbor) {
+        if (--visits < 0 || remaining === 0) {
+          cut = true;
+          return false;
+        }
+        if (neighbor.nodeType === Node.TEXT_NODE) {
+          if (neighbor.length <= 1_048_576) return append(neighbor, neighbor.data, 0, neighbor.length);
+          cut = true;
+          return false;
+        }
+        if (neighbor.nodeType !== Node.ELEMENT_NODE) return true;
+        const style = styleOf(neighbor);
+        if (excludesStudyText(neighbor, style)) return true;
+        if (neighbor.localName === "br" || !studyInlineDisplays.has(style.display)) return false;
+        for (let child = neighbor[first]; child; child = child[next]) {
+          if (!visit(child)) return false;
+        }
+        return true;
+      }
+
+      function collect() {
+        if (!append(node, original, backward ? 0 : hit, backward ? hit : original.length)) return;
+        if (block === document.body || block === document.documentElement) return;
+        for (let current = node; current && current !== block; current = current.parentElement) {
+          for (let neighbor = current[next]; neighbor; neighbor = neighbor[next]) {
+            if (!visit(neighbor)) return;
+          }
+        }
+      }
+
+      collect();
+      if (backward) pieces.reverse();
+      return { text: pieces.join(""), cut };
+    }
+    const before = side(true);
+    const after = side(false);
+    if (after.text) return { text: before.text + after.text, offset: before.text.length,
+      leadingCut: before.cut, trailingCut: after.cut };
+    return undefined;
+  }
+
   function candidatesAt(event, target, link, pointBased) {
     if (pointBased) {
       const range = document.caretRangeFromPoint(event.clientX, event.clientY);
@@ -219,6 +328,7 @@
       dictionaryTarget = { ...capture, unit };
       message.dictionaryContext = { unit, text: capture.original.slice(capture.from, capture.to),
         offset: capture.hit - capture.from, start: capture.from };
+      if (allowsStudyContext) message.studyContext = captureStudyText(capture);
     }
     if (deferForDoubleTap) {
       // Mount the native dictionary card once the second tap has had a chance to arrive.

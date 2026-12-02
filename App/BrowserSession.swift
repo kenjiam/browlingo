@@ -213,7 +213,7 @@ final class BrowserSession {
         }
         if privateMode, privateStore == nil { privateStore = .nonPersistent() }
         let store = privateMode ? privateStore : websiteStore
-        let controller = BrowserController(websiteDataStore: store)
+        let controller = BrowserController(websiteDataStore: store, privateTab: privateMode)
         controllers[tab.id] = controller
         browser = controller
         controller.onLookup = { [weak self] request in

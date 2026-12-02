@@ -103,6 +103,9 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(review.waitForExistence(timeout: 5))
         review.tap()
         XCTAssertTrue(learningText(in: app, id: "review.term", label: "cedar").waitForExistence(timeout: 5))
+        app.buttons["review.show-answer"].tap()
+        XCTAssertTrue(app.staticTexts["review.answer"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["review.excerpt"].exists)
 
         app.terminate()
         let relaunched = startApp()
@@ -337,11 +340,17 @@ final class BrowlingoUITests: XCTestCase {
         }
         XCTAssertFalse(relaunched.staticTexts["review.answer"].exists)
         XCTAssertFalse(relaunched.buttons["review.rating.good"].exists)
+        XCTAssertFalse(relaunched.staticTexts["review.excerpt"].exists)
+        XCTAssertFalse(relaunched.staticTexts["review.source-label"].exists)
         attach("learning-review-front")
         relaunched.buttons["review.show-answer"].tap()
         let answer = relaunched.staticTexts["review.answer"]
         XCTAssertTrue(answer.waitForExistence(timeout: 5))
         XCTAssertTrue(answer.label.contains("A conifer with aromatic timber."))
+        let excerpt = relaunched.staticTexts["review.excerpt"]
+        XCTAssertTrue(excerpt.waitForExistence(timeout: 5))
+        XCTAssertEqual(excerpt.label, "Find cedar here")
+        XCTAssertEqual(relaunched.staticTexts["review.source-label"].label, "Reading fixture")
         attach("learning-review-back")
 
         relaunched.buttons["review.rating.good"].tap()
@@ -361,6 +370,32 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(persisted.staticTexts["review.next-date"].exists)
         openSettings(.installedDictionaries, in: persisted)
         XCTAssertTrue(persisted.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 5))
+
+        // Save the same entry in a different deck from a private tab.
+        persisted.tabBars.buttons["Learning"].tap()
+        persisted.buttons["learning.deck.General"].tap()
+        XCTAssertTrue(learningText(in: persisted, id: "learning.selected-deck", label: "General").waitForExistence(timeout: 5))
+        persisted.tabBars.buttons["Browser"].tap()
+        persisted.buttons["browser.page-tools"].tap()
+        persisted.buttons["Tabs"].tap()
+        persisted.buttons["browser.new-private-tab"].tap()
+        enterFixtureAddress("TestPage.html", in: persisted)
+        let privateLink = persisted.webViews.links["Find cedar here"]
+        XCTAssertTrue(privateLink.waitForExistence(timeout: 8))
+        switchBrowserMode(in: persisted)
+        privateLink.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50)).tap()
+        let privateLookup = lookupCard(in: persisted)
+        XCTAssertTrue(text(in: privateLookup, containing: "A conifer with aromatic timber.").waitForExistence(timeout: 5))
+        tapSaveWord(privateLookup, language: "en", in: persisted)
+        XCTAssertTrue(privateLookup.buttons["Saved"].waitForExistence(timeout: 5))
+        privateLookup.buttons["Close definition"].tap()
+        persisted.tabBars.buttons["Learning"].tap()
+        persisted.buttons["learning.start-review"].tap()
+        XCTAssertTrue(learningText(in: persisted, id: "review.term", label: "cedar").waitForExistence(timeout: 5))
+        persisted.buttons["review.show-answer"].tap()
+        XCTAssertTrue(persisted.staticTexts["review.answer"].waitForExistence(timeout: 5))
+        XCTAssertFalse(persisted.staticTexts["review.excerpt"].exists)
+        XCTAssertFalse(persisted.staticTexts["review.source-label"].exists)
     }
 
     @MainActor
@@ -892,6 +927,15 @@ final class BrowlingoUITests: XCTestCase {
         dismissMediaLookup(in: app, definition: "A protected stretch of water where vessels can moor.")
         assertSavedReaderWord(current.buttons["harbor"])
         attach("reader-video-subtitles")
+
+        app.tabBars.buttons["Learning"].tap()
+        app.buttons["learning.start-review"].tap()
+        XCTAssertTrue(learningText(in: app, id: "review.term", label: "harbor").waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["review.excerpt"].exists)
+        app.buttons["review.show-answer"].tap()
+        let excerpt = app.staticTexts["review.excerpt"]
+        XCTAssertTrue(excerpt.waitForExistence(timeout: 5))
+        XCTAssertEqual(excerpt.label, "A blue square slides toward the harbor.")
 
         app.terminate()
         let relaunched = startApp()

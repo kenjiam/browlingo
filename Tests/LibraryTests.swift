@@ -915,7 +915,82 @@ final class LibraryTests: XCTestCase {
             XCTAssertEqual(deck.dueCount, 1)
             XCTAssertEqual(due?.word.term, "cedar")
             XCTAssertEqual(due?.word.text, definition.text)
+            XCTAssertNil(due?.studyContext)
             XCTAssertEqual(dictionary.first?.count, 3)
+        }
+    }
+
+    func testStudyContextUsesTheTappedSentenceAndKeepsOriginalPunctuation() throws {
+        let texts = [
+            ("Cedar grows here. She pointed to the cedar by the path!", "cedar",
+             "She pointed to the cedar by the path!"),
+            ("まず本文。彼は「学校に行った。」次の文。", "行った", "彼は「学校に行った。」"),
+            ("今天下雨。明天去公園！後天見。", "公園", "明天去公園！"),
+            ("وصل القطار؟ رأيت نخلة هناك! انتهى.", "نخلة", "رأيت نخلة هناك!"),
+            ("There were 2.5 rows of trees. Next came a field.", "trees", "There were 2.5 rows of trees."),
+        ]
+        for (text, tapped, expected) in texts {
+            let offset = (text as NSString).range(of: tapped, options: .backwards).location
+            let context = try XCTUnwrap(StudyContext.atTap(in: text, offset: offset, sourceLabel: "  Field notes  "))
+            XCTAssertEqual(context.excerpt, expected)
+            XCTAssertEqual(context.sourceLabel, "Field notes")
+        }
+        XCTAssertNil(StudyContext.atTap(in: "“cedar!”", offset: 3, sourceLabel: "Title only"))
+        XCTAssertNil(StudyContext.atTap(in: "cedar. Other words.", offset: 3))
+        XCTAssertNil(StudyContext.atTap(in: "The cedar path.", offset: 99))
+    }
+
+    func testStudyContextClipsOnWordBoundariesAroundTheTap() throws {
+        let text = String(repeating: "walk along the narrow path ", count: 30) +
+            "a cedar grew " + String(repeating: "beside the old stone wall ", count: 30)
+        let offset = (text as NSString).range(of: "cedar").location + 2
+        let context = try XCTUnwrap(StudyContext.atTap(in: text, offset: offset))
+        XCTAssertLessThanOrEqual(context.excerpt.utf16.count, 160)
+        XCTAssertTrue(context.excerpt.contains("a cedar grew"))
+        XCTAssertTrue(context.excerpt.hasPrefix("…"))
+        XCTAssertTrue(context.excerpt.hasSuffix("…"))
+        let complete = Set(text.split(separator: " "))
+        XCTAssertTrue(context.excerpt.dropFirst().dropLast().split(separator: " ").allSatisfy { complete.contains($0) })
+        XCTAssertNil(context.sourceLabel)
+    }
+
+    func testLookupContextPersistsPerCardWithoutReplacingAnExistingReview() async throws {
+        try await withLibrary { directory, library in
+            _ = try await library.importArchive(at: fixture("TestDictionary"))
+            try await assignGeneralLanguage(library)
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let general = try await library.learningOverview(now: now).selectedDeckID
+            let publicDeck = try XCTUnwrap(general)
+            let text = "We followed the cedar path."
+            let offset = (text as NSString).range(of: "cedar").location
+            let input = DictionaryInput.tap(in: text, at: offset, kind: .web, documentID: "fixture", unitID: "path")
+            let request = LookupRequest(candidates: ["cedar"], upperHalf: true, japanese: nil, dictionaryInput: input,
+                                        studyContext: StudyContext.atTap(in: text, offset: offset, sourceLabel: "Field notes"))
+            let page = try await library.lookupPage(request, progress: nil, pageSize: 8)
+            let definition = try XCTUnwrap(page.definitions.first)
+            try await library.save(definition, to: publicDeck, studyContext: request.studyContext, now: now)
+            let first = try await library.nextReview(in: publicDeck, now: now)
+            let card = try XCTUnwrap(first)
+            let due = try await library.grade(card, as: .good, now: now)
+            try await library.save(definition, to: publicDeck, now: now)
+
+            try await library.createLearningDeck("Other", language: try XCTUnwrap(LanguageTag("en")))
+            let other = try await library.learningOverview(now: now).selectedDeckID
+            let contextlessDeck = try XCTUnwrap(other)
+            try await library.save(definition, to: contextlessDeck, now: now)
+            let reopened = LocalLibrary(directory: directory)
+            let scheduled = try await reopened.nextReview(in: publicDeck, now: due)
+            let contextless = try await reopened.nextReview(in: contextlessDeck, now: now)
+            XCTAssertEqual(scheduled?.word, contextless?.word)
+            XCTAssertEqual(scheduled?.word.text, definition.text)
+            XCTAssertEqual(scheduled?.studyContext?.excerpt, text)
+            XCTAssertEqual(scheduled?.studyContext?.sourceLabel, "Field notes")
+            XCTAssertEqual(scheduled?.intervalSeconds, 86_400)
+            XCTAssertEqual(scheduled?.revision, 1)
+            XCTAssertNotNil(contextless)
+            XCTAssertNil(contextless?.studyContext)
+            let overview = try await reopened.learningOverview(now: now)
+            XCTAssertEqual(overview.decks.first { $0.id == publicDeck }?.nextReview, due)
         }
     }
 
@@ -934,6 +1009,7 @@ final class LibraryTests: XCTestCase {
             let card = try XCTUnwrap(next)
             XCTAssertEqual(card.word, SavedWord(id: 7, term: "cedar", reading: "see-der",
                                                 text: "An evergreen tree.", dictionary: "Legacy Fixture"))
+            XCTAssertNil(card.studyContext)
             let due = try await library.grade(card, as: .good, now: now)
 
             let reopened = LocalLibrary(directory: directory)

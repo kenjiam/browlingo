@@ -54,7 +54,9 @@ function reader() {
       return {
         setStart(_node, index) { start = index; this.start = index; },
         setEnd(_node, index) { this.end = index; },
-        getClientRects() { return [{ left: start * 10, right: (start + 1) * 10, top: 0, bottom: 20 }]; },
+        getClientRects() {
+          return [{ left: start * 10, right: (start + 1) * 10, top: 0, bottom: 20, width: 10, height: 20 }];
+        },
       };
     },
   };
@@ -72,7 +74,8 @@ function reader() {
     },
   };
   const context = vm.createContext({
-    window, document, Element, MouseEvent, Node: { TEXT_NODE: 3 }, CSSStyleSheet: Stylesheet,
+    window, document, Element, MouseEvent, Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 }, CSSStyleSheet: Stylesheet,
+    getComputedStyle: element => ({ display: "inline", whiteSpace: "normal", ...element.style }),
     CSS: { highlights }, Highlight: class { constructor(...ranges) { this.ranges = ranges; } },
     MutationObserver: class {
       constructor(callback) { this.callback = callback; }
@@ -89,7 +92,7 @@ function reader() {
   });
   vm.runInContext(source, context);
   function dispatch(type, target, text, offset, props = {}) {
-    currentText = { nodeType: 3, data: text, target, isConnected: true };
+    currentText = props.textNode ?? { nodeType: 3, data: text, target, isConnected: true };
     currentOffset = offset;
     const pointer = type.startsWith("pointer");
     const event = {
@@ -189,6 +192,55 @@ test("Dictionary ranges paint only the captured occurrence in the current text n
   browser.setMode(true, 2);
   paint(input.unit, 1, start, start + 6);
   assert.equal(browser.highlights.size, 0);
+});
+
+test("Only enabled study taps carry nearby rendered text, including inline siblings", () => {
+  const browser = reader();
+  const target = new browser.Element();
+  const part = data => ({ nodeType: 3, data, length: data.length, getRootNode: () => browser.document });
+  function element(children, style = {}, selector = "", element = new browser.Element(selector)) {
+    Object.assign(element, { nodeType: 1, style, firstChild: children[0], lastChild: children.at(-1) });
+    children.forEach((child, index) => Object.assign(child, {
+      parentElement: element, previousSibling: children[index - 1], nextSibling: children[index + 1],
+    }));
+    return element;
+  }
+  const tap = Object.assign(part("cedar"), { target });
+  element([
+    part("Find\n"),
+    element([part("hidden note")], { display: "none" }),
+    element([tap], {}, "", target),
+    element([part("hidden annotation")], {}, "rt"),
+    part(" here。"),
+    element([part("different block")], { display: "block" }),
+    part("other prose"),
+  ], { display: "block" });
+
+  browser.setMode(true, 1, false, false, true);
+  browser.click(target, tap.data, 2, { textNode: tap });
+  assert.deepEqual(browser.messages.at(-1).studyContext, {
+    text: "Find cedar here。", offset: 7, leadingCut: false, trailingCut: false,
+  });
+  browser.setMode(true, 2, false, false, false);
+  browser.click(target, tap.data, 2, { textNode: tap });
+  assert.deepEqual(browser.messages.at(-1).candidates, ["cedar"]);
+  assert.equal(browser.messages.at(-1).studyContext, undefined);
+});
+
+test("Study capture keeps its UTF-16 window around the tapped glyph", () => {
+  const browser = reader();
+  browser.setMode(true, 1, false, false, true);
+  const target = browser.plainText;
+  Object.assign(target, { style: { display: "block" } });
+  const text = "🌱".repeat(142) + " cedar " + "tree ".repeat(90);
+  const tap = { nodeType: 3, data: text, target, parentElement: target, getRootNode: () => browser.document };
+  browser.click(target, text, text.indexOf("cedar") + 1, { textNode: tap });
+  const context = browser.messages.at(-1).studyContext;
+  assert.equal(context.text[context.offset], "e");
+  assert.ok(context.text.length <= 360);
+  assert.equal(context.leadingCut, true);
+  assert.equal(context.trailingCut, true);
+  assert.ok(context.text.isWellFormed());
 });
 
 test("Japanese link taps keep the native double-tap and cancellation behavior", () => {

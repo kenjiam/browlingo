@@ -514,11 +514,11 @@ final class LibraryModel {
         return popup?.savedDecks[definition.id]?.contains(deckID) == true
     }
 
-    func save(_ definition: Definition, to deckID: Int64) async {
+    func save(_ definition: Definition, to deckID: Int64, studyContext: StudyContext?) async {
         guard !changingProfile, !changingDeck, deckID == learning?.selectedDeckID else { return }
         let storage = storage
         do {
-            try await storage.save(definition, to: deckID)
+            try await storage.save(definition, to: deckID, studyContext: studyContext)
             guard self.storage === storage else { return }
             if popup?.definitions?.contains(definition) == true {
                 popup?.savedDecks[definition.id, default: []].insert(deckID)
@@ -1223,6 +1223,7 @@ private struct DictionaryLookupContent: View {
     private struct PendingSave: Identifiable {
         let definition: Definition
         let deck: LearningDeck
+        let studyContext: StudyContext?
         var id: Int64 { definition.id }
     }
 
@@ -1276,7 +1277,7 @@ private struct DictionaryLookupContent: View {
         .sheet(item: $pendingSave) { item in
             DeckLanguageEditor(library: library, deck: item.deck) { language in
                 if await library.assignDeckLanguage(item.deck.id, language: language) {
-                    await library.save(item.definition, to: item.deck.id)
+                    await library.save(item.definition, to: item.deck.id, studyContext: item.studyContext)
                 }
             }
         }
@@ -1389,10 +1390,11 @@ private struct DictionaryLookupContent: View {
 
     private func saveWord(_ definition: Definition) {
         guard let deck = library.learning?.selectedDeck else { return }
+        let context = popup.request.studyContext
         if deck.language == nil {
-            pendingSave = PendingSave(definition: definition, deck: deck)
+            pendingSave = PendingSave(definition: definition, deck: deck, studyContext: context)
         } else {
-            Task { await library.save(definition, to: deck.id) }
+            Task { await library.save(definition, to: deck.id, studyContext: context) }
         }
     }
 }

@@ -17,6 +17,8 @@ The Browser puts back and forward, the address field and the **…** menu on one
 
 Tabs, bookmarks and history are stored on the device per study profile. WebKit uses a profile-specific website data store. Private tabs use a separate in-memory store and do not write their visits or addresses to history, tabs, bookmarks or Reading List. The private store is discarded when the last private tab closes or the profile changes. An explicit **Save word** still writes the dictionary definition to the selected study deck. Search providers and sites receive ordinary navigation requests.
 
+In a normal Browser tab, **Save word** in Reading Mode keeps a short excerpt around the tap when there is useful visible context. The card can also include the page title as a plain-text label. A save from a private tab contains only the dictionary entry. The excerpt is captured from text already available at the tap and stored on-device with that card when you save it.
+
 Watch YouTube through Browser with its normal site controls. Automatic caption lookup is unavailable under the supported access model. To check a word you heard or read, enter it in **… → Look Up Word** for an on-device dictionary check. Library’s video reader supports local videos and direct HTTPS media paired with files you provide. [YouTube Terms of Service](https://www.youtube.com/t/terms)
 
 ## Read EPUB or Mokuro offline
@@ -34,6 +36,8 @@ The importer caps input and expanded publication data at 96 MiB each, images at 
 The EPUB reader follows the [EPUB 3.3 publication format](https://www.w3.org/TR/epub-33/) and [EPUB reading systems specification](https://www.w3.org/TR/epub-rs-33/). Mokuro support follows the [publicly described OCR and image workflow](https://pypi.org/project/mokuro/) and independently authored sample data. The implementations and test publications were written for Browlingo.
 
 ## Review saved words
+
+When a card has an original excerpt, **Show answer** reveals it below the definition. Older cards and cards saved without useful context display the definition as usual. EPUB text, subtitles, standalone transcripts, and PDF **Page text** use the same excerpt behavior. Direct PDF taps can keep context from a verified text line or a single recognized OCR line. Mokuro taps currently save the dictionary entry.
 
 Open **Learning** to create or select a deck and see its due cards. New decks require one front language. Definitions on the back can use any language. Existing decks and scheduled reviews remain available. Assign a front language to older unassigned decks in Learning or when first saving a word. Choose **Review now**, recall the meaning, and tap **Show answer** to check it. Rate the recall **Again**, **Hard**, **Good**, or **Easy** to schedule the next review. New cards are due as soon as you save them. Review dates, deck selection and saved definitions persist on the device. Open **Words** to browse the selected deck. Choose English A–Z, Japanese 五十音 or Chinese Pinyin with **Index language**. The choice is per profile and independent of web search and inflection settings. Tap or drag the right-side index to jump. VoiceOver can adjust the index between populated groups. Japanese uses the reading stored on each card or a kana headword, so two readings of the same word can appear in different groups. Indexing does not depend on a dictionary title. Chinese uses the stored reading when available and otherwise transliterates on device. Entries without a usable index key appear under **#**.
 

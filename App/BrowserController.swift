@@ -32,15 +32,18 @@ struct LookupRequest: Sendable {
     let anchor: LookupAnchor?
     let sourceWord: String?
     let dictionaryInput: DictionaryInput?
+    let studyContext: StudyContext?
 
     init(candidates: [String], upperHalf: Bool, japanese: JapaneseTapContext?,
-         anchor: LookupAnchor? = nil, sourceWord: String? = nil, dictionaryInput: DictionaryInput? = nil) {
+         anchor: LookupAnchor? = nil, sourceWord: String? = nil, dictionaryInput: DictionaryInput? = nil,
+         studyContext: StudyContext? = nil) {
         self.candidates = candidates
         self.upperHalf = upperHalf
         self.japanese = japanese
         self.anchor = anchor
         self.sourceWord = sourceWord
         self.dictionaryInput = dictionaryInput
+        self.studyContext = studyContext
     }
 }
 
@@ -123,6 +126,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private let publication: PublicationSchemeHandler?
+    private let allowsStudyContext: Bool
     private let dictionaryDocumentID = UUID().uuidString
     private let world = WKContentWorld.world(name: "BrowlingoReading")
     private let readingSource: String
@@ -146,8 +150,10 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var testPages: Set<URL> = []
     #endif
 
-    init(publication: PublicationSchemeHandler? = nil, websiteDataStore: WKWebsiteDataStore? = nil) {
+    init(publication: PublicationSchemeHandler? = nil, websiteDataStore: WKWebsiteDataStore? = nil,
+         privateTab: Bool = false) {
         self.publication = publication
+        allowsStudyContext = !privateTab && publication?.containsOCRText != true
         publicationWordTap = publication == nil ? nil : ReadingTapRecognizer(target: nil, action: nil)
         let configuration = WKWebViewConfiguration()
         if let publication {
@@ -492,7 +498,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private var readingSetup: String {
-        "globalThis.browlingoSetReading?.(\(mode == .reading), \(revision), true, \(publicationWordTap != nil));"
+        "globalThis.browlingoSetReading?.(\(mode == .reading), \(revision), true, \(publicationWordTap != nil), \(allowsStudyContext));"
     }
 
     private func updateUserScript() {
@@ -561,9 +567,19 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
             } else {
                 input = nil
             }
+            let studyContext: StudyContext?
+            if allowsStudyContext, let context = payload["studyContext"] as? [String: Any],
+               let text = context["text"] as? String, text.utf16.count <= 360,
+               let offset = context["offset"] as? Int,
+               let leadingCut = context["leadingCut"] as? Bool, let trailingCut = context["trailingCut"] as? Bool {
+                studyContext = StudyContext.atTap(in: text, offset: offset, sourceLabel: webView.title,
+                                                  leadingCut: leadingCut, trailingCut: trailingCut)
+            } else {
+                studyContext = nil
+            }
             onLookup?(LookupRequest(candidates: nearby.isEmpty ? candidates : nearby, upperHalf: upper,
                                     japanese: japanese, anchor: anchor, sourceWord: nearby.last ?? candidates.first,
-                                    dictionaryInput: input))
+                                    dictionaryInput: input, studyContext: studyContext))
         }
     }
 

@@ -389,6 +389,17 @@ private struct ReviewView: View {
                 }
                 Text(verbatim: card.word.text).accessibilityIdentifier("review.answer")
                 Text(verbatim: card.word.dictionary).font(.caption).foregroundStyle(.secondary)
+                if let context = card.studyContext {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Original context").font(.subheadline.weight(.semibold))
+                        Text(verbatim: context.excerpt).accessibilityIdentifier("review.excerpt")
+                        if let label = context.sourceLabel {
+                            Text(verbatim: label).font(.caption).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("review.source-label")
+                        }
+                    }
+                }
             }
         }
         .padding(24)
