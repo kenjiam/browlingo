@@ -608,15 +608,23 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(general.waitForExistence(timeout: 5))
         attach("learning-shared-decks")
         general.tap()
+        XCTAssertTrue(learningText(in: app, id: "learning.selected-deck", label: "General").waitForExistence(timeout: 5))
         let manageDeck = app.buttons["learning.manage-deck"]
         XCTAssertTrue(manageDeck.waitForExistence(timeout: 5))
+        if !manageDeck.isHittable { app.swipeDown() }
+        XCTAssertTrue(manageDeck.isHittable)
         manageDeck.tap()
         XCTAssertTrue(app.navigationBars["Manage Deck"].waitForExistence(timeout: 5))
-        let link = app.switches["learning.deck-link"]
-        XCTAssertTrue(readySwitch("learning.deck-link", value: "0", in: app).waitForExistence(timeout: 5))
+        let link = deckLinkAction("Link to This Profile", in: app)
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
         XCTAssertTrue(link.isHittable)
         link.tap()
-        XCTAssertTrue(readySwitch("learning.deck-link", value: "1", in: app).waitForExistence(timeout: 5))
+        let unlink = deckLinkAction("Unlink from This Profile", in: app)
+        XCTAssertTrue(unlink.waitForExistence(timeout: 5))
+        unlink.tap()
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+        XCTAssertTrue(unlink.waitForExistence(timeout: 5))
         app.navigationBars["Manage Deck"].buttons["Done"].tap()
         let words = app.buttons["learning.words"]
         XCTAssertTrue(words.waitForExistence(timeout: 5))
@@ -637,9 +645,8 @@ final class BrowlingoUITests: XCTestCase {
         chooseProfileOption(in: relaunched, picker: "profile.active", option: "Default")
         XCTAssertTrue(profilePicker(in: relaunched, id: "profile.results-language", value: "Automatic").waitForExistence(timeout: 5))
         openLanguageSearch(in: relaunched)
-        let shared = relaunched.switches["search.option.ko.naver"]
+        let shared = searchOption("naver", value: "Off", in: relaunched)
         XCTAssertTrue(shared.waitForExistence(timeout: 5))
-        XCTAssertEqual(shared.value as? String, "0")
         showSettingsHome(in: relaunched)
         XCTAssertTrue(profilePicker(in: relaunched, id: "profile.inflection-language", value: "Exact matches only").exists)
         revealSettingsRow(relaunched.buttons["profile.word-index"], scrollingDown: true, in: relaunched)
@@ -808,10 +815,16 @@ final class BrowlingoUITests: XCTestCase {
         app.terminate()
 
         let reopened = startApp(restoredPage: "Linked destination")
-        reopened.buttons["browser.page-tools"].tap()
-        reopened.buttons["Tabs"].tap()
-        XCTAssertTrue(reopened.buttons["browser.new-private-tab"].waitForExistence(timeout: 6))
-        XCTAssertEqual(reopened.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Close ")).count, 2)
+        guard openRestoredTabs(in: reopened) else {
+            XCTFail("The Tabs menu command did not present the restored tab list.")
+            return
+        }
+        XCTAssertTrue(reopened.buttons["browser.new-private-tab"].exists)
+        let normalTabs = reopened.buttons.matching(identifier: "browser.close-normal-tab")
+        XCTAssertEqual(normalTabs.count, 2)
+        XCTAssertTrue(normalTabs.matching(NSPredicate(format: "label == %@", "Close Reading fixture")).firstMatch.exists)
+        XCTAssertTrue(normalTabs.matching(NSPredicate(format: "label == %@", "Close Linked destination")).firstMatch.exists)
+        XCTAssertEqual(reopened.buttons.matching(identifier: "browser.close-private-tab").count, 0)
         reopened.buttons["page-tools.done"].tap()
         reopened.buttons["browser.page-tools"].tap()
         reopened.buttons["History"].tap()
@@ -849,6 +862,38 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertLessThan(current.frame.midY, management.frame.midY)
         XCTAssertLessThan(management.frame.midY, importer.frame.midY)
         attach("settings-home")
+    }
+
+    @MainActor
+    private func openRestoredTabs(in app: XCUIApplication) -> Bool {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let banner = springboard.descendants(matching: .any).matching(identifier: "NotificationShortLookView").firstMatch
+        let tools = app.descendants(matching: .any).matching(identifier: "browser.page-tools").firstMatch
+        let command = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ OR (identifier == %@ AND label == %@)",
+            "browser.tabs-command", "square.on.square", "Tabs"
+        )).firstMatch
+        let title = app.navigationBars["Tabs"]
+        let done = app.buttons["page-tools.done"]
+
+        for _ in 0..<2 {
+            guard app.wait(for: .runningForeground, timeout: 10) else { return false }
+            if banner.exists, !banner.waitForNonExistence(timeout: 15) { return false }
+            if title.exists && done.exists { return true }
+
+            if !command.isHittable {
+                guard tools.waitForExistence(timeout: 5), tools.isHittable else { continue }
+                tools.tap()
+            }
+
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true AND enabled == true"),
+                                                  object: command)
+            if XCTWaiter.wait(for: [ready], timeout: 8) != .completed { continue }
+            command.tap()
+            if title.waitForExistence(timeout: 10), done.waitForExistence(timeout: 5) { return true }
+            // An interrupted tap can leave the same menu open. Resolve its action again before reopening it.
+        }
+        return false
     }
 
     @MainActor
@@ -931,13 +976,7 @@ final class BrowlingoUITests: XCTestCase {
 
         prepareIndexProfile("Japanese Study", provider: "Naver", in: app)
         app.tabBars.buttons["Learning"].tap()
-        app.buttons["learning.new-deck"].tap()
-        let newDeck = app.alerts["New deck"]
-        let deckName = newDeck.textFields["Deck name"]
-        XCTAssertTrue(deckName.waitForExistence(timeout: 5))
-        deckName.tap()
-        deckName.typeText("Japanese")
-        newDeck.buttons["Create"].tap()
+        createLanguageDeck("Japanese", tag: "ja", in: app)
         XCTAssertTrue(learningText(in: app, id: "learning.selected-deck", label: "Japanese").waitForExistence(timeout: 5))
 
         app.tabBars.buttons["Browser"].tap()
@@ -1167,30 +1206,35 @@ final class BrowlingoUITests: XCTestCase {
                 chooseProfileOption(in: app, picker: "search.new-engine", option: provider)
             }
             app.buttons["search.create-option"].tap()
-            XCTAssertTrue(app.switches["search.option.ko.\(provider.lowercased())"].waitForExistence(timeout: 5))
+            XCTAssertTrue(searchOption(provider.lowercased(), value: "Off", in: app).waitForExistence(timeout: 5))
         }
-        let google = app.switches["search.option.ko.google"]
-        let naver = app.switches["search.option.ko.naver"]
-        XCTAssertTrue(readySwitch("search.option.ko.google", value: "0", in: app).waitForExistence(timeout: 5))
-        XCTAssertTrue(google.isHittable)
-        google.tap()
-        XCTAssertTrue(readySwitch("search.option.ko.google", value: "1", in: app).waitForExistence(timeout: 5))
+        let googleOff = searchOption("google", value: "Off", in: app)
+        let naverOff = searchOption("naver", value: "Off", in: app)
+        let naverOn = searchOption("naver", value: "On", in: app)
+        XCTAssertTrue(googleOff.isHittable)
+        googleOff.tap()
+        XCTAssertTrue(searchOption("google", value: "On", in: app).waitForExistence(timeout: 5))
         let filter = app.buttons["search.result-language.ko"]
         XCTAssertTrue(filter.waitForExistence(timeout: 5))
-        XCTAssertTrue(readySwitch("search.option.ko.naver", value: "0", in: app).waitForExistence(timeout: 5))
-        XCTAssertTrue(naver.isHittable)
-        naver.tap()
-        XCTAssertTrue(readySwitch("search.option.ko.naver", value: "1", in: app).waitForExistence(timeout: 5))
-        XCTAssertTrue(readySwitch("search.option.ko.google", value: "0", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(naverOff.isHittable)
+        naverOff.tap()
+        XCTAssertTrue(naverOn.waitForExistence(timeout: 5))
+        XCTAssertTrue(googleOff.waitForExistence(timeout: 5))
         XCTAssertTrue(filter.waitForNonExistence(timeout: 5))
         attach("settings-language-search")
         showSettingsHome(in: app)
     }
 
     @MainActor
-    private func readySwitch(_ identifier: String, value: String, in app: XCUIApplication) -> XCUIElement {
-        app.switches.matching(NSPredicate(format: "identifier == %@ AND enabled == true AND value == %@",
-                                         identifier, value)).firstMatch
+    private func searchOption(_ engine: String, value: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier == %@ AND enabled == true AND value == %@",
+                                        "search.option.ko.\(engine)", value)).firstMatch
+    }
+
+    @MainActor
+    private func deckLinkAction(_ label: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier == %@ AND enabled == true AND label == %@",
+                                        "learning.deck-link", label)).firstMatch
     }
 
     @MainActor

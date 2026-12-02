@@ -2,7 +2,7 @@
 """Map the iPhone test suite to jobs and verify each job's named attachments."""
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 import json
 from pathlib import Path
 import re
@@ -77,16 +77,31 @@ def verify_coverage():
     ])
 
 
-def export_screenshots(attachments, expected):
+def passing_cases(test_log):
+    outcomes = defaultdict(set)
+    pattern = r"^\s*Test Case '-\[BrowlingoUITests\.BrowlingoUITests (test\w+)\]' (passed|failed|skipped)\b"
+    for test, outcome in re.findall(pattern, test_log.read_text(encoding="utf-8", errors="replace"), flags=re.MULTILINE):
+        outcomes[test].add(outcome)
+    return {test for test, results in outcomes.items() if results == {"passed"}}
+
+
+def export_screenshots(attachments, cases):
+    expected = {scene for scenes in cases.values() for scene in scenes}
+    if not expected:
+        print("No named screenshots from completed passing UI tests to export.")
+        return
     manifest = attachments / "manifest.json"
     if not manifest.is_file():
         raise SystemExit("Missing xcresult attachment manifest.")
     sources = {}
     for group in json.loads(manifest.read_text(encoding="utf-8")):
+        test = group.get("testIdentifier", "").rsplit("/", maxsplit=1)[-1].removesuffix("()")
+        if test not in cases:
+            continue
         for attachment in group.get("attachments", []):
             name = attachment.get("suggestedHumanReadableName") or ""
             scene = re.split(r"[._\s]", name, maxsplit=1)[0]
-            if scene not in expected:
+            if scene not in cases[test]:
                 continue
             if scene in sources:
                 raise SystemExit(f"Repeated PNG attachment for {scene}.")
@@ -116,6 +131,7 @@ def main():
     export = commands.add_parser("export")
     export.add_argument("shard", choices=["all", *SHARDS])
     export.add_argument("attachments", type=Path)
+    export.add_argument("--passing-test-log", type=Path)
     args = cli.parse_args()
 
     verify_coverage()
@@ -124,8 +140,11 @@ def main():
             print(f"-only-testing:BrowlingoUITests/BrowlingoUITests/{test}")
     elif args.command == "export":
         groups = SHARDS.values() if args.shard == "all" else [SHARDS[args.shard]]
-        expected = {scene for group in groups for scenes in group.values() for scene in scenes}
-        export_screenshots(args.attachments, expected)
+        cases = {test: scenes for group in groups for test, scenes in group.items()}
+        if args.passing_test_log:
+            verified = passing_cases(args.passing_test_log)
+            cases = {test: scenes for test, scenes in cases.items() if test in verified}
+        export_screenshots(args.attachments, cases)
 
 
 if __name__ == "__main__":

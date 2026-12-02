@@ -316,6 +316,7 @@ struct BrowserTabsView: View {
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Close \(tab.name)")
+                .accessibilityIdentifier(privateMode ? "browser.close-private-tab" : "browser.close-normal-tab")
             }
             .buttonStyle(.borderless)
         }

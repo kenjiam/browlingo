@@ -879,6 +879,7 @@ private struct BrowserView: View {
     private var browserMenu: some View {
         Menu {
             Button("Tabs", systemImage: "square.on.square", action: openTabs)
+                .accessibilityIdentifier("browser.tabs-command")
             Button("Bookmarks", systemImage: "bookmarks") { sheet = .bookmarks }
                 .disabled(session.isPrivate)
             Button("History", systemImage: "clock.arrow.circlepath") { sheet = .history }

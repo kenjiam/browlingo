@@ -9,8 +9,6 @@ struct LearningView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var showsNewDeck = false
     @State private var assigningLanguage: LearningDeck?
-    @State private var managedDeckID: Int64?
-    @State private var showingDeckManagement = false
     @State private var relatedOnly = false
     @State private var deckOrder = DeckOrder.recommended
     #if DEBUG
@@ -53,9 +51,6 @@ struct LearningView: View {
                     _ = await library.assignDeckLanguage(deck.id, language: language)
                 }
             }
-            .sheet(isPresented: $showingDeckManagement) {
-                if let managedDeckID { DeckManagementView(library: library, deckID: managedDeckID) }
-            }
         }
         .task(id: isActive && scenePhase == .active) {
             guard isActive, scenePhase == .active else { return }
@@ -81,9 +76,12 @@ struct LearningView: View {
             }
             Text("\(deck.dueCount) due").font(.largeTitle.bold()).monospacedDigit()
                 .accessibilityIdentifier("learning.due")
-            Button("Manage Deck", systemImage: "ellipsis.circle") {
-                managedDeckID = deck.id
-                showingDeckManagement = true
+            NavigationLink {
+                DeckManagementView(library: library, deckID: deck.id)
+            } label: {
+                Label("Manage Deck", systemImage: "ellipsis.circle")
+                    .frame(minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .accessibilityIdentifier("learning.manage-deck")
             if deck.cardCount == 0 {
@@ -296,45 +294,39 @@ private struct DeckManagementView: View {
     @State private var confirmingDeletion = false
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if let deck = library.learning?.decks.first(where: { $0.id == deckID }) {
-                    Section {
-                        LabeledContent("Deck", value: deck.name)
-                        LabeledContent("Front language", value: deck.language?.title ?? String(localized: "Language unassigned"))
-                    }
-                    Section {
-                        HStack {
-                            Text("Link to This Profile").accessibilityHidden(true)
-                            Spacer()
-                            Toggle("Link to This Profile", isOn: Binding(
-                                get: { deck.directlyLinked },
-                                set: { linked in Task { await library.setDeckLinked(deckID, linked: linked) } }
-                            ))
-                            .labelsHidden()
-                            .accessibilityIdentifier("learning.deck-link")
-                            .disabled(library.profileControlsDisabled)
-                        }
-                    } footer: {
-                        Text("Changing the link keeps the deck and its review progress.")
-                    }
-                    Button("Delete Deck", role: .destructive) { confirmingDeletion = true }
-                        .disabled(library.profileControlsDisabled)
+        Form {
+            if let deck = library.learning?.decks.first(where: { $0.id == deckID }) {
+                Section {
+                    LabeledContent("Deck", value: deck.name)
+                    LabeledContent("Front language", value: deck.language?.title ?? String(localized: "Language unassigned"))
                 }
-            }
-            .navigationTitle("Manage Deck")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
-            .confirmationDialog("Delete this deck from all profiles?", isPresented: $confirmingDeletion, titleVisibility: .visible) {
-                Button("Delete Deck", role: .destructive) {
-                    dismiss()
-                    Task { await library.deleteDeck(deckID) }
+                Section {
+                    Button {
+                        Task { await library.setDeckLinked(deckID, linked: !deck.directlyLinked) }
+                    } label: {
+                        Text(deck.directlyLinked ? LocalizedStringKey("Unlink from This Profile") : "Link to This Profile")
+                    }
+                    .accessibilityIdentifier("learning.deck-link")
+                    .disabled(library.profileControlsDisabled)
+                } footer: {
+                    Text("Changing the link keeps the deck and its review progress.")
                 }
-            } message: {
-                Text("This removes the deck and its review progress for everyone using this device.")
+                Button("Delete Deck", role: .destructive) { confirmingDeletion = true }
+                    .disabled(library.profileControlsDisabled)
             }
+        }
+        .navigationTitle("Manage Deck")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+        }
+        .confirmationDialog("Delete this deck from all profiles?", isPresented: $confirmingDeletion, titleVisibility: .visible) {
+            Button("Delete Deck", role: .destructive) {
+                dismiss()
+                Task { await library.deleteDeck(deckID) }
+            }
+        } message: {
+            Text("This removes the deck and its review progress for everyone using this device.")
         }
     }
 }

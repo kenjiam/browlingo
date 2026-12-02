@@ -107,7 +107,13 @@ if [[ -d "$result" ]]; then
     mkdir -p "$attachments"
     xcrun xcresulttool export attachments --path "$result" --output-path "$attachments" || export_status=$?
 fi
-(( test_status == 0 )) || exit "$test_status"
+if (( test_status != 0 )); then
+    if (( export_status == 0 )) && [[ -f "$attachments/manifest.json" ]]; then
+        python3 Scripts/ios-ui-shards.py export "$shard" "$attachments" --passing-test-log "$artifacts/test.log" \
+            || echo "Could not verify named screenshots from the passing UI tests." >&2
+    fi
+    exit "$test_status"
+fi
 (( export_status == 0 )) || exit "$export_status"
 
 python3 Scripts/ios-ui-shards.py export "$shard" "$attachments"

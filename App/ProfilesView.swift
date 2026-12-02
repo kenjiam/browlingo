@@ -223,21 +223,29 @@ private struct LanguageSearchSettingsRow: View {
     let library: LibraryModel
 
     var body: some View {
+        let enabled = option.activeSettings != nil
         Group {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: option.tag.title)
-                    Text(verbatim: option.engine.title).font(.subheadline).foregroundStyle(.secondary)
+            Button {
+                Task { await library.setLanguageSearchCandidate(option.id, enabled: !enabled) }
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: option.tag.title)
+                        Text(verbatim: option.engine.title).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(enabled ? Color.accentColor : Color.secondary)
+                        .accessibilityHidden(true)
                 }
-                .accessibilityHidden(true)
-                Spacer()
-                Toggle("\(option.tag.title) · \(option.engine.title)", isOn: Binding(
-                    get: { option.activeSettings != nil },
-                    set: { enabled in Task { await library.setLanguageSearchCandidate(option.id, enabled: enabled) } }
-                ))
-                .labelsHidden()
-                .accessibilityIdentifier("search.option.\(option.tag.rawValue).\(option.engine.rawValue)")
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(option.tag.title) · \(option.engine.title)")
+            .accessibilityValue(enabled ? Text("On") : Text("Off"))
+            .accessibilityAddTraits(enabled ? .isSelected : [])
+            .accessibilityIdentifier("search.option.\(option.tag.rawValue).\(option.engine.rawValue)")
             if let active = option.activeSettings, option.engine == .google {
                 Picker("Results language", selection: Binding(
                     get: { active.language },

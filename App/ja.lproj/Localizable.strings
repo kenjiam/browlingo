@@ -68,6 +68,7 @@
 "Name" = "名前順";
 "Most Due" = "復習待ちの多い順";
 "Link to This Profile" = "現在のプロファイルにリンク";
+"Unlink from This Profile" = "現在のプロファイルとのリンクを解除";
 "Changing the link keeps the deck and its review progress." = "リンクを変更しても、デッキと復習の進捗は保持されます。";
 "Delete Deck" = "デッキを削除";
 "Delete this deck from all profiles?" = "すべてのプロファイルからこのデッキを削除しますか？";
@@ -91,6 +92,7 @@
 "Automatically Translate Pages" = "ページを自動翻訳";
 "Other Languages" = "その他の言語";
 "Off" = "オフ";
+"On" = "オン";
 "Automatic translation applies in Reading Mode when Browlingo can identify a page’s language." = "Reading Mode で、ページの言語を判定できた場合に自動翻訳します。";
 "Suggested Language Data" = "推奨する言語データ";
 "Dismiss Suggestion" = "提案を閉じる";
