@@ -136,6 +136,11 @@ private final class PDFRecognition: @unchecked Sendable {
 
 @MainActor
 struct LocalPDFReader: View {
+    private enum ReaderSheet: Hashable, Identifiable {
+        case pageText, lookupDetails
+        var id: Self { self }
+    }
+
     let library: LibraryModel
     let catalog: ReaderLibrary
     let isActive: Bool
@@ -151,6 +156,7 @@ struct LocalPDFReader: View {
     @State private var lines: [PDFRecognizedLine] = []
     @State private var selected: PDFReaderHit?
     @State private var lookupAnchor: LookupAnchor?
+    @State private var lookupCardFrame = CGRect.null
     @State private var vocabulary: MediaVocabularySnapshot?
 
     private var statuses: [String: WordStudyStatus] {
@@ -161,7 +167,7 @@ struct LocalPDFReader: View {
     @State private var opening = false
     @State private var openingTask: Task<Void, Never>?
     @State private var attemptedReopen = false
-    @State private var readingText = false
+    @State private var sheet: ReaderSheet?
     @State private var recognition: Task<Void, Never>?
     @State private var recognitionID = UUID()
     @State private var error: String?
@@ -189,14 +195,20 @@ struct LocalPDFReader: View {
 
                 PDFReaderSurface(document: document, pageIndex: pageIndex, direction: direction,
                                  extracted: pageWords, lines: lines, selected: selected, statuses: statuses,
+                                 lookupCardFrame: library.popup == nil ? .null : lookupCardFrame,
+                                 presentingDetails: sheet == .lookupDetails,
                                  lookup: lookup, moveLookupAnchor: { lookupAnchor = $0 },
                                  pageChanged: { index in showPage(index, in: document) },
-                                 dismissLookup: { library.lookup(nil) }, followExternalLink: { openURL($0) })
+                                 dismissLookup: { if sheet != .lookupDetails { library.lookup(nil) } },
+                                 followExternalLink: { openURL($0) })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("PDF page")
                     .accessibilityIdentifier("pdf.canvas")
-                    .modifier(MediaLookupOverlay(library: library, isActive: isActive, anchor: lookupAnchor))
+                    .modifier(MediaLookupOverlay(library: library, isActive: isActive, anchor: lookupAnchor,
+                                                 showDetails: { sheet = .lookupDetails },
+                                                 detailsPresented: sheet == .lookupDetails,
+                                                 cardFrameChanged: { lookupCardFrame = $0 }))
 
                 if !extractedText && lines.isEmpty {
                     if recognition != nil {
@@ -218,7 +230,7 @@ struct LocalPDFReader: View {
                             .foregroundStyle(.secondary)
                             .accessibilityIdentifier("pdf.text-source")
                         Spacer()
-                        Button("Page text") { readingText = true }
+                        Button("Page text") { sheet = .pageText }
                             .accessibilityIdentifier("pdf.page-text")
                     }
                     .padding(.horizontal)
@@ -281,33 +293,43 @@ struct LocalPDFReader: View {
             if closed {
                 selected = nil
                 lookupAnchor = nil
+                lookupCardFrame = .null
             }
         }
         .onDisappear {
-            if isActive { library.lookup(nil) }
+            if isActive, sheet != .lookupDetails { library.lookup(nil) }
             cancelRecognition()
             openingTask?.cancel()
         }
-        .sheet(isPresented: $readingText) {
-            NavigationStack {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
-                        if extractedText {
-                            let paragraphs = Array(pageWords.split(separator: "\n").prefix(150))
-                            ForEach(paragraphs.indices, id: \.self) { index in
-                                readerLine(String(paragraphs[index]))
-                            }
-                        } else {
-                            ForEach(lines) { readerLine($0.text) }
+        .sheet(item: $sheet) { presented in
+            switch presented {
+            case .lookupDetails:
+                DictionaryLookupDetails(library: library, close: { sheet = nil })
+            case .pageText:
+                pageTextSheet
+            }
+        }
+    }
+
+    private var pageTextSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if extractedText {
+                        let paragraphs = Array(pageWords.split(separator: "\n").prefix(150))
+                        ForEach(paragraphs.indices, id: \.self) { index in
+                            readerLine(String(paragraphs[index]))
                         }
+                    } else {
+                        ForEach(lines) { readerLine($0.text) }
                     }
-                    .padding()
                 }
-                .navigationTitle("Page text")
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { readingText = false }
-                    }
+                .padding()
+            }
+            .navigationTitle("Page text")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { sheet = nil }
                 }
             }
         }
@@ -315,7 +337,7 @@ struct LocalPDFReader: View {
 
     private func readerLine(_ text: String) -> some View {
         MediaWords(text: text, statuses: statuses) { request in
-            readingText = false
+            sheet = nil
             lookup(request, nil)
         }
     }
@@ -511,6 +533,8 @@ private struct PDFReaderSurface: UIViewRepresentable {
     let lines: [PDFRecognizedLine]
     let selected: PDFReaderHit?
     let statuses: [String: WordStudyStatus]
+    let lookupCardFrame: CGRect
+    let presentingDetails: Bool
     let lookup: (LookupRequest, PDFReaderHit?) -> Void
     let moveLookupAnchor: (LookupAnchor?) -> Void
     let pageChanged: (Int) -> Void
@@ -605,7 +629,7 @@ private struct PDFReaderSurface: UIViewRepresentable {
         }
 
         @objc func tap(_ sender: UITapGestureRecognizer) {
-            guard sender.state == .ended, let view = sender.view as? PDFView,
+            guard sender.state == .ended, !source.presentingDetails, let view = sender.view as? PDFView,
                   let page = view.page(for: sender.location(in: view), nearest: false),
                   page === source.document.page(at: source.pageIndex) else { return }
             let location = sender.location(in: view)
@@ -679,9 +703,10 @@ private struct PDFReaderSurface: UIViewRepresentable {
         }
 
         @objc private func pageDidChange(_ notification: Notification) {
-            guard !updatingView, let view = notification.object as? PDFView else { return }
+            guard !updatingView, !source.presentingDetails, let view = notification.object as? PDFView else { return }
             Task { @MainActor [weak self, weak view] in
-                guard let self, let view, let page = view.currentPage, view.document === source.document else { return }
+                guard let self, !source.presentingDetails, let view, let page = view.currentPage,
+                      view.document === source.document else { return }
                 let index = source.document.index(for: page)
                 guard index != source.pageIndex, (0..<source.document.pageCount).contains(index) else { return }
                 source.pageChanged(index)
@@ -715,8 +740,11 @@ private struct PDFReaderSurface: UIViewRepresentable {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldReceive touch: UITouch) -> Bool {
-            guard gestureRecognizer === doubleTap, let view = gestureRecognizer.view as? PDFView else { return true }
-            return link(at: touch.location(in: view), in: view) != nil
+            guard let view = gestureRecognizer.view as? PDFView, !source.presentingDetails else { return false }
+            let location = touch.location(in: view)
+            let overlayPoint = CGPoint(x: location.x - view.bounds.minX, y: location.y - view.bounds.minY)
+            guard !source.lookupCardFrame.contains(overlayPoint) else { return false }
+            return gestureRecognizer !== doubleTap || link(at: location, in: view) != nil
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,

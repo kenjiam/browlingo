@@ -143,21 +143,33 @@ struct ReaderDirectionMenu: View {
 
 @MainActor
 struct MediaLookupOverlay: ViewModifier {
+    private enum CoordinateSpace { static let viewport = "mediaLookupViewport" }
+
     let library: LibraryModel
     let isActive: Bool
     var anchor: LookupAnchor?
     var insets: UIEdgeInsets = .zero
     var close: (() -> Void)?
+    var showDetails: (() -> Void)?
+    var detailsPresented = false
+    var cardFrameChanged: ((CGRect) -> Void)?
 
     func body(content: Content) -> some View {
         content.overlay {
             if isActive, let popup = library.popup {
                 LookupPlacement(anchor: anchor, upperHalf: popup.request.upperHalf, insets: insets) {
                     DictionaryPopupView(popup: popup, library: library, close: close ?? { library.lookup(nil) },
-                                        compact: true)
+                                        compact: true, showDetails: showDetails)
+                        .accessibilityHidden(detailsPresented)
+                        .onGeometryChange(for: CGRect.self) { proxy in
+                            proxy.frame(in: .named(CoordinateSpace.viewport))
+                        } action: { frame in
+                            cardFrameChanged?(frame)
+                        }
                 }
             }
         }
+        .coordinateSpace(name: CoordinateSpace.viewport)
     }
 }
 

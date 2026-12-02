@@ -1098,34 +1098,46 @@ struct DictionaryPopupView: View {
     let library: LibraryModel
     let close: () -> Void
     let compact: Bool
+    let showDetails: (() -> Void)?
     @State private var showingDetails = false
 
-    init(popup: LookupPanel, library: LibraryModel, close: @escaping () -> Void, compact: Bool = false) {
+    init(popup: LookupPanel, library: LibraryModel, close: @escaping () -> Void, compact: Bool = false,
+         showDetails: (() -> Void)? = nil) {
         self.popup = popup
         self.library = library
         self.close = close
         self.compact = compact
+        self.showDetails = showDetails
     }
 
     var body: some View {
         DictionaryLookupContent(popup: popup, library: library, close: close,
-                                expand: compact ? { showingDetails = true } : nil)
+                                expand: compact ? (showDetails ?? { showingDetails = true }) : nil)
             .padding(compact ? 10 : 14)
             .frame(maxWidth: 520, alignment: .leading)
             .glassEffect(in: .rect(cornerRadius: compact ? 18 : 24))
             .accessibilityHidden(showingDetails)
             .sheet(isPresented: $showingDetails) {
-                NavigationStack {
-                    if let current = library.popup {
-                        DictionaryLookupContent(popup: current, library: library,
-                                                close: { showingDetails = false }, expand: nil)
-                            .padding()
-                            .navigationTitle("Dictionary lookup")
-                            .navigationBarTitleDisplayMode(.inline)
-                    }
-                }
-                .presentationDetents([.medium, .large])
+                DictionaryLookupDetails(library: library, close: { showingDetails = false })
             }
+    }
+}
+
+@MainActor
+struct DictionaryLookupDetails: View {
+    let library: LibraryModel
+    let close: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            if let current = library.popup {
+                DictionaryLookupContent(popup: current, library: library, close: close, expand: nil)
+                    .padding()
+                    .navigationTitle("Dictionary lookup")
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 
@@ -1203,10 +1215,13 @@ private struct DictionaryLookupContent: View {
                     destinationMenu
                     Spacer(minLength: 4)
                     if let expand {
-                        Button("Show all definitions", systemImage: "arrow.up.left.and.arrow.down.right", action: expand)
-                            .labelStyle(.iconOnly)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .accessibilityIdentifier("lookup.expand")
+                        Button(action: expand) {
+                            Label("Show all definitions", systemImage: "arrow.up.left.and.arrow.down.right")
+                                .labelStyle(.iconOnly)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("lookup.expand")
                     }
                 }
             } else {

@@ -308,6 +308,7 @@ private struct LocalPublicationView: View {
                     .disabled(page == book.pages.count - 1)
             }
             .environment(\.layoutDirection, direction.reversed ? .rightToLeft : .leftToRight)
+            .frame(maxWidth: .infinity)
             .overlay(alignment: .trailing) {
                 Button(highlightsEnabled ? "Turn Word Highlights Off" : "Turn Word Highlights On", systemImage: "highlighter") {
                     highlightsEnabled.toggle()
@@ -320,6 +321,7 @@ private struct LocalPublicationView: View {
             .disabled(!browser.hasOpenedPage)
             .padding(.vertical, 7)
         }
+        .background { PublicationNavigationSwipeScope(isActive: isActive) }
         .toolbar {
             ToolbarItem(placement: .primaryAction) { ReaderDirectionMenu(direction: $direction) }
         }
@@ -390,6 +392,61 @@ private struct LocalPublicationView: View {
         guard book.pages.indices.contains(index) else { return }
         page = index
         browser.openPublicationPage(book.pages[index])
+    }
+}
+
+@MainActor
+private struct PublicationNavigationSwipeScope: UIViewRepresentable {
+    let isActive: Bool
+
+    func makeUIView(context: Context) -> Probe {
+        let view = Probe()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: Probe, context: Context) {
+        view.isReaderActive = isActive
+        view.updateNavigationGesture()
+    }
+
+    static func dismantleUIView(_ view: Probe, coordinator: ()) {
+        view.restoreNavigationGesture()
+    }
+
+    final class Probe: UIView {
+        var isReaderActive = false
+        private weak var contentPop: UIGestureRecognizer?
+        private var wasEnabled = false
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            updateNavigationGesture()
+        }
+
+        func updateNavigationGesture() {
+            guard isReaderActive, window != nil else {
+                restoreNavigationGesture()
+                return
+            }
+            let navigation = sequence(first: self as UIResponder, next: { $0.next })
+                .compactMap { $0 as? UIViewController }
+                .compactMap { ($0 as? UINavigationController) ?? $0.navigationController }
+                .first
+            let gesture = navigation?.interactiveContentPopGestureRecognizer
+            guard gesture !== contentPop else { return }
+            restoreNavigationGesture()
+            guard let gesture else { return }
+            // Interior swipes turn pages. UIKit's separate screen-edge gesture still goes back.
+            contentPop = gesture
+            wasEnabled = gesture.isEnabled
+            gesture.isEnabled = false
+        }
+
+        func restoreNavigationGesture() {
+            contentPop?.isEnabled = wasEnabled
+            contentPop = nil
+        }
     }
 }
 
