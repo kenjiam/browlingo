@@ -328,7 +328,10 @@
       dictionaryTarget = { ...capture, unit };
       message.dictionaryContext = { unit, text: capture.original.slice(capture.from, capture.to),
         offset: capture.hit - capture.from, start: capture.from };
-      if (allowsStudyContext) message.studyContext = captureStudyText(capture);
+      if (allowsStudyContext) {
+        const context = captureStudyText(capture);
+        if (context) message.studyContext = context;
+      }
     }
     if (deferForDoubleTap) {
       // Mount the native dictionary card once the second tap has had a chance to arrive.

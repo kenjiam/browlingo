@@ -620,6 +620,8 @@ final class LibraryTests: XCTestCase {
                 DROP TABLE profile_language_search;
                 DROP TABLE language_search_options;
                 ALTER TABLE study_profiles DROP COLUMN translation_settings;
+                ALTER TABLE learning_cards DROP COLUMN study_excerpt;
+                ALTER TABLE learning_cards DROP COLUMN study_source_label;
                 PRAGMA user_version = 3;
                 """)
 
@@ -659,6 +661,8 @@ final class LibraryTests: XCTestCase {
                 DROP TABLE profile_language_search;
                 DROP TABLE language_search_options;
                 ALTER TABLE study_profiles DROP COLUMN translation_settings;
+                ALTER TABLE learning_cards DROP COLUMN study_excerpt;
+                ALTER TABLE learning_cards DROP COLUMN study_source_label;
                 PRAGMA user_version = 4;
                 """)
             let migrated = LocalLibrary(directory: directory)
