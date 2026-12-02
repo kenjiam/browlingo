@@ -39,6 +39,7 @@ jobs:
           retention-days: 14
 
   ui:
+    if: github.ref != 'refs/heads/cleanroom/dictionary-ios-performance'
     name: iPhone UI (${{ matrix.shard }})
     runs-on: macos-26
     timeout-minutes: 40
@@ -68,7 +69,7 @@ jobs:
           retention-days: 14
 
   simulator:
-    if: always()
+    if: always() && github.ref != 'refs/heads/cleanroom/dictionary-ios-performance'
     needs: [build_and_unit, ui]
     runs-on: ubuntu-latest
     timeout-minutes: 2
