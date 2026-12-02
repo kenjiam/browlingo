@@ -47,3 +47,28 @@ To measure user-facing latency, record a device video that shows the tap or fiel
 Windows verification covers the JavaScript tests, the SQLite statements, fixture integrity, the CI shard manifest, and release resource validation with a synthetic bundle. The migration's release check validates independent distribution bytes and rejects legacy or independent language data embedded in the app. Xcode builds and XCTest execution, physical iOS behavior, practical dictionary coverage, unsigned IPA creation, and tap-to-select latency remain to be verified.
 
 Before a main release, validate the candidate catalog with the existing release checker and use the existing UI test's offline transport for the download, selection and relaunch flow. The test supplies the exact candidate bytes without changing the production URL. If the owner has already made the candidate available at a review commit, a separate HTTPS check can fetch the raw catalog and each digest-named asset at that commit and compare their byte counts and SHA-256 hashes. Verify the production main URLs once the owner publishes those same bytes. The standard iOS scripts require no alternate endpoint.
+
+## iOS simulator lookup measurement
+
+The Debug XCTest `LibraryTests/testMeasureIntegratedDictionaryLookup` runs in the existing iPhone 17 unit job, `bash Scripts/ci-ios.sh build`. Run only the measurement on a Mac with the same Xcode and iOS 26.5 runtime as follows. Retain the Xcode version, host architecture, and exact Swift app commit with the results.
+
+```sh
+xcodebuild -version
+uname -m
+git rev-parse HEAD
+xcodebuild -project Browlingo.xcodeproj -scheme Browlingo -configuration Debug \
+  -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' \
+  -parallel-testing-enabled NO -resultBundlePath DictionaryPerformance.xcresult \
+  CODE_SIGNING_ALLOWED=NO \
+  -only-testing:BrowlingoTests/LibraryTests/testMeasureIntegratedDictionaryLookup test
+xcrun xcresulttool export attachments --path DictionaryPerformance.xcresult --output-path DictionaryPerformanceAttachments
+```
+
+The test creates three independently generated format 3 ZIPs with four banks of 850 rows each, for 10,200 definitions total. The generated archives are temporary and construction is outside the timing windows. The test uses the app's ZIP import, exact SQLite batch index followed by the installed English rules' batch index, and the same first-page lookup and saved-deck read used by the lookup card. The English pack is loaded from the existing verified test resource. Every lookup checks the top headword, dictionary order, and original UTF-16 selection.
+
+- Import elapsed is recorded per dictionary. Exact and English index elapsed are recorded separately for one fresh database. The index times cover the real batch commits and actor calls, with the app's 15 ms background scheduling delay excluded.
+- The 24 cold-connection queries each reopen the already indexed database and include connection setup. The 96 warm queries reuse one primed connection. OS file caches and the process are shared. This separates indexed first access from index construction and says nothing about an app cold launch.
+- Query elapsed starts at the original UTF-16 input and ends when the first page, mapped range, and saved-deck data are available to the caller. The report includes raw nanoseconds and nearest-rank p50 and p95. Correctness is asserted without a timing threshold.
+- Memory reports the Darwin process lifetime peak resident set before import and after all measurements, and their difference when available. A zero difference can reflect an earlier, higher peak. This is a process-wide high-water delta and cannot assign a peak to an individual phase.
+
+Read the `BROWLINGO_DICTIONARY_PERFORMANCE` line in the unit job's `test.log` or the `dictionary-performance.json` attachment in the result bundle. The existing run for `87e4f4d` contains suite times and correctness results. This test is needed to obtain the per-path measurements. The simulator sample excludes gesture delivery, rendering, and time until a person can select or save a result. It supplies no physical-device measurements or cross-product comparison.

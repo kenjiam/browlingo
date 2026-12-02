@@ -1,3 +1,5 @@
+import Darwin
+import Dispatch
 import Foundation
 import SQLite3
 import XCTest
@@ -1494,5 +1496,200 @@ final class LibraryTests: XCTestCase {
         let handle = try XCTUnwrap(database)
         defer { sqlite3_close(handle) }
         XCTAssertEqual(sqlite3_exec(handle, sql, nil, nil, nil), SQLITE_OK)
+    }
+
+    func testMeasureIntegratedDictionaryLookup() async throws {
+        #if targetEnvironment(simulator)
+        let rules = try independentFixture("en")
+        let probes = [
+            ("🪴 The copper lantern glowed.", "copper lantern", "copper lantern"),
+            ("🪴 The sky became pale.", "became", "become"),
+            ("🪴 The visitors went home.", "went", "go"),
+            ("🪴 The keeper looked after the orchard.", "looked after", "look after"),
+        ]
+        let titles = (1...3).map { "Synthetic performance dictionary \($0)" }
+        let rowsPerBank = 850
+        let banksPerDictionary = 4
+        let coldCount = 24
+
+        try await withLibrary { directory, library in
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let archives = try titles.enumerated().map { dictionary, title in
+                try autoreleasepool {
+                    let metadata: [String: Any] = [
+                        "title": title, "revision": "benchmark-1", "format": 3,
+                        "sourceLanguage": "en", "targetLanguage": "en",
+                    ]
+                    var members = [("index.json", try JSONSerialization.data(withJSONObject: metadata, options: .sortedKeys))]
+                    for bank in 0..<banksPerDictionary {
+                        let rows: [[Any]] = (0..<rowsPerBank).map { offset in
+                            let number = bank * rowsPerBank + offset
+                            let term = probes.indices.contains(number) ? probes[number].2 : "observation \(dictionary) \(number)"
+                            return [term, "", "", "", 0, ["Synthetic observation \(dictionary) \(number)."], -1, ""]
+                        }
+                        members.append(("term_bank_\(bank + 1).json", try JSONSerialization.data(withJSONObject: rows)))
+                    }
+                    let url = directory.appending(path: "benchmark-\(dictionary).zip")
+                    try Self.storedBenchmarkZIP(members).write(to: url)
+                    return url
+                }
+            }
+            let residentBefore = Self.processPeakResidentBytes()
+            var importNanoseconds: [UInt64] = []
+            for (url, title) in zip(archives, titles) {
+                let start = DispatchTime.now().uptimeNanoseconds
+                let imported = try await library.importArchive(at: url)
+                importNanoseconds.append(DispatchTime.now().uptimeNanoseconds - start)
+                XCTAssertEqual(imported.title, title)
+                XCTAssertEqual(imported.count, rowsPerBank * banksPerDictionary)
+            }
+
+            let exactIndex = try await measureIndex(.exact, in: library)
+            let englishIndex = try await measureIndex(IndependentDictionary(pack: rules), in: library)
+
+            func measureLookup(_ library: LocalLibrary, probe: Int) async throws -> UInt64 {
+                let (text, visible, headword) = probes[probe]
+                let expected = (text as NSString).range(of: visible)
+                let start = DispatchTime.now().uptimeNanoseconds
+                let input = try XCTUnwrap(DictionaryInput.tap(in: text, at: expected.location, kind: .web,
+                                                              documentID: "benchmark", unitID: "paragraph"))
+                let request = LookupRequest(candidates: [visible], upperHalf: true, japanese: nil, dictionaryInput: input)
+                let page = try await library.lookupPage(request, rules: rules, progress: nil, pageSize: 8)
+                _ = try await library.savedDecks(for: page.definitions)
+                let elapsed = DispatchTime.now().uptimeNanoseconds - start
+                XCTAssertEqual(page.definitions.first?.term, headword, text)
+                XCTAssertEqual(page.definitions.map(\.dictionary), titles, text)
+                XCTAssertEqual(page.selection?.text, visible, text)
+                XCTAssertEqual(page.selection?.segments, [expected], text)
+                return elapsed
+            }
+
+            var cold: [UInt64] = []
+            for sample in 0..<coldCount {
+                let reopened = LocalLibrary(directory: directory)
+                cold.append(try await measureLookup(reopened, probe: sample % probes.count))
+            }
+            let warmed = LocalLibrary(directory: directory)
+            for probe in probes.indices { _ = try await measureLookup(warmed, probe: probe) }
+            var warm: [UInt64] = []
+            for _ in 0..<coldCount {
+                for probe in probes.indices { warm.append(try await measureLookup(warmed, probe: probe)) }
+            }
+            let residentAfter = Self.processPeakResidentBytes()
+            #if arch(arm64)
+            let architecture = "arm64"
+            #else
+            let architecture = "x86_64"
+            #endif
+            var report: [String: Any] = [
+                "schema": 1,
+                "scope": "format-3 ZIP import and persisted SQLite lookup, English pack enabled",
+                "environment": [
+                    "os": ProcessInfo.processInfo.operatingSystemVersionString,
+                    "device": ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "iOS Simulator",
+                    "architecture": architecture,
+                    "activeProcessorCount": ProcessInfo.processInfo.activeProcessorCount,
+                ],
+                "dictionaries": titles.count,
+                "definitions": titles.count * rowsPerBank * banksPerDictionary,
+                "probes": probes.map { $0.1 },
+                "importNanoseconds": importNanoseconds,
+                "exactIndexNanoseconds": exactIndex,
+                "englishIndexNanoseconds": englishIndex,
+                "coldConnectionQuery": Self.lookupTiming(cold),
+                "warmConnectionQuery": Self.lookupTiming(warm),
+            ]
+            if let before = residentBefore, let after = residentAfter, after >= before {
+                report["processPeakResidentBytesBefore"] = before
+                report["processPeakResidentBytesAfter"] = after
+                report["processPeakResidentIncreaseBytes"] = after - before
+            }
+            let json = try JSONSerialization.data(withJSONObject: report, options: .sortedKeys)
+            print("BROWLINGO_DICTIONARY_PERFORMANCE \(String(decoding: json, as: UTF8.self))")
+            let artifact = XCTAttachment(data: json, uniformTypeIdentifier: "public.json")
+            artifact.name = "dictionary-performance.json"
+            artifact.lifetime = .keepAlways
+            add(artifact)
+        }
+        #else
+        throw XCTSkip("Dictionary performance samples target the iOS Simulator.")
+        #endif
+    }
+
+    private func measureIndex(_ index: IndependentDictionary, in library: LocalLibrary) async throws -> UInt64 {
+        let start = DispatchTime.now().uptimeNanoseconds
+        for _ in 0..<128 {
+            if !(try await library.prepareDictionaryIndexBatch(using: index)) {
+                return DispatchTime.now().uptimeNanoseconds - start
+            }
+        }
+        throw DictionaryBenchmarkError.indexDidNotFinish
+    }
+
+    private enum DictionaryBenchmarkError: Error {
+        case indexDidNotFinish
+    }
+
+    private static func lookupTiming(_ samples: [UInt64]) -> [String: Any] {
+        let sorted = samples.sorted()
+        return [
+            "p50Nanoseconds": sorted[(sorted.count * 50 + 99) / 100 - 1],
+            "p95Nanoseconds": sorted[(sorted.count * 95 + 99) / 100 - 1],
+            "rawNanoseconds": samples,
+        ]
+    }
+
+    private static func processPeakResidentBytes() -> Int64? {
+        var usage = rusage()
+        // Darwin reports the lifetime high-water resident set in bytes.
+        guard getrusage(Int32(RUSAGE_SELF), &usage) == 0, usage.ru_maxrss > 0 else { return nil }
+        return Int64(usage.ru_maxrss)
+    }
+
+    private static func storedBenchmarkZIP(_ members: [(String, Data)]) -> Data {
+        func append<T: FixedWidthInteger>(_ values: [T], to data: inout Data) {
+            for value in values {
+                var littleEndian = value.littleEndian
+                Swift.withUnsafeBytes(of: &littleEndian) { data.append(contentsOf: $0) }
+            }
+        }
+
+        let crcTable = (0..<256).map { index in
+            (0..<8).reduce(UInt32(index)) { crc, _ in
+                (crc >> 1) ^ (crc & 1 == 0 ? 0 : 0xedb8_8320)
+            }
+        }
+        var zip = Data()
+        var directory = Data()
+        for (name, contents) in members {
+            let filename = Data(name.utf8)
+            let crc = ~contents.reduce(UInt32.max) { crc, byte in
+                (crc >> 8) ^ crcTable[Int(UInt8(truncatingIfNeeded: crc) ^ byte)]
+            }
+            let offset = UInt32(zip.count)
+            let size = UInt32(contents.count)
+            // Version needed, flags, stored method, DOS time and DOS date.
+            let sharedHeader: [UInt16] = [20, 0, 0, 0, 0x0021]
+            append([UInt32(0x0403_4b50)], to: &zip)
+            append(sharedHeader, to: &zip)
+            append([crc, size, size], to: &zip)
+            append([UInt16(filename.count), 0], to: &zip) // Name and extra lengths.
+            zip.append(filename)
+            zip.append(contents)
+
+            append([UInt32(0x0201_4b50)], to: &directory)
+            append([UInt16(20)] + sharedHeader, to: &directory)
+            append([crc, size, size], to: &directory)
+            append([UInt16(filename.count), 0, 0, 0, 0], to: &directory)
+            append([0, offset], to: &directory) // External attributes and local header offset.
+            directory.append(filename)
+        }
+        let start = UInt32(zip.count)
+        zip.append(directory)
+        append([UInt32(0x0605_4b50)], to: &zip)
+        append([UInt16(0), 0, UInt16(members.count), UInt16(members.count)], to: &zip)
+        append([UInt32(directory.count), start], to: &zip)
+        append([UInt16(0)], to: &zip) // No comment.
+        return zip
     }
 }
