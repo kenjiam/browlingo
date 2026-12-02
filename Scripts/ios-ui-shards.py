@@ -30,7 +30,7 @@ SHARDS = {
         ),
         "testReadingModeShowsAndRestoresInlineTranslationsUsingFixtureEngine": (
             "settings-translation", "browser-selection-translation", "browser-page-translation",
-            "browser-page-translation-structure", "browser-page-translation-discussion",
+            "browser-page-translation-structure", "browser-page-translation-discussion", "browser-scroll-edges",
         ),
     },
     "study": {

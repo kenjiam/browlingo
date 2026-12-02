@@ -688,6 +688,11 @@ private struct BrowserView: View {
 
     private var saveAddress: URL? { browser.page.flatMap { browser.savedAddress(for: $0) } }
 
+    private var showsSoftTopEdge: Bool {
+        browser.hasOpenedPage && !browser.isProtectedVideoPage &&
+            translation.status == nil && browser.error == nil && session.error == nil
+    }
+
     private var isPageSaved: Bool {
         guard let saveAddress else { return false }
         return library.readingPages.contains { $0.url == saveAddress }
@@ -696,7 +701,6 @@ private struct BrowserView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                browserBar
                 translationNotice
 
                 if let error = browser.error ?? session.error {
@@ -717,7 +721,7 @@ private struct BrowserView: View {
                 PageWordHighlights(browser: browser, library: library,
                                    enabled: browser.mode == .reading && highlightsEnabled && !browser.isProtectedVideoPage,
                                    isActive: isActive && sheet == nil && !editingAddress) { marks in
-                    WebContent(view: browser.webView)
+                    WebContent(view: browser.webView, browserSoftTopEdge: showsSoftTopEdge)
                         .overlay {
                             if !marks.isEmpty {
                                 PageHighlightOverlay(marks: marks)
@@ -739,6 +743,7 @@ private struct BrowserView: View {
                         }
                 }
             }
+            .safeAreaBar(edge: .top, spacing: 0) { browserBar }
             .toolbar(.hidden, for: .navigationBar)
             .onAppear(perform: updateAddress)
             .onChange(of: browser.currentURL) { _, _ in updateAddress() }
@@ -1393,6 +1398,15 @@ private struct LookupPlacement: Layout {
 @MainActor
 struct WebContent: UIViewRepresentable {
     let view: WKWebView
+    var browserSoftTopEdge: Bool? = nil
+
     func makeUIView(context: Context) -> WKWebView { view }
-    func updateUIView(_ view: WKWebView, context: Context) {}
+
+    func updateUIView(_ view: WKWebView, context: Context) {
+        guard let browserSoftTopEdge else { return }
+        // The pinned Browser bar owns the top edge. The system tab bar owns the bottom.
+        let effect = view.scrollView.topEdgeEffect
+        if effect.style != .soft { effect.style = .soft }
+        if effect.isHidden == browserSoftTopEdge { effect.isHidden = !browserSoftTopEdge }
+    }
 }

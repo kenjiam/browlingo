@@ -398,10 +398,18 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(status.waitForNonExistence(timeout: 5))
         XCTAssertTrue(harbor.waitForExistence(timeout: 5))
 
+        let web = app.webViews.firstMatch
+        let pageHeading = web.staticTexts["Translation fixture"]
+        XCTAssertTrue(pageHeading.isHittable)
+        web.swipeUp()
+        XCTAssertFalse(pageHeading.isHittable)
+        attach("browser-scroll-edges")
+        revealTranslationContent(harbor, scrollingDown: false, in: web)
+        XCTAssertTrue(harbor.isHittable)
+
         requestFixtureTranslation("Translate Page", in: app)
         XCTAssertTrue(status.waitForExistence(timeout: 8))
         XCTAssertTrue(harbor.exists)
-        let web = app.webViews.firstMatch
         let paragraph = web.staticTexts["[Fixture ja] The cedar grows beside the harbor, where boats rest."]
         XCTAssertTrue(paragraph.waitForExistence(timeout: 5))
         attach("browser-page-translation")
