@@ -1,8 +1,159 @@
 import Foundation
 import NaturalLanguage
+import Observation
+
+enum ReaderDirection: String, CaseIterable, Codable, Identifiable {
+    case leftToRight, rightToLeft
+
+    static let preferenceKey = "reader.defaultDirection"
+    static var appDefault: Self { UserDefaults.standard.string(forKey: preferenceKey).flatMap(Self.init(rawValue:)) ?? .leftToRight }
+    var id: Self { self }
+    var reversed: Bool { self == .rightToLeft }
+    var nextIcon: String { reversed ? "chevron.left" : "chevron.right" }
+    var previousIcon: String { reversed ? "chevron.right" : "chevron.left" }
+}
+
+struct ReaderLibraryEntry: Identifiable, Codable, Equatable, Sendable {
+    enum Kind: String, Codable, Sendable {
+        case pdf, epub, mokuroFolder, mokuroFiles, video, subtitles
+    }
+
+    let id: UUID
+    let kind: Kind
+    var title: String
+    var source: Data
+    var companion: Data?
+    var direction: ReaderDirection?
+    var page = 0
+    var pagePath: String?
+    var openedAt = Date()
+
+    func position(in pages: [String]) -> Int {
+        if pages.indices.contains(page), pages[page] == pagePath { return page }
+        return pagePath.flatMap { pages.firstIndex(of: $0) } ?? 0
+    }
+}
+
+@MainActor
+@Observable
+final class ReaderLibrary {
+    typealias Entry = ReaderLibraryEntry
+
+    private let directory: URL
+    private(set) var entries: [Entry] = []
+    private(set) var issue: String?
+
+    init(resumeFile: URL) {
+        directory = resumeFile.deletingPathExtension().appendingPathExtension("media")
+        if let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+            entries = files.compactMap { file in
+                guard file.pathExtension == "plist",
+                      let data = try? PublicationBytes.read(file, limit: 160 * 1_024),
+                      let entry = try? PropertyListDecoder().decode(Entry.self, from: data),
+                      entry.id.uuidString == file.deletingPathExtension().lastPathComponent,
+                      Self.valid(entry) else { return nil }
+                return entry
+            }.sorted { $0.openedAt > $1.openedAt }
+        }
+        // Keep the old file available to older app versions. Import it once when upgrading.
+        let migration = directory.appending(path: ".legacy-imported")
+        if !FileManager.default.fileExists(atPath: migration.path), let resume = PublicationResume.load(from: resumeFile) {
+            let kind: Entry.Kind = switch resume.kind {
+            case .epub: .epub
+            case .mokuroFolder: .mokuroFolder
+            case .mokuroFiles: .mokuroFiles
+            }
+            var entry = Entry(id: UUID(), kind: kind, title: resume.title, source: resume.source,
+                              companion: resume.images, page: resume.index, pagePath: resume.path)
+            entry.openedAt = .distantPast
+            if entries.contains(where: { matches($0, kind: kind, source: resume.source, companion: resume.images) })
+                || save(entry) {
+                do { try Data().write(to: migration, options: .atomic) }
+                catch { issue = error.localizedDescription }
+            }
+        }
+    }
+
+    func open(_ kind: Entry.Kind, title: String, source: Data, companion: Data? = nil) -> Entry {
+        var entry = entries.first { matches($0, kind: kind, source: source, companion: companion) }
+            ?? Entry(id: UUID(), kind: kind, title: title, source: source, companion: companion)
+        entry.title = String(decoding: title.utf8.prefix(2_000), as: UTF8.self)
+        entry.source = source
+        entry.openedAt = Date()
+        if kind != .video || companion != nil { entry.companion = companion }
+        save(entry)
+        return entry
+    }
+
+    func update(_ id: Entry.ID, _ change: (inout Entry) -> Void) {
+        guard var entry = entries.first(where: { $0.id == id }) else { return }
+        let previous = entry
+        change(&entry)
+        if entry != previous { save(entry) }
+    }
+
+    func opened(_ entry: Entry) {
+        update(entry.id) {
+            $0.openedAt = Date()
+            if let refreshed = Self.refresh($0.source) { $0.source = refreshed }
+            if let companion = $0.companion, let refreshed = Self.refresh(companion) { $0.companion = refreshed }
+        }
+    }
+
+    private func matches(_ entry: Entry, kind: Entry.Kind, source: Data, companion: Data?) -> Bool {
+        guard entry.kind == kind, Self.sameFile(entry.source, source) else { return false }
+        guard kind == .mokuroFiles else { return true }
+        guard let existing = entry.companion, let companion else { return false }
+        return Self.sameFile(existing, companion)
+    }
+
+    private static func sameFile(_ first: Data, _ second: Data) -> Bool {
+        if first == second { return true }
+        guard let a = try? PublicationResume.resolve(first, allowStale: true),
+              let b = try? PublicationResume.resolve(second, allowStale: true) else { return false }
+        return a.standardizedFileURL.resolvingSymlinksInPath() == b.standardizedFileURL.resolvingSymlinksInPath()
+    }
+
+    private static func refresh(_ bookmark: Data) -> Data? {
+        guard (try? PublicationResume.resolve(bookmark)) == nil,
+              let current = try? PublicationResume.resolve(bookmark, allowStale: true) else { return nil }
+        return try? PublicationResume.bookmark(for: current)
+    }
+
+    private static func valid(_ entry: Entry) -> Bool {
+        let bookmarkLimit = 64 * 1_024
+        return !entry.source.isEmpty && entry.source.count <= bookmarkLimit &&
+            (entry.companion.map { !$0.isEmpty && $0.count <= bookmarkLimit } ?? true) &&
+            (entry.kind != .mokuroFiles || entry.companion != nil) &&
+            (entry.companion == nil || entry.kind == .mokuroFiles || entry.kind == .video) &&
+            entry.title.utf8.count <= 2_048 && (0..<2_000).contains(entry.page) &&
+            (entry.pagePath.map(PublicationPath.isSafe) ?? true)
+    }
+
+    @discardableResult
+    private func save(_ entry: Entry) -> Bool {
+        do {
+            guard Self.valid(entry) else { throw MediaReaderError.invalidFile }
+            let encoder = PropertyListEncoder()
+            encoder.outputFormat = .binary
+            let data = try encoder.encode(entry)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try data.write(to: directory.appending(path: "\(entry.id.uuidString).plist"), options: .atomic)
+            entries.removeAll { $0.id == entry.id }
+            entries.append(entry)
+            entries.sort { $0.openedAt > $1.openedAt }
+            return true
+        } catch {
+            issue = error.localizedDescription
+            return false
+        }
+    }
+
+    func clearIssue() { issue = nil }
+}
 
 enum MediaReaderError: LocalizedError {
-    case invalidFile, fileTooLarge, unreadablePDF, invalidSubtitles, noText, invalidMediaURL
+    case invalidFile, fileTooLarge, unreadablePDF, invalidSubtitles, noText, invalidMediaURL, unavailable
 
     var errorDescription: String? {
         switch self {
@@ -12,6 +163,7 @@ enum MediaReaderError: LocalizedError {
         case .invalidSubtitles: "No readable subtitles were found. Choose a UTF-8 SRT or WebVTT file."
         case .noText: "No readable words were found on this page."
         case .invalidMediaURL: "Enter a direct HTTPS video or HLS address without credentials."
+        case .unavailable: "This file is unavailable. Check its location or download it in Files, then choose it again."
         }
     }
 }
@@ -32,16 +184,24 @@ final class ReaderFile: @unchecked Sendable {
     }
 
     func read(upTo limit: Int) throws -> Data {
+        try coordinated { file in
+            let handle = try FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+            let data = try handle.read(upToCount: limit + 1) ?? Data()
+            guard data.count <= limit else { throw MediaReaderError.fileTooLarge }
+            return data
+        }
+    }
+
+    func coordinated<T>(_ read: (URL) throws -> T) throws -> T {
+        let status = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]).ubiquitousItemDownloadingStatus
+        if status == .notDownloaded {
+            try FileManager.default.startDownloadingUbiquitousItem(at: url)
+        }
         var coordinationError: NSError?
-        var result: Result<Data, Error>?
+        var result: Result<T, Error>?
         NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinationError) { file in
-            result = Result {
-                let handle = try FileHandle(forReadingFrom: file)
-                defer { try? handle.close() }
-                let data = try handle.read(upToCount: limit + 1) ?? Data()
-                guard data.count <= limit else { throw MediaReaderError.fileTooLarge }
-                return data
-            }
+            result = Result { try read(file) }
         }
         if let coordinationError { throw coordinationError }
         guard let result else { throw MediaReaderError.invalidFile }
@@ -81,8 +241,8 @@ enum MediaLexicon {
     }
 
     static func lookupRequest(in text: String, words: [MediaWord], at index: Int,
-                              japanese: JapaneseTapContext? = nil) -> LookupRequest {
-        LookupRequest(candidates: candidates(in: text, words: words, at: index), upperHalf: true,
+                              japanese: JapaneseTapContext? = nil, upperHalf: Bool = true) -> LookupRequest {
+        LookupRequest(candidates: candidates(in: text, words: words, at: index), upperHalf: upperHalf,
                       japanese: japanese ?? japaneseContext(in: text, at: words[index].range.lowerBound))
     }
 

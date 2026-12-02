@@ -35,11 +35,13 @@ struct MokuroPublication {
     }
 
     static func open(folder url: URL, descriptor: Data? = nil, name: String? = nil) throws -> LocalPublication {
-        try PublicationBytes.coordinated(url) { root in
+        let access = try ReaderFile(url)
+        defer { withExtendedLifetime(access) {} }
+        let (root, jsonFile): (URL, URL?) = try access.coordinated { root in
             guard try root.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
                 throw PublicationError.unreadable
             }
-            if let descriptor, let name { return try render(descriptor, name: name, folder: root) }
+            if descriptor != nil, name != nil { return (root, nil) }
             guard let entries = FileManager.default.enumerator(
                 at: root, includingPropertiesForKeys: [.isRegularFileKey],
                 options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
@@ -54,9 +56,12 @@ struct MokuroPublication {
                 jsonFile = safe
             }
             guard let jsonFile else { throw PublicationError.unsupported }
-            let bytes = try PublicationBytes.read(jsonFile, limit: jsonLimit)
-            return try render(bytes, name: jsonFile.deletingPathExtension().lastPathComponent, folder: root)
+            return (root, jsonFile)
         }
+        if let descriptor, let name { return try render(descriptor, name: name, folder: root) }
+        guard let jsonFile else { throw PublicationError.unsupported }
+        let bytes = try Self.descriptor(at: jsonFile)
+        return try render(bytes, name: jsonFile.deletingPathExtension().lastPathComponent, folder: root)
     }
 
     static func render(_ data: Data, name: String, folder: URL) throws -> LocalPublication {
@@ -87,7 +92,9 @@ struct MokuroPublication {
                 imageURL = try PublicationPath.file(name + "/" + path, under: folder)
             }
             guard let imageURL else { throw PublicationError.missingImage(path) }
-            let bytes = try PublicationBytes.read(imageURL, limit: PublicationBytes.imageLimit)
+            let bytes = try PublicationBytes.coordinated(imageURL) {
+                try PublicationBytes.read($0, limit: PublicationBytes.imageLimit)
+            }
             guard let image = PublicationImage(bytes) else { throw PublicationError.mismatchedImage(path) }
             let expectedRatio = Double(page.imgWidth) / Double(page.imgHeight)
             guard abs(Double(image.width) / Double(image.height) / expectedRatio - 1) <= 0.01 else {
@@ -151,18 +158,25 @@ struct MokuroPublication {
 actor PublicationImporter {
     func bookmark(for url: URL) -> Data? { try? PublicationResume.bookmark(for: url) }
 
-    func reopen(_ entry: PublicationResume) throws -> LocalPublication {
-        let source = try PublicationResume.resolve(entry.source)
+    func isDirectory(_ url: URL) throws -> Bool {
+        let file = try ReaderFile(url)
+        return try file.url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+    }
+
+    func reopen(_ entry: ReaderLibraryEntry) throws -> LocalPublication {
+        let source = try PublicationResume.resolve(entry.source, allowStale: true)
         switch entry.kind {
         case .epub:
             return try epub(source)
         case .mokuroFolder:
             return try mokuro(source)
         case .mokuroFiles:
-            guard let companion = entry.images else { throw PublicationError.unreadable }
-            let folder = try PublicationResume.resolve(companion)
+            guard let companion = entry.companion else { throw PublicationError.unreadable }
+            let folder = try PublicationResume.resolve(companion, allowStale: true)
             let descriptor = try mokuroDescriptor(source)
             return try mokuro(folder, descriptor: descriptor, name: source.deletingPathExtension().lastPathComponent)
+        case .pdf, .video, .subtitles:
+            throw PublicationError.unsupported
         }
     }
 

@@ -99,12 +99,64 @@ final class MediaReaderTests: XCTestCase {
     }
 
     @MainActor
-    func testPDFKitSelectsTextWordFromSyntheticPDF() throws {
+    func testPDFKitSelectsOnlyTheTappedOccurrenceFromSyntheticPDF() throws {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "TestReader", withExtension: "pdf"))
         let pdf = try XCTUnwrap(PDFDocument(url: url))
         XCTAssertEqual(pdf.pageCount, 2)
         let page = try XCTUnwrap(pdf.page(at: 0))
-        let bounds = page.bounds(for: .cropBox)
-        XCTAssertEqual(page.selectionForWord(at: CGPoint(x: bounds.midX, y: bounds.midY))?.string, "cedar")
+        let extracted = try XCTUnwrap(page.string)
+        let repeatedWord = try NSRegularExpression(pattern: "cedar")
+        let ranges = repeatedWord.matches(in: extracted, range: NSRange(location: 0, length: extracted.utf16.count))
+            .map(\.range)
+        XCTAssertEqual(ranges.count, 2)
+        let first = try XCTUnwrap(ranges.first.flatMap { page.selection(for: $0) }).bounds(for: page)
+        let second = try XCTUnwrap(ranges.dropFirst().first.flatMap { page.selection(for: $0) }).bounds(for: page)
+        let (request, selection) = try XCTUnwrap(PDFTextHit.at(CGPoint(x: second.midX, y: second.midY), on: page,
+                                                              text: extracted, upperHalf: false))
+        XCTAssertEqual(request.candidates, ["cedar"])
+        XCTAssertFalse(request.upperHalf)
+        XCTAssertEqual(selection.bounds(for: page), second)
+        XCTAssertFalse(selection.bounds(for: page).intersects(first))
+        XCTAssertTrue(page.annotations.contains { annotation in
+            let destination = (annotation.action as? PDFActionGoTo)?.destination ?? annotation.destination
+            return annotation.bounds.intersects(first) && destination?.page === pdf.page(at: 1)
+        })
+    }
+
+    @MainActor
+    func testMediaLibraryMigratesAndKeepsIdentityDirectionAndCompanionAcrossReopen() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let resume = folder.appending(path: "Reader-test.plist")
+        let book = folder.appending(path: "Book.epub")
+        let video = folder.appending(path: "Video.mp4")
+        let captions = folder.appending(path: "Captions.vtt")
+        for url in [book, video, captions] { try Data([0]).write(to: url) }
+        let bookBookmark = try PublicationResume.bookmark(for: book)
+        let videoBookmark = try PublicationResume.bookmark(for: video)
+        let captionsBookmark = try PublicationResume.bookmark(for: captions)
+        try PublicationResume(kind: .epub, source: bookBookmark, images: nil, title: "Book",
+                              index: 1, path: "two.xhtml").save(to: resume)
+
+        let library = ReaderLibrary(resumeFile: resume)
+        let migrated = try XCTUnwrap(library.entries.first)
+        XCTAssertEqual(migrated.kind, .epub)
+        XCTAssertEqual(migrated.position(in: ["one.xhtml", "two.xhtml"]), 1)
+        let opened = library.open(.epub, title: "Book", source: try PublicationResume.bookmark(for: book))
+        XCTAssertEqual(opened.id, migrated.id)
+        library.update(opened.id) { $0.direction = .rightToLeft }
+        let savedVideo = library.open(.video, title: "Video", source: videoBookmark)
+        library.update(savedVideo.id) { $0.companion = captionsBookmark }
+        XCTAssertNil(library.issue)
+
+        let reloaded = ReaderLibrary(resumeFile: resume)
+        XCTAssertEqual(reloaded.entries.count, 2)
+        XCTAssertEqual(reloaded.entries.first(where: { $0.id == opened.id })?.direction, .rightToLeft)
+        let reopened = reloaded.open(.video, title: "Video", source: videoBookmark)
+        XCTAssertEqual(reopened.id, savedVideo.id)
+        let companion = try XCTUnwrap(reopened.companion)
+        XCTAssertEqual(try PublicationResume.resolve(companion).resolvingSymlinksInPath(), captions.resolvingSymlinksInPath())
+        XCTAssertNotNil(PublicationResume.load(from: resume))
     }
 }

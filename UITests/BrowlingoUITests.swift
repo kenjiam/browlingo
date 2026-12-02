@@ -74,7 +74,10 @@ final class BrowlingoUITests: XCTestCase {
         assertReaderHighlight(in: app)
         attach("reader-epub-highlights")
 
-        app.buttons["Next page"].tap()
+        app.buttons["reader.direction"].tap()
+        app.buttons["Right to left"].tap()
+        XCTAssertLessThan(app.buttons["Next page"].frame.midX, app.buttons["Previous page"].frame.midX)
+        web.swipeRight()
         XCTAssertTrue(web.staticTexts["Harbor notes"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["reader.position"].label, "2 of 2")
         app.buttons["Previous page"].tap()
@@ -92,12 +95,10 @@ final class BrowlingoUITests: XCTestCase {
 
         app.terminate()
         let relaunched = startApp()
-        openReader("readers.publications", in: relaunched)
-        let resume = relaunched.buttons["reader.resume"]
-        XCTAssertTrue(resume.waitForExistence(timeout: 5))
-        resume.tap()
+        openReader("library.local.epub", in: relaunched)
         XCTAssertTrue(relaunched.webViews.firstMatch.staticTexts["Harbor notes"].waitForExistence(timeout: 10))
         XCTAssertEqual(relaunched.staticTexts["reader.position"].label, "2 of 2")
+        XCTAssertLessThan(relaunched.buttons["Next page"].frame.midX, relaunched.buttons["Previous page"].frame.midX)
     }
 
     @MainActor
@@ -732,30 +733,54 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     func testPDFReaderLooksUpSelectableTextAndRecognizesImagePage() {
         let app = startMediaReader("readers.pdf")
+        showSettingsHome(in: app)
+        chooseProfileOption(in: app, picker: "settings.reader-direction", option: "Right to left")
+        defer {
+            showSettingsHome(in: app)
+            chooseProfileOption(in: app, picker: "settings.reader-direction", option: "Left to right")
+        }
+        app.tabBars.buttons["Library"].tap()
         app.buttons["pdf.test-open"].tap()
         XCTAssertTrue(app.staticTexts["pdf.page"].waitForExistence(timeout: 8))
         XCTAssertEqual(app.staticTexts["pdf.page"].label, "Page 1 of 2")
         XCTAssertEqual(app.staticTexts["pdf.text-source"].label, "PDF text")
+        XCTAssertLessThan(app.buttons["Next page"].frame.midX, app.buttons["Previous page"].frame.midX)
 
         let canvas = app.descendants(matching: .any).matching(identifier: "pdf.canvas").firstMatch
         guard canvas.waitForExistence(timeout: 5) else {
             XCTFail("The PDF page surface is unavailable")
             return
         }
-        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        canvas.swipeRight()
+        assertPDFPage(2, in: app)
+        canvas.swipeLeft()
+        assertPDFPage(1, in: app)
+
+        let readingDirection = app.buttons["reader.direction"]
+        XCTAssertTrue(readingDirection.waitForExistence(timeout: 5))
+        readingDirection.tap()
+        app.buttons["Left to right"].tap()
+        XCTAssertLessThan(app.buttons["Previous page"].frame.midX, app.buttons["Next page"].frame.midX)
+        attach("reader-pdf-direction")
+
+        let linkedWord = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        linkedWord.tap()
         let popup = lookupCard(in: app)
         XCTAssertTrue(text(in: popup, containing: "An evergreen tree.").waitForExistence(timeout: 8))
+        assertPDFPage(1, in: app)
+        attach("reader-pdf-word-hit")
         tapSaveWord(popup, language: "en", in: app)
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
         dismissMediaLookup(in: app, definition: "An evergreen tree.")
         app.buttons["pdf.page-text"].tap()
-        assertSavedReaderWord(app.buttons["cedar"])
+        assertSavedReaderWord(app.buttons["cedar"].firstMatch)
         app.buttons["Done"].tap()
         XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 5))
         attach("reader-pdf-text")
 
-        app.buttons["Next page"].tap()
-        XCTAssertEqual(app.staticTexts["pdf.page"].label, "Page 2 of 2")
+        linkedWord.doubleTap()
+        assertPDFPage(2, in: app)
+        XCTAssertFalse(popup.exists)
         let recognize = app.buttons["pdf.recognize"]
         XCTAssertTrue(recognize.waitForExistence(timeout: 5))
         recognize.tap()
@@ -779,6 +804,12 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(accessibleWord.waitForExistence(timeout: 5))
         accessibleWord.tap()
         XCTAssertTrue(text(in: popup, containing: "A sheltered place for boats.").waitForExistence(timeout: 8))
+
+        app.terminate()
+        let relaunched = startApp()
+        openReader("library.local.pdf", in: relaunched)
+        assertPDFPage(2, in: relaunched)
+        XCTAssertLessThan(relaunched.buttons["Previous page"].frame.midX, relaunched.buttons["Next page"].frame.midX)
     }
 
     @MainActor
@@ -803,6 +834,13 @@ final class BrowlingoUITests: XCTestCase {
         dismissMediaLookup(in: app, definition: "A sheltered place for boats.")
         assertSavedReaderWord(current.buttons["harbor"])
         attach("reader-video-subtitles")
+
+        app.terminate()
+        let relaunched = startApp()
+        openReader("library.local.video", in: relaunched)
+        let restored = relaunched.descendants(matching: .any).matching(identifier: "video.current-subtitles").firstMatch
+        XCTAssertTrue(restored.buttons["cedar"].waitForExistence(timeout: 10))
+        XCTAssertTrue(relaunched.buttons["video.play"].exists)
     }
 
     @MainActor
@@ -1367,6 +1405,13 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(word.waitForExistence(timeout: 5))
         let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Saved, not reviewed"), object: word)
         XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 5), .completed)
+    }
+
+    @MainActor
+    private func assertPDFPage(_ page: Int, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let caption = app.staticTexts.matching(NSPredicate(format: "identifier == %@ AND label == %@",
+                                                           "pdf.page", "Page \(page) of 2")).firstMatch
+        XCTAssertTrue(caption.waitForExistence(timeout: 5), file: file, line: line)
     }
 
     @MainActor
