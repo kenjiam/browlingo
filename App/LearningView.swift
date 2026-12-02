@@ -357,99 +357,60 @@ private struct StudyWordList: View {
     }
 
     var body: some View {
-        let loading = displayedLanguage != language
-        let groups = loading ? [:] : self.groups
-        let keys = language.keys
-        let available = keys.filter { groups[$0] != nil }
+        let load = LoadKey(language: language, revision: library.vocabularyRevision)
         ScrollViewReader { scroller in
-            HStack(spacing: 0) {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                        ForEach(available, id: \.self) { key in
-                            Section {
-                                ForEach(groups[key] ?? []) { word in
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(verbatim: word.term).font(.headline)
-                                        if !word.reading.isEmpty, word.reading != word.term {
-                                            Text(verbatim: word.reading).foregroundStyle(.secondary)
-                                        }
-                                        Text(verbatim: word.dictionary).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.vertical, 8)
-                                    .accessibilityElement(children: .combine)
-                                    .accessibilityIdentifier("learning.word")
-                                    Divider()
-                                }
-                            } header: {
-                                Text(verbatim: key)
-                                    .font(.subheadline.bold())
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.vertical, 6)
-                                    .background(.background)
-                                    .accessibilityAddTraits(.isHeader)
-                                    .accessibilityIdentifier("learning.section.\(key)")
-                            }
-                            .id(key)
-                        }
-                    }
-                    .padding(.leading, 16)
-                }
-                .overlay {
-                    if loading { ProgressView("Loading words…") }
-                    else if failed { ContentUnavailableView("Words unavailable", systemImage: "exclamationmark.circle") }
-                    else if groups.isEmpty { ContentUnavailableView("No saved words", systemImage: "bookmark") }
-                }
-                if !available.isEmpty {
-                    indexRail(keys: keys, available: available) { key in
-                        guard currentSection != key else { return }
-                        currentSection = key
-                        scroller.scrollTo(key, anchor: .top)
-                    }
-                }
-            }
-            .onChange(of: language) { _, _ in
-                currentSection = nil
-                if let first = available.first { scroller.scrollTo(first, anchor: .top) }
-            }
+            wordList(using: scroller)
         }
         .navigationTitle("Words")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Picker("Index language", selection: $language) {
-                        ForEach(StudyIndexLanguage.allCases) { option in
-                            Text(option.title).tag(option)
-                        }
-                    }
-                } label: {
-                    Label("Index language", systemImage: "textformat")
-                }
-                .accessibilityValue(language.title)
-                .accessibilityIdentifier("learning.index-language")
+                StudyIndexLanguageMenu(language: $language)
             }
         }
-        .task(id: LoadKey(language: language, revision: library.vocabularyRevision)) {
-            let storage = library.storage
-            let indexLanguage = language
-            do {
-                let words = try await storage.indexedWords(in: deck.id)
-                try Task.checkCancellation()
-                let worker = Task.detached(priority: .userInitiated) {
-                    try Self.groupedWords(words, language: indexLanguage)
+        .task(id: load) { await loadWords(for: load.language) }
+    }
+
+    private func wordList(using scroller: ScrollViewProxy) -> some View {
+        let loading = displayedLanguage != language
+        let visibleGroups: [String: [IndexedStudyWord]] = loading ? [:] : groups
+        let keys = language.keys
+        let available = keys.filter { visibleGroups[$0] != nil }
+
+        return HStack(spacing: 0) {
+            StudyWordScrollContent(groups: visibleGroups, sections: available, loading: loading, failed: failed)
+            if !available.isEmpty {
+                StudyWordIndexRail(keys: keys, available: available, currentSection: currentSection) { key in
+                    guard currentSection != key else { return }
+                    currentSection = key
+                    scroller.scrollTo(key, anchor: .top)
                 }
-                let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
-                guard !Task.isCancelled, storage === library.storage, language == indexLanguage else { return }
-                groups = result
-                failed = false
-            } catch {
-                guard !Task.isCancelled, storage === library.storage, language == indexLanguage else { return }
-                groups = [:]
-                failed = true
             }
-            displayedLanguage = indexLanguage
         }
+        .onChange(of: language) { _, _ in
+            currentSection = nil
+            if let first = available.first { scroller.scrollTo(first, anchor: .top) }
+        }
+    }
+
+    private func loadWords(for indexLanguage: StudyIndexLanguage) async {
+        let storage = library.storage
+        do {
+            let words = try await storage.indexedWords(in: deck.id)
+            try Task.checkCancellation()
+            let worker = Task.detached(priority: .userInitiated) {
+                try Self.groupedWords(words, language: indexLanguage)
+            }
+            let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+            guard !Task.isCancelled, storage === library.storage, language == indexLanguage else { return }
+            groups = result
+            failed = false
+        } catch {
+            guard !Task.isCancelled, storage === library.storage, language == indexLanguage else { return }
+            groups = [:]
+            failed = true
+        }
+        displayedLanguage = indexLanguage
     }
 
     private nonisolated static func groupedWords(_ words: [IndexedStudyWord], language: StudyIndexLanguage)
@@ -463,8 +424,106 @@ private struct StudyWordList: View {
         }
         return Dictionary(grouping: sorted, by: { language.section(for: $0.key) }).mapValues { $0.map { $0.word } }
     }
+}
 
-    private func indexRail(keys: [String], available: [String], select: @escaping (String) -> Void) -> some View {
+private struct StudyIndexLanguageMenu: View {
+    @Binding var language: StudyIndexLanguage
+
+    var body: some View {
+        Menu {
+            Picker("Index language", selection: $language) {
+                ForEach(StudyIndexLanguage.allCases) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+        } label: {
+            Label("Index language", systemImage: "textformat")
+        }
+        .accessibilityValue(language.title)
+        .accessibilityIdentifier("learning.index-language")
+    }
+}
+
+private struct StudyWordScrollContent: View {
+    let groups: [String: [IndexedStudyWord]]
+    let sections: [String]
+    let loading: Bool
+    let failed: Bool
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                ForEach(sections, id: \.self) { key in
+                    let words: [IndexedStudyWord] = groups[key] ?? []
+                    Section {
+                        ForEach(words) { word in
+                            StudyWordRow(word: word)
+                            Divider()
+                        }
+                    } header: {
+                        StudyWordSectionHeader(key: key)
+                    }
+                    .id(key)
+                }
+            }
+            .padding(.leading, 16)
+        }
+        .overlay { status }
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        if loading {
+            ProgressView("Loading words…")
+        } else if failed {
+            ContentUnavailableView("Words unavailable", systemImage: "exclamationmark.circle")
+        } else if groups.isEmpty {
+            ContentUnavailableView("No saved words", systemImage: "bookmark")
+        }
+    }
+}
+
+private struct StudyWordRow: View {
+    let word: IndexedStudyWord
+
+    private var showsReading: Bool { !word.reading.isEmpty && word.reading != word.term }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: word.term).font(.headline)
+            if showsReading {
+                Text(verbatim: word.reading).foregroundStyle(.secondary)
+            }
+            Text(verbatim: word.dictionary).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("learning.word")
+    }
+}
+
+private struct StudyWordSectionHeader: View {
+    let key: String
+
+    var body: some View {
+        Text(verbatim: key)
+            .font(.subheadline.bold())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 6)
+            .background(.background)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("learning.section.\(key)")
+    }
+}
+
+private struct StudyWordIndexRail: View {
+    let keys: [String]
+    let available: [String]
+    let currentSection: String?
+    let select: (String) -> Void
+
+    var body: some View {
         GeometryReader { frame in
             VStack(spacing: 0) {
                 ForEach(keys, id: \.self) { key in
@@ -477,13 +536,7 @@ private struct StudyWordList: View {
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                guard frame.size.height > 0 else { return }
-                let fraction = max(0, min(0.999, value.location.y / frame.size.height))
-                let position = Int(fraction * CGFloat(keys.count))
-                let nearest = available.min { lhs, rhs in
-                    abs((keys.firstIndex(of: lhs) ?? 0) - position) < abs((keys.firstIndex(of: rhs) ?? 0) - position)
-                }
-                if let nearest { select(nearest) }
+                selectNearest(to: value.location.y, height: frame.size.height)
             })
         }
         .frame(width: 38)
@@ -501,5 +554,15 @@ private struct StudyWordList: View {
             @unknown default: break
             }
         }
+    }
+
+    private func selectNearest(to y: CGFloat, height: CGFloat) {
+        guard height > 0 else { return }
+        let fraction = max(0, min(0.999, y / height))
+        let position = Int(fraction * CGFloat(keys.count))
+        let nearest = available.min { lhs, rhs in
+            abs((keys.firstIndex(of: lhs) ?? 0) - position) < abs((keys.firstIndex(of: rhs) ?? 0) - position)
+        }
+        if let nearest { select(nearest) }
     }
 }
