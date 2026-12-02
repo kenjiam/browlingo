@@ -149,6 +149,7 @@ struct LocalPDFReader: View {
     @Environment(\.openURL) private var openURL
     @State private var file: ReaderFile?
     @State private var document: PDFDocument?
+    @State private var embeddedTextDocument: PDFDocument?
     @State private var entryID: UUID?
     @State private var direction = ReaderDirection.appDefault
     @State private var pageIndex = 0
@@ -172,7 +173,7 @@ struct LocalPDFReader: View {
     @State private var recognitionID = UUID()
     @State private var error: String?
 
-    private var extractedText: Bool { !pageWords.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var extractedText: Bool { !pageWords.isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -370,6 +371,12 @@ struct LocalPDFReader: View {
                     throw MediaReaderError.unreadablePDF
                 }
                 guard pdf.pageCount <= 2_000 else { throw MediaReaderError.fileTooLarge }
+                // PDFView can add Live Text to a PDFPage after displaying it. Keep the
+                // embedded text source outside the view so image pages still offer OCR.
+                guard let textPDF = PDFDocument(url: file.url), !textPDF.isLocked,
+                      textPDF.pageCount == pdf.pageCount else {
+                    throw MediaReaderError.unreadablePDF
+                }
                 let opened: ReaderLibraryEntry?
                 if let entry {
                     catalog.opened(entry)
@@ -384,6 +391,7 @@ struct LocalPDFReader: View {
                     }
                 }
                 self.file = file
+                embeddedTextDocument = textPDF
                 document = pdf
                 entryID = opened?.id
                 direction = opened?.direction ?? .appDefault
@@ -397,14 +405,15 @@ struct LocalPDFReader: View {
     }
 
     private func showPage(_ index: Int, in pdf: PDFDocument) {
-        guard let page = pdf.page(at: index) else { return }
+        guard document === pdf, pdf.page(at: index) != nil else { return }
         cancelRecognition()
         library.lookup(nil)
         pageIndex = index
         selected = nil
         lines = []
-        let text = page.string ?? ""
-        pageWords = String(decoding: text.utf16.prefix(12_000), as: UTF16.self)
+        let text = embeddedTextDocument?.page(at: index)?.string ?? ""
+        let boundedText = String(decoding: text.utf16.prefix(12_000), as: UTF16.self)
+        pageWords = boundedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : boundedText
         if let entryID, catalog.entries.first(where: { $0.id == entryID })?.page != index {
             catalog.update(entryID) { $0.page = index }
         }
