@@ -86,6 +86,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var error: String?
     var onLookup: ((LookupRequest?) -> Void)?
     var onPageChange: ((BrowserEntry, Bool) -> Void)?
+    var onPageTitleChange: ((BrowserEntry) -> Void)?
 
     private struct RequestedNavigation {
         let navigation: WKNavigation
@@ -107,6 +108,8 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     @ObservationIgnored private var activeNavigationRecordsHistory = true
     @ObservationIgnored private var committedPageRecordsHistory = true
     @ObservationIgnored private var userNavigationURL: URL?
+    @ObservationIgnored private var committedVisitRevision = 0
+    @ObservationIgnored private var reportedVisit: (revision: Int, url: URL)?
     #if DEBUG
     private var testPages: Set<URL> = []
     #endif
@@ -150,8 +153,18 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
             },
             webView.observe(\.canGoBack) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
             webView.observe(\.canGoForward) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
-            webView.observe(\.isLoading) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
-            webView.observe(\.title) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
+            webView.observe(\.isLoading) { [weak self] _, _ in
+                Task { @MainActor in
+                    self?.refresh()
+                    self?.recordCurrentPage()
+                }
+            },
+            webView.observe(\.title) { [weak self] _, _ in
+                Task { @MainActor in
+                    self?.refresh()
+                    self?.recordCurrentPage(titleOnly: true)
+                }
+            },
             webView.observe(\.bounds) { [weak self] _, _ in Task { @MainActor in self?.viewportRevision &+= 1 } },
             webView.scrollView.observe(\.contentOffset) { [weak self] _, _ in
                 Task { @MainActor in self?.viewportRevision &+= 1 }
@@ -461,6 +474,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func stopForClosedTab() {
         onLookup = nil
         onPageChange = nil
+        onPageTitleChange = nil
         webView.stopLoading()
     }
 
@@ -523,6 +537,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard requestedNavigation == nil, activeNavigation === navigation else { return }
         committedPageRecordsHistory = activeNavigationRecordsHistory
+        committedVisitRevision = pageRevision
         pageIsCommitted = true
         synchronizePage()
         refresh()
@@ -534,14 +549,21 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         recordCurrentPage()
     }
 
-    private func recordCurrentPage() {
+    private func recordCurrentPage(titleOnly: Bool = false) {
         guard requestedNavigation == nil, let onPageChange, let page, let address = savedAddress(for: page),
               let entry = BrowserEntry(url: address, title: page.title) else { return }
+        // WebKit can publish the title after the URL and loading state have settled.
+        // Later observations update metadata without adding another history entry.
+        if titleOnly || (reportedVisit?.revision == committedVisitRevision && reportedVisit?.url == page.url) {
+            if !entry.title.isEmpty { onPageTitleChange?(entry) }
+            return
+        }
         // Fragment links can update the URL without a provisional navigation.
         if userNavigationURL == page.url {
             userNavigationURL = nil
             committedPageRecordsHistory = true
         }
+        reportedVisit = (committedVisitRevision, page.url)
         onPageChange(entry, committedPageRecordsHistory)
     }
 

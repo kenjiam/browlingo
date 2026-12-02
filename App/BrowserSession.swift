@@ -76,6 +76,22 @@ struct BrowserArchive: Codable {
         if history.count > Self.entryLimit { history.removeLast() }
         return true
     }
+
+    mutating func updateTitle(_ entry: BrowserEntry, in tab: UUID) -> Bool {
+        guard !entry.title.isEmpty,
+              let index = tabs.firstIndex(where: { $0.id == tab && $0.page?.url == entry.url }) else { return false }
+
+        var changed = false
+        if tabs[index].page?.title != entry.title {
+            tabs[index].page = entry
+            changed = true
+        }
+        if let index = history.firstIndex(where: { $0.url == entry.url }), history[index].title != entry.title {
+            history[index] = entry
+            changed = true
+        }
+        return changed
+    }
 }
 
 @MainActor
@@ -207,6 +223,9 @@ final class BrowserSession {
         controller.onPageChange = { [weak self] entry, recordsHistory in
             self?.updatePage(entry, in: tab.id, privateMode: privateMode, recordsHistory: recordsHistory)
         }
+        controller.onPageTitleChange = { [weak self] entry in
+            self?.updateTitle(entry, in: tab.id, privateMode: privateMode)
+        }
         #if DEBUG
         if let fixture { controller.registerTestPage(named: fixture) }
         #endif
@@ -218,6 +237,18 @@ final class BrowserSession {
         if privateMode {
             if let index = privateTabs.firstIndex(where: { $0.id == tab }) { privateTabs[index].page = entry }
         } else if archive.record(entry, in: tab, recordsHistory: recordsHistory) {
+            persist()
+        }
+    }
+
+    private func updateTitle(_ entry: BrowserEntry, in tab: UUID, privateMode: Bool) {
+        guard controllers[tab] != nil else { return }
+        if privateMode {
+            if let index = privateTabs.firstIndex(where: { $0.id == tab && $0.page?.url == entry.url }),
+               privateTabs[index].page?.title != entry.title {
+                privateTabs[index].page = entry
+            }
+        } else if archive.updateTitle(entry, in: tab) {
             persist()
         }
     }

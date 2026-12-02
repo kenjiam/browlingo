@@ -50,6 +50,34 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(archive.history, [redirected])
     }
 
+    func testLateBrowserTitleUpdatesExistingHistoryWithoutRecreatingIt() throws {
+        let firstTab = BrowserTab(id: UUID(), page: nil)
+        let secondTab = BrowserTab(id: UUID(), page: nil)
+        let firstURL = try XCTUnwrap(URL(string: "https://example.invalid/first"))
+        let secondURL = try XCTUnwrap(URL(string: "https://example.invalid/second"))
+        let untitled = try XCTUnwrap(BrowserEntry(url: firstURL, title: ""))
+        let titled = try XCTUnwrap(BrowserEntry(url: firstURL, title: "First page"))
+        let second = try XCTUnwrap(BrowserEntry(url: secondURL, title: "Second page"))
+        var archive = BrowserArchive()
+        archive.tabs = [firstTab, secondTab]
+        XCTAssertTrue(archive.record(untitled, in: firstTab.id))
+        XCTAssertTrue(archive.record(second, in: secondTab.id))
+
+        XCTAssertFalse(archive.updateTitle(titled, in: secondTab.id))
+        XCTAssertTrue(archive.updateTitle(titled, in: firstTab.id))
+        XCTAssertFalse(archive.updateTitle(untitled, in: firstTab.id))
+        XCTAssertEqual(archive.tabs.first?.page, titled)
+        XCTAssertEqual(archive.history, [second, titled])
+
+        archive.history.removeAll()
+        XCTAssertTrue(archive.record(untitled, in: firstTab.id, recordsHistory: false))
+        XCTAssertTrue(archive.updateTitle(titled, in: firstTab.id))
+        XCTAssertEqual(archive.tabs.first?.page, titled)
+        XCTAssertTrue(archive.history.isEmpty)
+        XCTAssertTrue(archive.record(second, in: firstTab.id))
+        XCTAssertEqual(archive.history, [second])
+    }
+
     func testStudyWordIndexUsesMetadataAndLocalLanguageRules() {
         func section(_ language: StudyIndexLanguage, _ term: String, reading: String = "") -> String {
             language.section(for: language.sortKey(term: term, reading: reading))
