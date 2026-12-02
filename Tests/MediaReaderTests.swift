@@ -121,6 +121,25 @@ final class MediaReaderTests: XCTestCase {
             let destination = (annotation.action as? PDFActionGoTo)?.destination ?? annotation.destination
             return annotation.bounds.intersects(first) && destination?.page === pdf.page(at: 1)
         })
+        let word = try XCTUnwrap(extracted.range(of: "evergreen"))
+        let wordBounds = try XCTUnwrap(page.selection(for: NSRange(word, in: extracted))).bounds(for: page)
+        let (phrase, exact) = try XCTUnwrap(PDFTextHit.at(CGPoint(x: wordBounds.midX, y: wordBounds.midY),
+                                                        on: page, text: extracted, upperHalf: false))
+        XCTAssertEqual(phrase.sourceWord, "evergreen")
+        XCTAssertTrue(phrase.candidates.contains("evergreen tree"))
+        XCTAssertEqual(exact.bounds(for: page), wordBounds)
+    }
+
+    func testPDFLookupAnchorClipsToItsContentFrame() throws {
+        let viewport = CGRect(x: 20, y: 40, width: 200, height: 400)
+        let word = CGRect(x: 200, y: 140, width: 40, height: 20)
+        let anchor = try XCTUnwrap(PDFLookupGeometry.anchor(for: word, in: viewport))
+        XCTAssertEqual(anchor.left, 0.9, accuracy: 0.0001)
+        XCTAssertEqual(anchor.right, 1, accuracy: 0.0001)
+        XCTAssertEqual(anchor.top, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(anchor.bottom, 0.3, accuracy: 0.0001)
+        XCTAssertNil(PDFLookupGeometry.anchor(for: word.offsetBy(dx: 40, dy: 0), in: viewport))
+        XCTAssertNil(PDFLookupGeometry.anchor(for: .null, in: viewport))
     }
 
     @MainActor

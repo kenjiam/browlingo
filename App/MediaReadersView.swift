@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @MainActor
 struct MediaReadersView: View {
@@ -144,13 +145,16 @@ struct ReaderDirectionMenu: View {
 struct MediaLookupOverlay: ViewModifier {
     let library: LibraryModel
     let isActive: Bool
+    var insets: UIEdgeInsets = .zero
+    var close: (() -> Void)?
 
     func body(content: Content) -> some View {
-        content.overlay(alignment: library.popup?.request.upperHalf == false ? .top : .bottom) {
+        content.overlay {
             if isActive, let popup = library.popup {
-                DictionaryPopupView(popup: popup, library: library, close: { library.lookup(nil) })
-                    .frame(maxHeight: 250)
-                    .padding(10)
+                LookupPlacement(anchor: popup.request.anchor, upperHalf: popup.request.upperHalf, insets: insets) {
+                    DictionaryPopupView(popup: popup, library: library, close: close ?? { library.lookup(nil) },
+                                        compact: true)
+                }
             }
         }
         .onDisappear { if isActive { library.lookup(nil) } }

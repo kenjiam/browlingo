@@ -1357,7 +1357,7 @@ private struct LookupGlossaryText: UIViewRepresentable {
     }
 }
 
-private struct LookupPlacement: Layout {
+struct LookupPlacement: Layout {
     let anchor: LookupAnchor?
     let upperHalf: Bool
     let insets: UIEdgeInsets

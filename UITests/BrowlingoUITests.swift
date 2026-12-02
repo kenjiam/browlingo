@@ -66,6 +66,7 @@ final class BrowlingoUITests: XCTestCase {
             XCTFail("A tap on cedar did not open its dictionary definition in the EPUB.")
             return
         }
+        XCTAssertTrue(popup.buttons["lookup.expand"].exists)
         attach("reader-epub-dictionary")
         tapSaveWord(popup, language: "en", in: app)
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
@@ -804,7 +805,14 @@ final class BrowlingoUITests: XCTestCase {
         let popup = lookupCard(in: app)
         XCTAssertTrue(text(in: popup, containing: "An evergreen tree.").waitForExistence(timeout: 8))
         assertPDFPage(1, in: app)
+        assertLookupNearPDFWord(popup, canvas: canvas)
         attach("reader-pdf-word-hit")
+        popup.buttons["lookup.expand"].tap()
+        let details = app.navigationBars["Dictionary lookup"]
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        XCTAssertTrue(text(in: popup, containing: "An evergreen tree.").exists)
+        popup.buttons["lookup.close"].tap()
+        XCTAssertTrue(details.waitForNonExistence(timeout: 5))
         tapSaveWord(popup, language: "en", in: app)
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
         dismissMediaLookup(in: app, definition: "An evergreen tree.")
@@ -825,6 +833,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertEqual(source.label, "Recognized on this device")
         canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(text(in: popup, containing: "A sheltered place for boats.").waitForExistence(timeout: 8))
+        assertLookupNearPDFWord(popup, canvas: canvas)
         tapSaveWord(popup, language: "en", in: app)
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
         dismissMediaLookup(in: app, definition: "A sheltered place for boats.")
@@ -865,6 +874,7 @@ final class BrowlingoUITests: XCTestCase {
 
         let popup = lookupCard(in: app)
         XCTAssertTrue(text(in: popup, containing: "A sheltered place for boats.").waitForExistence(timeout: 8))
+        XCTAssertTrue(popup.buttons["lookup.expand"].exists)
         tapSaveWord(popup, language: "en", in: app)
         XCTAssertTrue(popup.buttons["Saved"].waitForExistence(timeout: 5))
         dismissMediaLookup(in: app, definition: "A sheltered place for boats.")
@@ -1456,6 +1466,17 @@ final class BrowlingoUITests: XCTestCase {
         let caption = app.staticTexts.matching(NSPredicate(format: "identifier == %@ AND label == %@",
                                                            "pdf.page", "Page \(page) of 2")).firstMatch
         XCTAssertTrue(caption.waitForExistence(timeout: 5), file: file, line: line)
+    }
+
+    @MainActor
+    private func assertLookupNearPDFWord(_ popup: XCUIElement, canvas: XCUIElement,
+                                         file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(popup.buttons["lookup.expand"].exists, file: file, line: line)
+        let word = CGPoint(x: canvas.frame.midX, y: canvas.frame.midY)
+        let card = popup.frame
+        XCTAssertFalse(card.contains(word), file: file, line: line)
+        let distance = min(abs(card.minY - word.y), abs(card.maxY - word.y))
+        XCTAssertLessThan(distance, 64, file: file, line: line)
     }
 
     @MainActor

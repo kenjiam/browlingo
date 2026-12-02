@@ -243,7 +243,8 @@ enum MediaLexicon {
     static func lookupRequest(in text: String, words: [MediaWord], at index: Int,
                               japanese: JapaneseTapContext? = nil, upperHalf: Bool = true) -> LookupRequest {
         LookupRequest(candidates: candidates(in: text, words: words, at: index), upperHalf: upperHalf,
-                      japanese: japanese ?? japaneseContext(in: text, at: words[index].range.lowerBound))
+                      japanese: japanese ?? japaneseContext(in: text, at: words[index].range.lowerBound),
+                      sourceWord: words[index].term)
     }
 
     static func japaneseContext(in text: String, utf16Offset: Int) -> JapaneseTapContext? {

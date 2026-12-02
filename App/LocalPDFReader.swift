@@ -1,4 +1,5 @@
 import PDFKit
+import QuartzCore
 import SwiftUI
 import UniformTypeIdentifiers
 import Vision
@@ -17,6 +18,31 @@ struct PDFRecognizedLine: Identifiable, Sendable {
 private enum PDFReaderHit {
     case embedded(PDFSelection)
     case recognized(CGRect)
+
+    func bounds(on page: PDFPage, at point: CGPoint) -> CGRect {
+        switch self {
+        case .embedded(let selection):
+            let lines = selection.selectionsByLine().map { $0.bounds(for: page) }
+            return lines.first { $0.insetBy(dx: -1, dy: -1).contains(point) } ?? selection.bounds(for: page)
+        case .recognized(let bounds):
+            return bounds
+        }
+    }
+}
+
+enum PDFLookupGeometry {
+    static func anchor(for rect: CGRect, in viewport: CGRect) -> LookupAnchor? {
+        guard !viewport.isEmpty, !viewport.isInfinite,
+              rect.origin.x.isFinite, rect.origin.y.isFinite, rect.width.isFinite, rect.height.isFinite else { return nil }
+        let visible = rect.intersection(viewport)
+        guard !visible.isEmpty else { return nil }
+        return LookupAnchor([
+            Double((visible.minX - viewport.minX) / viewport.width),
+            Double((visible.minY - viewport.minY) / viewport.height),
+            Double((visible.maxX - viewport.minX) / viewport.width),
+            Double((visible.maxY - viewport.minY) / viewport.height)
+        ])
+    }
 }
 
 private final class PDFRecognition: @unchecked Sendable {
@@ -168,6 +194,7 @@ struct LocalPDFReader: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("PDF page")
                     .accessibilityIdentifier("pdf.canvas")
+                    .modifier(MediaLookupOverlay(library: library, isActive: isActive))
 
                 if !extractedText && lines.isEmpty {
                     if recognition != nil {
@@ -213,7 +240,6 @@ struct LocalPDFReader: View {
                 }
             }
         }
-        .modifier(MediaLookupOverlay(library: library, isActive: isActive))
         .navigationTitle(file?.url.deletingPathExtension().lastPathComponent ?? "PDF Reader")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -223,6 +249,7 @@ struct LocalPDFReader: View {
             if document != nil {
                 ToolbarItem(placement: .primaryAction) {
                     ReaderDirectionMenu(direction: Binding(get: { direction }, set: { next in
+                        if direction != next { library.lookup(nil) }
                         direction = next
                         if let entryID { catalog.update(entryID) { $0.direction = next } }
                     }))
@@ -413,8 +440,9 @@ enum PDFTextHit {
                    let selected = page.selection(for: range), selected.string == tokens[index].term,
                    selected.bounds(for: page).insetBy(dx: -1, dy: -1).contains(point) {
                     let context = MediaLexicon.japaneseContext(in: text, utf16Offset: hit.location)
-                    return (MediaLexicon.lookupRequest(in: window, words: tokens, at: index,
-                                                       japanese: context, upperHalf: upperHalf), selected)
+                    let request = MediaLexicon.lookupRequest(in: window, words: tokens, at: index,
+                                                              japanese: context, upperHalf: upperHalf)
+                    return (withLineContext(request, page: page, point: point, offset: offset), selected)
                 }
             }
         }
@@ -424,7 +452,24 @@ enum PDFTextHit {
         let tokens = MediaLexicon.words(in: word, limit: 20)
         guard !tokens.isEmpty else { return nil }
         let context = MediaLexicon.japaneseContext(in: text, utf16Offset: offset)
-        return (MediaLexicon.lookupRequest(in: word, words: tokens, at: 0, japanese: context, upperHalf: upperHalf), selected)
+        let request = MediaLexicon.lookupRequest(in: word, words: tokens, at: 0, japanese: context, upperHalf: upperHalf)
+        return (withLineContext(request, page: page, point: point, offset: offset), selected)
+    }
+
+    private static func withLineContext(_ request: LookupRequest, page: PDFPage, point: CGPoint,
+                                        offset: Int) -> LookupRequest {
+        guard request.japanese == nil, let word = request.sourceWord,
+              word.range(of: #"^\p{Latin}"#, options: .regularExpression) != nil,
+              let line = page.selectionForLine(at: point), line.numberOfTextRanges(on: page) == 1,
+              let text = line.string, text.utf16.count <= 12_000,
+              !text.trimmingCharacters(in: .newlines).contains(where: \.isNewline) else { return request }
+        let range = line.range(at: 0, on: page)
+        guard range.location != NSNotFound, range.length == text.utf16.count, NSLocationInRange(offset, range) else {
+            return request
+        }
+        let candidates = LatinTapContext(text: text, offset: offset - range.location).candidates()
+        guard candidates.last == word else { return request }
+        return LookupRequest(candidates: candidates, upperHalf: request.upperHalf, japanese: nil, sourceWord: word)
     }
 }
 
@@ -462,17 +507,25 @@ private struct PDFReaderSurface: UIViewRepresentable {
         context.coordinator.update(self, view: view)
     }
 
+    static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
+        coordinator.stopTrackingAnchor()
+    }
+
     @MainActor
     final class Coordinator: NSObject, PDFPageOverlayViewProvider, PDFViewDelegate, UIGestureRecognizerDelegate {
         private var source: PDFReaderSurface
         private let overlays = NSMapTable<PDFPage, PDFMarksView>.weakToWeakObjects()
         private weak var singleTap: UITapGestureRecognizer?
         private weak var doubleTap: UITapGestureRecognizer?
+        private weak var pdfView: PDFView?
+        private var anchorDisplayLink: CADisplayLink?
+        private var anchorPosition: (page: PDFPage, pageRect: CGRect, viewRect: CGRect, viewport: CGRect)?
         private var updatingView = false
 
         init(_ source: PDFReaderSurface) { self.source = source }
 
         func attach(to view: PDFView) {
+            pdfView = view
             let single = UITapGestureRecognizer(target: self, action: #selector(tap(_:)))
             let double = UITapGestureRecognizer(target: self, action: #selector(followLink(_:)))
             double.numberOfTapsRequired = 2
@@ -494,6 +547,7 @@ private struct PDFReaderSurface: UIViewRepresentable {
             let previousPage = self.source.document.page(at: self.source.pageIndex)
             let vocabularyChanged = pageChanged || self.source.statuses != source.statuses
             self.source = source
+            if pageChanged || directionChanged || source.selected == nil { stopTrackingAnchor() }
             updatingView = true
             defer { updatingView = false }
             if directionChanged { view.displaysRTL = source.direction.reversed }
@@ -533,12 +587,61 @@ private struct PDFReaderSurface: UIViewRepresentable {
                     source.dismissLookup()
                     return
                 }
-                source.lookup(request, .embedded(selection))
+                lookUp(request, hit: .embedded(selection), point: point, in: view, page: page)
             } else if let word = source.lines.lazy.flatMap(\.words).first(where: { $0.bounds.contains(point) }) {
                 let request = LookupRequest(candidates: word.request.candidates, upperHalf: upperHalf,
-                                            japanese: word.request.japanese)
-                source.lookup(request, .recognized(word.bounds))
+                                            japanese: word.request.japanese, sourceWord: word.request.sourceWord)
+                lookUp(request, hit: .recognized(word.bounds), point: point, in: view, page: page)
             } else {
+                source.dismissLookup()
+            }
+        }
+
+        private func lookUp(_ request: LookupRequest, hit: PDFReaderHit, point: CGPoint, in view: PDFView, page: PDFPage) {
+            var pageRect = hit.bounds(on: page, at: point)
+            var viewRect = pageRect.isEmpty || pageRect.isInfinite ? CGRect.null : view.convert(pageRect, from: page)
+            var anchor = PDFLookupGeometry.anchor(for: viewRect, in: view.bounds)
+            if anchor == nil {
+                let tap = view.convert(point, from: page)
+                viewRect = CGRect(x: tap.x - 1, y: tap.y - 1, width: 2, height: 2)
+                pageRect = view.convert(viewRect, to: page)
+                anchor = PDFLookupGeometry.anchor(for: viewRect, in: view.bounds)
+            }
+            stopTrackingAnchor()
+            if anchor != nil {
+                anchorPosition = (page, pageRect, viewRect, view.bounds)
+                // Track the displayed point while the card is open without touching PDFKit's pan or zoom gestures.
+                let link = CADisplayLink(target: self, selector: #selector(checkAnchorPosition(_:)))
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 15)
+                link.add(to: .main, forMode: .common)
+                anchorDisplayLink = link
+            }
+            source.lookup(LookupRequest(candidates: request.candidates, upperHalf: request.upperHalf,
+                                        japanese: request.japanese, anchor: anchor, sourceWord: request.sourceWord), hit)
+        }
+
+        func stopTrackingAnchor() {
+            anchorDisplayLink?.invalidate()
+            anchorDisplayLink = nil
+            anchorPosition = nil
+        }
+
+        @objc private func checkAnchorPosition(_ link: CADisplayLink) {
+            guard let view = pdfView, let position = anchorPosition else {
+                stopTrackingAnchor()
+                return
+            }
+            guard view.currentPage === position.page, view.bounds == position.viewport else {
+                stopTrackingAnchor()
+                source.dismissLookup()
+                return
+            }
+            let current = view.convert(position.pageRect, from: position.page)
+            let original = position.viewRect
+            let tolerance: CGFloat = 2
+            if abs(current.minX - original.minX) > tolerance || abs(current.maxX - original.maxX) > tolerance ||
+                abs(current.minY - original.minY) > tolerance || abs(current.maxY - original.maxY) > tolerance {
+                stopTrackingAnchor()
                 source.dismissLookup()
             }
         }

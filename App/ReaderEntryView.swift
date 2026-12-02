@@ -275,7 +275,7 @@ private struct LocalPublicationView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageWordHighlights(browser: browser, library: library, enabled: highlightsEnabled, isActive: isActive) { marks in
-                GeometryReader { geometry in
+                GeometryReader { _ in
                     WebContent(view: browser.webView)
                         .accessibilityIdentifier("reader.web")
                         .overlay {
@@ -289,13 +289,9 @@ private struct LocalPublicationView: View {
                                 ProgressView("Preparing offline reader…")
                             }
                         }
-                        .overlay(alignment: library.popup?.request.upperHalf == false ? .top : .bottom) {
-                            if isActive, let popup = library.popup {
-                                DictionaryPopupView(popup: popup, library: library, close: browser.resetReading)
-                                    .frame(maxHeight: min(255, max(0, geometry.size.height * 0.5 - 20)))
-                                    .padding(10)
-                            }
-                        }
+                        .modifier(MediaLookupOverlay(library: library, isActive: isActive,
+                                                     insets: browser.webView.scrollView.adjustedContentInset,
+                                                     close: browser.resetReading))
                 }
             }
             HStack {
@@ -350,6 +346,9 @@ private struct LocalPublicationView: View {
             guard let current else { return }
             updatePosition(current.url)
             positionChanged(page)
+        }
+        .onChange(of: browser.viewportRevision) { _, _ in
+            if isActive, library.popup?.request.anchor != nil { browser.resetReading() }
         }
         .onDisappear {
             pageSwipe.detach()
