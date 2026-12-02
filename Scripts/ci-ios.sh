@@ -112,6 +112,7 @@ expected = {
     "language-pack-management",
     "profile-dictionary-settings",
     "settings-study-languages",
+    "settings-language-search",
     "profiles-search-settings",
     "settings-profile-management",
     "settings-profile-menu",

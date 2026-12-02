@@ -34,6 +34,7 @@ final class LibraryModel {
     private(set) var readingPages: [ReadingListEntry] = []
     private(set) var vocabularyRevision = 0
     private(set) var dictionaries: [ProfileDictionary] = []
+    private(set) var languageSearchCandidates: [LanguageSearchCandidate] = []
     private(set) var learning: LearningOverview?
     private(set) var popup: LookupPanel?
     private(set) var importing = false
@@ -89,6 +90,28 @@ final class LibraryModel {
         guard settings != activeProfile?.search else { return }
         let storage = storage
         await changeProfile { try await storage.setSearch(settings) }
+    }
+
+    func addLanguageSearchCandidate(tag: LanguageTag, engine: SearchEngine) async {
+        let storage = storage
+        await changeProfile { try await storage.addLanguageSearchCandidate(tag: tag, engine: engine) }
+    }
+
+    func setLanguageSearchCandidate(_ id: Int64, enabled: Bool) async {
+        let storage = storage
+        await changeProfile { try await storage.setLanguageSearchCandidate(id, enabled: enabled) }
+    }
+
+    func setCandidateResultsLanguage(_ id: Int64, language: SearchLanguage) async {
+        let storage = storage
+        await changeProfile { try await storage.setCandidateResultsLanguage(id, language: language) }
+    }
+
+    func searchSettings(for text: String) -> SearchSettings? {
+        guard !changingProfile, let active = activeProfile else { return nil }
+        guard languageSearchCandidates.contains(where: { $0.activeSettings != nil }) else { return active.search }
+        return LanguageSearchCandidate.settings(for: SearchLanguageDetection.language(for: text),
+                                                options: languageSearchCandidates, default: active.search)
     }
 
     func refreshPacks() async {
@@ -162,6 +185,7 @@ final class LibraryModel {
             storage = overview.active.id == LocalLibrary.defaultLearningProfile
                 ? catalog : LocalLibrary(directory: directory, learningProfile: overview.active.id)
             dictionaries = []
+            languageSearchCandidates = []
             learning = nil
             readingPages = []
         }
@@ -172,7 +196,11 @@ final class LibraryModel {
         let storage = storage
         do {
             let current = try await storage.profileDictionaries()
-            if self.storage === storage { dictionaries = current }
+            let candidates = try await storage.languageSearchCandidates()
+            if self.storage === storage {
+                dictionaries = current
+                languageSearchCandidates = candidates
+            }
         } catch { self.error = error.localizedDescription }
         await refreshLearning()
         await refreshReadingList()
@@ -860,8 +888,7 @@ private struct BrowserView: View {
 
     private func submitAddress() {
         editingAddress = false
-        let search = library.changingProfile ? nil : library.activeProfile?.search
-        browser.open(address, search: search)
+        browser.open(address, searchFor: library.searchSettings(for:))
     }
 }
 

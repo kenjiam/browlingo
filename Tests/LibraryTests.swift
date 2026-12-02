@@ -480,6 +480,8 @@ final class LibraryTests: XCTestCase {
                 ALTER TABLE profile_dictionaries DROP COLUMN target_language;
                 DROP TABLE learning_profile_decks;
                 ALTER TABLE learning_decks DROP COLUMN language_tag;
+                DROP TABLE profile_language_search;
+                DROP TABLE language_search_options;
                 PRAGMA user_version = 3;
                 """)
 
@@ -516,6 +518,8 @@ final class LibraryTests: XCTestCase {
                 ALTER TABLE profile_dictionaries DROP COLUMN target_language;
                 DROP TABLE learning_profile_decks;
                 ALTER TABLE learning_decks DROP COLUMN language_tag;
+                DROP TABLE profile_language_search;
+                DROP TABLE language_search_options;
                 PRAGMA user_version = 4;
                 """)
             let migrated = LocalLibrary(directory: directory)
@@ -903,6 +907,63 @@ final class LibraryTests: XCTestCase {
             let retained = try await reopened.dictionaryLanguageHistory()
             XCTAssertEqual(retained, [english, french, japanese])
         }
+    }
+
+    func testLanguageSearchOptionsShareCandidatesWithoutSharingSelection() async throws {
+        try await withLibrary { directory, library in
+            let tag = try XCTUnwrap(LanguageTag("ko"))
+            let defaultSearch = SearchSettings(engine: .baidu, language: .automatic)
+            try await library.setSearch(defaultSearch)
+            try await library.addLanguageSearchCandidate(tag: tag, engine: .google)
+            try await library.addLanguageSearchCandidate(tag: tag, engine: .naver)
+            let options = try await library.languageSearchCandidates()
+            let google = try XCTUnwrap(options.first { $0.engine == .google })
+            let naver = try XCTUnwrap(options.first { $0.engine == .naver })
+            try await library.setLanguageSearchCandidate(google.id, enabled: true)
+            try await library.setCandidateResultsLanguage(google.id, language: .korean)
+            let first = try await library.languageSearchCandidates()
+            XCTAssertEqual(first.first?.activeSettings, SearchSettings(engine: .google, language: .korean))
+            try await library.createProfile("Other")
+            let overview = try await library.profiles()
+            let other = LocalLibrary(directory: directory, learningProfile: overview.active.id)
+            let shared = try await other.languageSearchCandidates()
+            XCTAssertEqual(shared.map(\.id), options.map(\.id))
+            XCTAssertTrue(shared.allSatisfy { $0.activeSettings == nil })
+            try await other.setLanguageSearchCandidate(naver.id, enabled: true)
+            let alternate = try await other.languageSearchCandidates()
+            XCTAssertEqual(LanguageSearchCandidate.settings(for: tag, options: alternate, default: defaultSearch).engine, .naver)
+            let untouched = try await library.languageSearchCandidates()
+            XCTAssertEqual(untouched.first?.activeSettings, first.first?.activeSettings)
+            try await library.setLanguageSearchCandidate(naver.id, enabled: true)
+            let replacement = try await library.languageSearchCandidates()
+            XCTAssertEqual(replacement.compactMap(\.activeSettings).map(\.engine), [.naver])
+            try await library.setLanguageSearchCandidate(naver.id, enabled: false)
+            let off = try await library.languageSearchCandidates()
+            XCTAssertEqual(LanguageSearchCandidate.settings(for: tag, options: off, default: defaultSearch), defaultSearch)
+        }
+    }
+
+    func testSearchDetectionFallbackAndExplicitURLBypass() throws {
+        let en = try XCTUnwrap(LanguageTag("en"))
+        let ko = try XCTUnwrap(LanguageTag("ko"))
+        XCTAssertNil(SearchLanguageDetection.language(for: "hello") { _ in en })
+        XCTAssertNil(SearchLanguageDetection.language(for: "English words 전혀 다른 문자입니다") { _ in en })
+        XCTAssertNil(SearchLanguageDetection.language(for: "this query is difficult to identify") { _ in nil })
+        XCTAssertEqual(SearchLanguageDetection.language(for: "several independent English words") { _ in en }, en)
+        XCTAssertNil(SearchLanguageDetection.language(for: "these four words here other words are mixed") { value in
+            value.hasPrefix("other") ? ko : en
+        })
+        var checked = false
+        let url = try BrowserAddress.resolve("https://example.org/some-words") { _ in
+            checked = true
+            return nil
+        }
+        XCTAssertFalse(checked)
+        XCTAssertEqual(url?.host, "example.org")
+        let search = try BrowserAddress.resolve("these are search keywords") { _ in
+            SearchSettings(engine: .naver, language: .automatic)
+        }
+        XCTAssertEqual(search?.host, "m.search.naver.com")
     }
 
     func testDeckRelevanceChoosesExactlyOneGroup() throws {

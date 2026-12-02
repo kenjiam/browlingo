@@ -72,3 +72,8 @@
 "Delete Deck" = "デッキを削除";
 "Delete this deck from all profiles?" = "すべてのプロファイルからこのデッキを削除しますか？";
 "This removes the deck and its review progress for everyone using this device." = "この端末からデッキと復習の進捗を削除します。";
+"Search by Language" = "言語別のウェブ検索";
+"Add Search Option" = "検索候補を追加";
+"No language-specific search options." = "言語別の検索候補がありません。";
+"Options are available to all profiles. Enabled options and result languages apply only to the current profile. If a search language is unclear or has no enabled option, Browlingo uses the profile default." = "候補は全プロファイルで共有します。有効にする候補と検索結果の言語は、現在のプロファイルにのみ適用します。検索語の言語が不明な場合や有効な候補がない場合は、プロファイルの既定値で検索します。";
+"Add" = "追加";

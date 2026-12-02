@@ -208,9 +208,9 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.load(URLRequest(url: url))
     }
 
-    func open(_ address: String, search: SearchSettings?) {
+    func open(_ address: String, searchFor: (String) -> SearchSettings?) {
         do {
-            guard let url = try BrowserAddress.resolve(address, search: search) else { return }
+            guard let url = try BrowserAddress.resolve(address, searchFor: searchFor) else { return }
             try reopenSavedPage(url)
         } catch {
             self.error = error.localizedDescription

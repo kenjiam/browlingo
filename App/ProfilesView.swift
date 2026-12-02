@@ -167,10 +167,111 @@ private struct ProfileSearchSettings: View {
                     .accessibilityValue("Provider default")
                     .accessibilityIdentifier("profile.provider-language")
             }
+            NavigationLink("Search by Language") { LanguageSearchSettingsView(library: library) }
+                .accessibilityIdentifier("profile.language-search")
         } header: {
             Text("Web search")
         } footer: {
             Text("Submitting keywords in Browser sends them to the selected search engine.")
+        }
+    }
+}
+
+@MainActor
+private struct LanguageSearchSettingsView: View {
+    let library: LibraryModel
+    @State private var adding = false
+
+    var body: some View {
+        List {
+            Section {
+                if library.languageSearchCandidates.isEmpty {
+                    Text("No language-specific search options.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(library.languageSearchCandidates) { option in
+                    LanguageSearchSettingsRow(option: option, library: library)
+                }
+            } footer: {
+                Text("Options are available to all profiles. Enabled options and result languages apply only to the current profile. If a search language is unclear or has no enabled option, Browlingo uses the profile default.")
+            }
+        }
+        .navigationTitle("Search by Language")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Add Search Option", systemImage: "plus") { adding = true }
+                    .accessibilityIdentifier("search.add-option")
+            }
+        }
+        .disabled(library.profileControlsDisabled)
+        .sheet(isPresented: $adding) { NewLanguageSearchView(library: library) }
+    }
+}
+
+@MainActor
+private struct LanguageSearchSettingsRow: View {
+    let option: LanguageSearchCandidate
+    let library: LibraryModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(isOn: Binding(
+                get: { option.activeSettings != nil },
+                set: { enabled in Task { await library.setLanguageSearchCandidate(option.id, enabled: enabled) } }
+            )) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: option.tag.title)
+                    Text(verbatim: option.engine.title).font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityIdentifier("search.option.\(option.tag.rawValue).\(option.engine.rawValue)")
+            if let active = option.activeSettings, option.engine == .google {
+                Picker("Results language", selection: Binding(
+                    get: { active.language },
+                    set: { language in Task { await library.setCandidateResultsLanguage(option.id, language: language) } }
+                )) {
+                    ForEach(SearchLanguage.allCases) { language in Text(language.title).tag(language) }
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("search.result-language.\(option.tag.rawValue)")
+            }
+        }
+    }
+}
+
+@MainActor
+private struct NewLanguageSearchView: View {
+    let library: LibraryModel
+    @State private var input = ""
+    @State private var engine = SearchEngine.google
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                LanguageTagField(input: $input, languages: library.studyLanguages.isEmpty ? LanguageTag.suggestions : library.studyLanguages)
+                Picker("Search engine", selection: $engine) {
+                    ForEach(SearchEngine.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("search.new-engine")
+            }
+            .navigationTitle("Add Search Option")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add") {
+                        guard let tag = LanguageTag(input) else { return }
+                        let provider = engine
+                        dismiss()
+                        Task { await library.addLanguageSearchCandidate(tag: tag, engine: provider) }
+                    }
+                    .disabled(LanguageTag(input) == nil)
+                    .accessibilityIdentifier("search.create-option")
+                }
+            }
         }
     }
 }

@@ -226,6 +226,7 @@ actor LocalLibrary {
                 try Self.migrateDictionaryLanguages(in: db)
             }
             if version < 7 { try Self.migrateSharedDecks(in: db) }
+            if version < 8 { try Self.migrateLanguageSearch(in: db) }
         }
         database = db
         return db
@@ -576,6 +577,83 @@ extension LocalLibrary {
             let result = sqlite3_step(statement)
             guard result != SQLITE_DONE else { throw ProfileError.unavailable }
             try Database.check(result, SQLITE_ROW)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+    }
+
+    private static func migrateLanguageSearch(in db: Database) throws {
+        try db.execute("""
+            CREATE TABLE language_search_options(
+                id INTEGER PRIMARY KEY, tag TEXT NOT NULL, engine TEXT NOT NULL,
+                UNIQUE(tag, engine), UNIQUE(id, tag)
+            );
+            CREATE TABLE profile_language_search(
+                profile_key TEXT NOT NULL REFERENCES study_profiles(id) ON DELETE CASCADE,
+                tag TEXT NOT NULL, option_id INTEGER NOT NULL, results_language TEXT NOT NULL DEFAULT 'automatic',
+                PRIMARY KEY(profile_key, tag),
+                FOREIGN KEY(option_id, tag) REFERENCES language_search_options(id, tag) ON DELETE CASCADE
+            );
+            PRAGMA user_version = 8;
+            """)
+    }
+
+    func languageSearchCandidates() throws -> [LanguageSearchCandidate] {
+        try connection().evaluate("""
+            SELECT o.id, o.tag, o.engine, p.results_language
+            FROM language_search_options o
+            LEFT JOIN profile_language_search p ON p.option_id = o.id AND p.profile_key = ?
+            ORDER BY o.tag, o.engine
+            """) { statement in
+            try Database.bind(learningProfile, to: 1, in: statement)
+            return try Database.rows(statement) {
+                let active = sqlite3_column_type(statement, 3) != SQLITE_NULL
+                return (sqlite3_column_int64(statement, 0), Database.text(statement, 1), Database.text(statement, 2),
+                        active ? Database.text(statement, 3) : nil)
+            }.compactMap { id, rawTag, rawEngine, results in
+                guard let tag = LanguageTag(rawTag), let engine = SearchEngine(rawValue: rawEngine) else { return nil }
+                let settings = results.map { SearchSettings(engine: engine, language: SearchLanguage(rawValue: $0) ?? .automatic) }
+                return LanguageSearchCandidate(id: id, tag: tag, engine: engine, activeSettings: settings)
+            }
+        }
+    }
+
+    func addLanguageSearchCandidate(tag: LanguageTag, engine: SearchEngine) throws {
+        try connection().evaluate("""
+            INSERT INTO language_search_options(tag, engine) VALUES (?, ?)
+            ON CONFLICT(tag, engine) DO NOTHING
+            """) { statement in
+            try Database.bind(tag.rawValue, to: 1, in: statement)
+            try Database.bind(engine.rawValue, to: 2, in: statement)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+    }
+
+    func setLanguageSearchCandidate(_ id: Int64, enabled: Bool) throws {
+        let sql = enabled ? """
+            INSERT INTO profile_language_search(profile_key, tag, option_id)
+            SELECT ?1, tag, id FROM language_search_options WHERE id = ?2
+            ON CONFLICT(profile_key, tag) DO UPDATE
+                SET option_id = excluded.option_id, results_language = 'automatic'
+                WHERE profile_language_search.option_id != excluded.option_id
+            """ : """
+            DELETE FROM profile_language_search WHERE profile_key = ?1 AND option_id = ?2
+            """
+        try connection().evaluate(sql) { statement in
+            try Database.bind(learningProfile, to: 1, in: statement)
+            try Database.bind(id, to: 2, in: statement)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+    }
+
+    func setCandidateResultsLanguage(_ id: Int64, language: SearchLanguage) throws {
+        try connection().evaluate("""
+            UPDATE profile_language_search SET results_language = ?3
+            WHERE profile_key = ?1 AND option_id = ?2
+              AND EXISTS (SELECT 1 FROM language_search_options WHERE id = ?2 AND engine = 'google')
+            """) { statement in
+            try Database.bind(learningProfile, to: 1, in: statement)
+            try Database.bind(id, to: 2, in: statement)
+            try Database.bind(language.rawValue, to: 3, in: statement)
             try Database.check(sqlite3_step(statement), SQLITE_DONE)
         }
     }

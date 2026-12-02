@@ -446,6 +446,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertFalse(managementInMenu.exists)
         attach("settings-profile-menu")
         currentChoice.tap()
+        verifyLanguageSearchSettings(in: app)
         installPack(in: app, code: "ja", language: "Japanese")
         chooseProfileOption(in: app, picker: "profile.results-language", option: "English")
         XCTAssertTrue(profilePicker(in: app, id: "profile.results-language", value: "English").waitForExistence(timeout: 5))
@@ -543,6 +544,11 @@ final class BrowlingoUITests: XCTestCase {
 
         chooseProfileOption(in: relaunched, picker: "profile.active", option: "Default")
         XCTAssertTrue(profilePicker(in: relaunched, id: "profile.results-language", value: "Automatic").waitForExistence(timeout: 5))
+        openLanguageSearch(in: relaunched)
+        let shared = relaunched.switches["search.option.ko.naver"]
+        XCTAssertTrue(shared.waitForExistence(timeout: 5))
+        XCTAssertEqual(shared.value as? String, "0")
+        showSettingsHome(in: relaunched)
         XCTAssertTrue(profilePicker(in: relaunched, id: "profile.inflection-language", value: "Exact matches only").exists)
         XCTAssertTrue(profilePicker(in: relaunched, id: "profile.word-index", value: "English A–Z").exists)
         openSettings(.assignments, in: relaunched)
@@ -1047,6 +1053,41 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(manage.isHittable)
         manage.tap()
         XCTAssertTrue(app.navigationBars["Manage Profiles"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func openLanguageSearch(in app: XCUIApplication) {
+        showSettingsHome(in: app)
+        let link = app.buttons["profile.language-search"]
+        revealSettingsRow(link, scrollingDown: true, in: app)
+        link.tap()
+        XCTAssertTrue(app.navigationBars["Search by Language"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func verifyLanguageSearchSettings(in app: XCUIApplication) {
+        openLanguageSearch(in: app)
+        for provider in ["Google", "Naver"] {
+            app.buttons["search.add-option"].tap()
+            enterLanguageTag("KO", in: app)
+            if provider != "Google" {
+                chooseProfileOption(in: app, picker: "search.new-engine", option: provider)
+            }
+            app.buttons["search.create-option"].tap()
+            XCTAssertTrue(app.switches["search.option.ko.\(provider.lowercased())"].waitForExistence(timeout: 5))
+        }
+        let google = app.switches["search.option.ko.google"]
+        let naver = app.switches["search.option.ko.naver"]
+        XCTAssertEqual(google.value as? String, "0")
+        google.tap()
+        let filter = app.buttons["search.result-language.ko"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        naver.tap()
+        XCTAssertTrue(filter.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(google.value as? String, "0")
+        XCTAssertEqual(naver.value as? String, "1")
+        attach("settings-language-search")
+        showSettingsHome(in: app)
     }
 
     @MainActor
