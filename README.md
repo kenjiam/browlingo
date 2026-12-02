@@ -99,6 +99,10 @@ Older builds that saved Japanese class bits can reuse them after you enable the 
 
 The Swift evaluator and rule assets were authored independently. [Pack format and publication](LanguagePacks/README.md) · [Yomitan’s documented lookup behavior](https://github.com/yomidevs/yomitan/blob/master/docs/development/language-features.md) · [Japan Foundation grammar notes](https://marugoto.jpf.go.jp/assets/docs/teacher/resource/elementary2_c/elementary2_competences_teachers_notes.pdf) · [Cambridge English noun forms](https://dictionary.cambridge.org/us/grammar/british-grammar/nouns-form)
 
+## Install on iPhone
+
+Use the manual GitHub Actions workflow to upload to internal TestFlight. [Setup and installation](TESTFLIGHT.md)
+
 ## Tests
 
 In Xcode, choose **Product → Test**. To reproduce CI on macOS with Xcode 26.5 selected, run:

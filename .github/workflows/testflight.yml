@@ -1,0 +1,38 @@
+name: TestFlight Internal Only
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: New, higher build number for this app version (1–9999)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: testflight-internal
+      cancel-in-progress: false
+    runs-on: macos-26
+    timeout-minutes: 35
+    environment: testflight-internal
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Archive and upload the internal-only iOS build
+        env:
+          TESTFLIGHT_BUILD_NUMBER: ${{ inputs.build_number }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: bash Scripts/testflight.sh
