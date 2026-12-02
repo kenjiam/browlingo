@@ -8,12 +8,14 @@ on:
 permissions:
   contents: read
 
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+
 jobs:
-  simulator:
+  build_and_unit:
+    name: Release and unit tests
     runs-on: macos-26
     timeout-minutes: 40
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,15 +25,58 @@ jobs:
       - name: Test page scripts
         run: node --test Tests/Reading.test.cjs Tests/PageAnalysis.test.cjs Tests/TranslatePage.test.cjs
 
-      - name: Build, test and export screenshots on iPhone 17
+      - name: Build Release and test Swift on iPhone 17
         timeout-minutes: 37
-        run: bash Scripts/ci-ios.sh
+        run: bash Scripts/ci-ios.sh build
 
-      - name: Upload build logs, results and screenshots
+      - name: Upload build and unit test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: browlingo-ios
+          name: browlingo-ios-build
           path: Artifacts/
           if-no-files-found: error
           retention-days: 14
+
+  ui:
+    name: iPhone UI (${{ matrix.shard }})
+    runs-on: macos-26
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [browser, study, library]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run UI tests and export screenshots on iPhone 17
+        timeout-minutes: 37
+        env:
+          UI_SHARD: ${{ matrix.shard }}
+        run: bash Scripts/ci-ios.sh ui "$UI_SHARD"
+
+      - name: Upload UI test results and screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browlingo-ios-ui-${{ matrix.shard }}
+          path: Artifacts/
+          if-no-files-found: error
+          retention-days: 14
+
+  simulator:
+    if: always()
+    needs: [build_and_unit, ui]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check iOS acceptance results
+        env:
+          BUILD_RESULT: ${{ needs.build_and_unit.result }}
+          UI_RESULT: ${{ needs.ui.result }}
+        run: |
+          printf 'Release and unit tests: %s\nUI shards: %s\n' "$BUILD_RESULT" "$UI_RESULT"
+          test "$BUILD_RESULT" = success && test "$UI_RESULT" = success

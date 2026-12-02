@@ -2,6 +2,23 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+mode=${1:-all}
+test_args=()
+shard=all
+case "$mode:$#" in
+    all:0|all:1) ;;
+    build:1) test_args+=("-only-testing:BrowlingoTests") ;;
+    ui:2)
+        shard=$2
+        selectors="$(python3 Scripts/ios-ui-shards.py selectors "$shard")"
+        while IFS= read -r selector; do test_args+=("$selector"); done <<< "$selectors"
+        ;;
+    *)
+        echo "Usage: $0 [all | build | ui <browser|study|library>]" >&2
+        exit 2
+        ;;
+esac
+python3 Scripts/ios-ui-shards.py validate
 mkdir -p "$PWD/Artifacts"
 artifacts="$(mktemp -d "$PWD/Artifacts/run.XXXXXX")"
 exec > >(tee "$artifacts/runner.log") 2>&1
@@ -32,6 +49,7 @@ fi
 
 destination="platform=iOS Simulator,id=$udid"
 common=(-project Browlingo.xcodeproj -scheme Browlingo -destination "$destination" -derivedDataPath "$PWD/DerivedData" CODE_SIGNING_ALLOWED=NO)
+if [[ "$mode" != "ui" ]]; then
 xcodebuild "${common[@]}" -configuration Release build 2>&1 | tee "$artifacts/release-build.log"
 
 release_app="$PWD/DerivedData/Build/Products/Release-iphonesimulator/Browlingo.app"
@@ -73,10 +91,15 @@ for file in Path(sys.argv[1]).rglob("*.json"):
     if isinstance(value, dict) and {"format", "language", "version", "classes", "rules"} <= value.keys():
         sys.exit(f"Language rules found in Release app: {file.name}")
 PY
+fi
 
 result="$artifacts/Browlingo.xcresult"
 test_status=0
-xcodebuild "${common[@]}" -parallel-testing-enabled NO -resultBundlePath "$result" test 2>&1 | tee "$artifacts/test.log" || test_status=$?
+xcodebuild "${common[@]}" -parallel-testing-enabled NO -resultBundlePath "$result" \
+    ${test_args[@]+"${test_args[@]}"} test 2>&1 | tee "$artifacts/test.log" || test_status=$?
+
+# Unit-only jobs produce an xcresult but have no UI screenshots.
+if [[ "$mode" == "build" ]]; then exit "$test_status"; fi
 
 attachments="$artifacts/attachments"
 export_status=0
@@ -87,84 +110,4 @@ fi
 (( test_status == 0 )) || exit "$test_status"
 (( export_status == 0 )) || exit "$export_status"
 
-python3 - "$attachments" <<'PY'
-import json
-import re
-import shutil
-import sys
-from pathlib import Path
-
-attachments = Path(sys.argv[1])
-manifest = attachments / "manifest.json"
-if not manifest.is_file():
-    sys.exit("Missing xcresult attachment manifest.")
-
-expected = {
-    "browser-reading-page",
-    "browsing-link-destination",
-    "dictionaries-after-import",
-    "learning-after-relaunch",
-    "learning-decks",
-    "learning-review-back",
-    "learning-review-front",
-    "learning-shared-decks",
-    "learning-new-language-deck",
-    "learning-assign-deck-language",
-    "language-pack-management",
-    "profile-dictionary-settings",
-    "settings-study-languages",
-    "settings-translation",
-    "browser-selection-translation",
-    "browser-page-translation",
-    "settings-language-search",
-    "profiles-search-settings",
-    "settings-profile-management",
-    "settings-profile-menu",
-    "settings-dictionary-file-picker",
-    "reading-dictionary-popup",
-    "reading-link-destination",
-    "reading-japanese-deinflection",
-    "reading-english-deinflection",
-    "reader-epub-dictionary",
-    "reader-epub-highlights",
-    "reader-mokuro-vertical-dictionary",
-    "reader-mokuro-highlights",
-    "reading-vocabulary-highlights",
-    "reading-page-analysis",
-    "reading-list-saved-pages",
-    "reader-pdf-text",
-    "reader-pdf-ocr",
-    "reader-video-subtitles",
-    "reader-standalone-transcript",
-    "browser-address-bar",
-    "browser-menu",
-    "browser-tabs",
-    "library-home",
-    "settings-home",
-    "learning-index-english",
-    "learning-index-japanese",
-    "learning-index-chinese",
-    "browser-manual-word-lookup",
-}
-screenshots = attachments.parent / "screenshots"
-screenshots.mkdir()
-found = set()
-for group in json.loads(manifest.read_text(encoding="utf-8")):
-    for attachment in group.get("attachments", []):
-        name = attachment.get("suggestedHumanReadableName") or ""
-        scene = re.split(r"[._\s]", name, maxsplit=1)[0]
-        if scene not in expected:
-            continue
-        source = attachments / attachment["exportedFileName"]
-        if not source.is_file():
-            sys.exit(f"Missing exported screenshot for {scene}: {source.name}")
-        with source.open("rb") as image:
-            if image.read(8) != b"\x89PNG\r\n\x1a\n":
-                sys.exit(f"Invalid PNG screenshot for {scene}: {source.name}")
-        shutil.copyfile(source, screenshots / f"{scene}.png")
-        found.add(scene)
-
-if missing := expected - found:
-    sys.exit("Missing required PNG screenshots: " + ", ".join(sorted(missing)))
-print(f"Verified {len(found)} named PNG screenshots in {screenshots}")
-PY
+python3 Scripts/ios-ui-shards.py export "$shard" "$attachments"

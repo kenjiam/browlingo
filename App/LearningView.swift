@@ -304,12 +304,17 @@ private struct DeckManagementView: View {
                         LabeledContent("Front language", value: deck.language?.title ?? String(localized: "Language unassigned"))
                     }
                     Section {
-                        Toggle("Link to This Profile", isOn: Binding(
-                            get: { deck.directlyLinked },
-                            set: { linked in Task { await library.setDeckLinked(deckID, linked: linked) } }
-                        ))
-                        .accessibilityIdentifier("learning.deck-link")
-                        .disabled(library.profileControlsDisabled)
+                        HStack {
+                            Text("Link to This Profile").accessibilityHidden(true)
+                            Spacer()
+                            Toggle("Link to This Profile", isOn: Binding(
+                                get: { deck.directlyLinked },
+                                set: { linked in Task { await library.setDeckLinked(deckID, linked: linked) } }
+                            ))
+                            .labelsHidden()
+                            .accessibilityIdentifier("learning.deck-link")
+                            .disabled(library.profileControlsDisabled)
+                        }
                     } footer: {
                         Text("Changing the link keeps the deck and its review progress.")
                     }

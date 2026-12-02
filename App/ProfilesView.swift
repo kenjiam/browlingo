@@ -223,17 +223,21 @@ private struct LanguageSearchSettingsRow: View {
     let library: LibraryModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle(isOn: Binding(
-                get: { option.activeSettings != nil },
-                set: { enabled in Task { await library.setLanguageSearchCandidate(option.id, enabled: enabled) } }
-            )) {
+        Group {
+            HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: option.tag.title)
                     Text(verbatim: option.engine.title).font(.subheadline).foregroundStyle(.secondary)
                 }
+                .accessibilityHidden(true)
+                Spacer()
+                Toggle("\(option.tag.title) · \(option.engine.title)", isOn: Binding(
+                    get: { option.activeSettings != nil },
+                    set: { enabled in Task { await library.setLanguageSearchCandidate(option.id, enabled: enabled) } }
+                ))
+                .labelsHidden()
+                .accessibilityIdentifier("search.option.\(option.tag.rawValue).\(option.engine.rawValue)")
             }
-            .accessibilityIdentifier("search.option.\(option.tag.rawValue).\(option.engine.rawValue)")
             if let active = option.activeSettings, option.engine == .google {
                 Picker("Results language", selection: Binding(
                     get: { active.language },
@@ -242,6 +246,7 @@ private struct LanguageSearchSettingsRow: View {
                     ForEach(SearchLanguage.allCases) { language in Text(language.title).tag(language) }
                 }
                 .pickerStyle(.menu)
+                .accessibilityValue(Text(verbatim: active.language.title))
                 .accessibilityIdentifier("search.result-language.\(option.tag.rawValue)")
             }
         }

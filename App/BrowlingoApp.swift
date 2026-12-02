@@ -783,7 +783,7 @@ private struct BrowserView: View {
     }
 
     private var translationMenu: some View {
-        Section("Translation") {
+        Menu("Translation", systemImage: "translate") {
             Button("Translate Selection", systemImage: "text.viewfinder") {
                 translationScope = .selection
                 sheet = .translation
@@ -804,6 +804,7 @@ private struct BrowserView: View {
                 Button("Restore Original", systemImage: "arrow.uturn.backward") { translation.reset(in: browser) }
             }
         }
+        .menuOrder(.fixed)
     }
 
     private var browserBar: some View {

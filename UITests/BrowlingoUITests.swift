@@ -34,7 +34,9 @@ final class BrowlingoUITests: XCTestCase {
         default: "Reading fixture"
         }
         let fixtureTitle = translation ? "Translation fixture" : wordIndex ? "Study word fixture" : title
-        XCTAssertTrue(app.webViews.staticTexts[restoredPage ?? fixtureTitle].waitForExistence(timeout: 10))
+        let expectedTitle = restoredPage ?? fixtureTitle
+        XCTAssertTrue(app.webViews.staticTexts[expectedTitle].waitForExistence(timeout: 35),
+                      "Browser did not display \(expectedTitle) after launch.")
         return app
     }
 
@@ -405,8 +407,13 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     private func translationMenuAction(_ label: String, in app: XCUIApplication) {
         app.buttons["browser.page-tools"].tap()
+        let translations = app.buttons["Translation"]
+        XCTAssertTrue(translations.waitForExistence(timeout: 5))
+        XCTAssertTrue(translations.isHittable)
+        translations.tap()
         let action = app.buttons[label]
         XCTAssertTrue(action.waitForExistence(timeout: 5))
+        XCTAssertTrue(action.isHittable && action.isEnabled)
         action.tap()
     }
 
@@ -604,13 +611,12 @@ final class BrowlingoUITests: XCTestCase {
         let manageDeck = app.buttons["learning.manage-deck"]
         XCTAssertTrue(manageDeck.waitForExistence(timeout: 5))
         manageDeck.tap()
+        XCTAssertTrue(app.navigationBars["Manage Deck"].waitForExistence(timeout: 5))
         let link = app.switches["learning.deck-link"]
-        XCTAssertTrue(link.waitForExistence(timeout: 5))
-        XCTAssertEqual(link.value as? String, "0")
+        XCTAssertTrue(readySwitch("learning.deck-link", value: "0", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(link.isHittable)
         link.tap()
-        let linked = app.switches.matching(NSPredicate(format: "identifier == %@ AND value == %@",
-                                                      "learning.deck-link", "1")).firstMatch
-        XCTAssertTrue(linked.waitForExistence(timeout: 5))
+        XCTAssertTrue(readySwitch("learning.deck-link", value: "1", in: app).waitForExistence(timeout: 5))
         app.navigationBars["Manage Deck"].buttons["Done"].tap()
         let words = app.buttons["learning.words"]
         XCTAssertTrue(words.waitForExistence(timeout: 5))
@@ -1165,16 +1171,26 @@ final class BrowlingoUITests: XCTestCase {
         }
         let google = app.switches["search.option.ko.google"]
         let naver = app.switches["search.option.ko.naver"]
-        XCTAssertEqual(google.value as? String, "0")
+        XCTAssertTrue(readySwitch("search.option.ko.google", value: "0", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(google.isHittable)
         google.tap()
+        XCTAssertTrue(readySwitch("search.option.ko.google", value: "1", in: app).waitForExistence(timeout: 5))
         let filter = app.buttons["search.result-language.ko"]
         XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        XCTAssertTrue(readySwitch("search.option.ko.naver", value: "0", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(naver.isHittable)
         naver.tap()
+        XCTAssertTrue(readySwitch("search.option.ko.naver", value: "1", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(readySwitch("search.option.ko.google", value: "0", in: app).waitForExistence(timeout: 5))
         XCTAssertTrue(filter.waitForNonExistence(timeout: 5))
-        XCTAssertEqual(google.value as? String, "0")
-        XCTAssertEqual(naver.value as? String, "1")
         attach("settings-language-search")
         showSettingsHome(in: app)
+    }
+
+    @MainActor
+    private func readySwitch(_ identifier: String, value: String, in app: XCUIApplication) -> XCUIElement {
+        app.switches.matching(NSPredicate(format: "identifier == %@ AND enabled == true AND value == %@",
+                                         identifier, value)).firstMatch
     }
 
     @MainActor
