@@ -39,7 +39,7 @@ Open **Learning** to create or select a deck and see its due cards. Existing sav
 
 ## Study profiles
 
-Open the **Profile** menu at the top of **Settings** to switch profiles. Choose **Manage Profiles** in the same menu to create or rename a profile. The active choice persists across launches. **Default** keeps your original dictionary assignments and Learning state after an update. A new profile starts with an empty **General** deck and the existing device dictionaries available to enable.
+In the **Profile** section at the top of **Settings**, use **Current Profile** to switch profiles. Open **Manage Profiles** to create or rename a profile. The active choice persists across launches. **Default** keeps your original dictionary assignments and Learning state after an update. A new profile starts with an empty **General** deck and the existing device dictionaries available to enable.
 
 In **Dictionary assignments**, turn dictionaries on or off and use the arrows to set their lookup priority for the current profile. For a dictionary that does not declare a term language, choose one here if needed for inflected lookup. **Installed Dictionaries** manages the shared dictionary files for the device. A new import is enabled for the current profile and appears at the end of each profile’s list. Reimporting updates the shared dictionary and keeps each profile’s settings.
 

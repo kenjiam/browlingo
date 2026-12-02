@@ -5,7 +5,6 @@ struct SettingsView<InstalledDictionaries: View>: View {
     let library: LibraryModel
     let dictionaries: InstalledDictionaries
     let importDictionary: () -> Void
-    @State private var showingProfileManagement = false
 
     var body: some View {
         List {
@@ -35,12 +34,10 @@ struct SettingsView<InstalledDictionaries: View>: View {
                 ProgressView("Loading profiles…")
             }
         }
+        .listStyle(.insetGrouped)
         .disabled(library.profileControlsDisabled)
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(isPresented: $showingProfileManagement) {
-            ManageProfilesView(library: library)
-        }
     }
 
     private func activeProfileSection(_ active: StudyProfile) -> some View {
@@ -62,11 +59,6 @@ struct SettingsView<InstalledDictionaries: View>: View {
                     }
                     .accessibilityAddTraits(profile.id == active.id ? .isSelected : [])
                 }
-                Divider()
-                Button("Manage Profiles", systemImage: "person.crop.circle") {
-                    showingProfileManagement = true
-                }
-                .accessibilityIdentifier("settings.profiles")
             } label: {
                 LabeledContent {
                     HStack(spacing: 6) {
@@ -75,16 +67,19 @@ struct SettingsView<InstalledDictionaries: View>: View {
                             .font(.caption)
                     }
                 } label: {
-                    Text("Profile")
+                    Text("Current Profile")
                 }
                 .contentShape(Rectangle())
             }
             .menuOrder(.fixed)
-            .accessibilityLabel("Profile")
+            .accessibilityLabel("Current Profile")
             .accessibilityValue(Text(verbatim: active.name))
             .accessibilityIdentifier("profile.active")
-            NavigationLink("Study Languages") { DerivedStudyLanguagesView(library: library) }
-                .accessibilityIdentifier("profile.study-languages")
+            NavigationLink("Manage Profiles") { ManageProfilesView(library: library) }
+                .accessibilityIdentifier("settings.profiles")
+        } header: {
+            Text("Profile")
+                .accessibilityIdentifier("settings.profile-section")
         }
     }
 
@@ -98,6 +93,8 @@ struct SettingsView<InstalledDictionaries: View>: View {
                 Text("Dictionary assignments")
             }
             .accessibilityIdentifier("profile.dictionaries")
+            NavigationLink("Study Languages") { DerivedStudyLanguagesView(library: library) }
+                .accessibilityIdentifier("profile.study-languages")
 
             Picker("Inflected lookup", selection: Binding(
                 get: { active.inflectionLanguage },

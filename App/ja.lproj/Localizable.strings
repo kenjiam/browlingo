@@ -3,6 +3,7 @@
 "Learning" = "学習";
 "Settings" = "設定";
 "Profile" = "プロファイル";
+"Current Profile" = "現在のプロファイル";
 "Loading profiles…" = "プロファイルを読み込み中…";
 "Manage Profiles" = "プロファイル管理";
 "Current" = "使用中";

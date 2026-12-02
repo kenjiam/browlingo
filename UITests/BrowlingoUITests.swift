@@ -443,7 +443,17 @@ final class BrowlingoUITests: XCTestCase {
 
         showSettingsHome(in: app)
         XCTAssertTrue(profilePicker(in: app, id: "profile.active", value: "Default").waitForExistence(timeout: 5))
-        createProfile("Island Study", in: app, captureMenu: true)
+        createProfile("Island Study", in: app)
+        app.buttons["profile.active"].tap()
+        let currentChoice = app.buttons["Island Study"]
+        XCTAssertTrue(currentChoice.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Default"].isHittable)
+        let managementInMenu = app.buttons.matching(NSPredicate(
+            format: "label == %@ AND identifier != %@", "Manage Profiles", "settings.profiles"
+        )).firstMatch
+        XCTAssertFalse(managementInMenu.exists)
+        attach("settings-profile-menu")
+        currentChoice.tap()
         installPack(in: app, code: "ja", language: "Japanese")
         chooseProfileOption(in: app, picker: "profile.results-language", option: "English")
         XCTAssertTrue(profilePicker(in: app, id: "profile.results-language", value: "English").waitForExistence(timeout: 5))
@@ -476,7 +486,9 @@ final class BrowlingoUITests: XCTestCase {
         attach("profile-dictionary-settings")
 
         showSettingsHome(in: app)
-        app.buttons["profile.study-languages"].tap()
+        let derivedLanguages = app.buttons["profile.study-languages"]
+        revealSettingsRow(derivedLanguages, scrollingDown: true, in: app)
+        derivedLanguages.tap()
         let japanese = app.descendants(matching: .any).matching(identifier: "profile.study-language.ja").firstMatch
         XCTAssertTrue(japanese.waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "profile.study-language.en").firstMatch.exists)
@@ -714,7 +726,15 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertEqual(importer.label, "Import Dictionary…")
         XCTAssertLessThan(current.frame.midY, importer.frame.midY)
         XCTAssertLessThan(importer.frame.midY, assignments.frame.midY)
-        XCTAssertFalse(reopened.buttons["Manage Profiles"].exists)
+        let header = reopened.descendants(matching: .any).matching(identifier: "settings.profile-section").firstMatch
+        let management = reopened.buttons["settings.profiles"]
+        XCTAssertTrue(header.exists)
+        XCTAssertTrue(management.isHittable)
+        XCTAssertEqual(current.label, "Current Profile")
+        XCTAssertEqual(management.label, "Manage Profiles")
+        XCTAssertLessThan(header.frame.midY, current.frame.midY)
+        XCTAssertLessThan(current.frame.midY, management.frame.midY)
+        XCTAssertLessThan(management.frame.midY, importer.frame.midY)
         attach("settings-home")
     }
 
@@ -959,15 +979,11 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
-    private func openProfileManagement(in app: XCUIApplication, captureMenu: Bool = false) {
+    private func openProfileManagement(in app: XCUIApplication) {
         showSettingsHome(in: app)
-        app.buttons["profile.active"].tap()
-        let manage = app.buttons["Manage Profiles"]
+        let manage = app.buttons["settings.profiles"]
         XCTAssertTrue(manage.waitForExistence(timeout: 5))
-        if captureMenu {
-            XCTAssertTrue(app.buttons["Default"].isHittable)
-            attach("settings-profile-menu")
-        }
+        XCTAssertTrue(manage.isHittable)
         manage.tap()
         XCTAssertTrue(app.navigationBars["Manage Profiles"].waitForExistence(timeout: 5))
     }
@@ -988,8 +1004,8 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
-    private func createProfile(_ name: String, in app: XCUIApplication, captureMenu: Bool = false) {
-        openProfileManagement(in: app, captureMenu: captureMenu)
+    private func createProfile(_ name: String, in app: XCUIApplication) {
+        openProfileManagement(in: app)
         app.buttons["profile.new"].tap()
         let form = app.alerts["New profile"]
         let field = form.textFields["Profile name"]
