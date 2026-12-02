@@ -296,29 +296,30 @@ private struct LocalPublicationView: View {
                                                      close: browser.resetReading))
                 }
             }
-            HStack {
-                Button("Previous page", systemImage: direction.previousIcon) { show(page - 1) }
-                    .labelStyle(.iconOnly)
-                    .disabled(page == 0)
-                Text("\(page + 1) of \(book.pages.count)")
-                    .font(.subheadline.monospacedDigit())
-                    .accessibilityIdentifier("reader.position")
-                Button("Next page", systemImage: direction.nextIcon) { show(page + 1) }
-                    .labelStyle(.iconOnly)
-                    .disabled(page == book.pages.count - 1)
-            }
-            .environment(\.layoutDirection, direction.reversed ? .rightToLeft : .leftToRight)
-            .frame(maxWidth: .infinity)
-            .overlay(alignment: .trailing) {
+            HStack(spacing: 12) {
+                HStack {
+                    Button("Previous page", systemImage: direction.previousIcon) { show(page - 1) }
+                        .labelStyle(.iconOnly)
+                        .disabled(page == 0)
+                    Text("\(page + 1) of \(book.pages.count)")
+                        .font(.subheadline.monospacedDigit())
+                        .accessibilityIdentifier("reader.position")
+                    Button("Next page", systemImage: direction.nextIcon) { show(page + 1) }
+                        .labelStyle(.iconOnly)
+                        .disabled(page == book.pages.count - 1)
+                }
+                .environment(\.layoutDirection, direction.reversed ? .rightToLeft : .leftToRight)
+                .frame(maxWidth: .infinity)
+
                 Button(highlightsEnabled ? "Turn Word Highlights Off" : "Turn Word Highlights On", systemImage: "highlighter") {
                     highlightsEnabled.toggle()
                 }
                 .labelStyle(.iconOnly)
                 .accessibilityIdentifier("reader.highlights")
-                .padding(.trailing)
             }
             .buttonStyle(.glass)
             .disabled(!browser.hasOpenedPage)
+            .padding(.horizontal)
             .padding(.vertical, 7)
         }
         .background { PublicationNavigationSwipeScope(isActive: isActive) }
