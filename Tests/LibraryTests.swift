@@ -217,7 +217,8 @@ final class LibraryTests: XCTestCase {
         }
     }
 
-    func testPublicationResumeReopensSeparateMokuroFilesAtTheSavedPage() async throws {
+    @MainActor
+    func testMigratedPublicationResumeReopensSeparateMokuroFilesAtTheSavedPage() async throws {
         let fixtures = try XCTUnwrap(Bundle(for: LibraryTests.self).url(forResource: "TestMokuro", withExtension: nil))
         let descriptor = fixtures.appending(path: "Demo.mokuro")
         let images = fixtures.appending(path: "Demo", directoryHint: .isDirectory)
@@ -228,13 +229,21 @@ final class LibraryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: temporary) }
         let record = temporary.appending(path: "Reader.plist")
         try item.save(to: record)
-        let saved = try XCTUnwrap(PublicationResume.load(from: record))
-        let book = try await PublicationImporter().reopen(saved)
-        XCTAssertEqual(saved.startingIndex(in: book), 1)
-        XCTAssertEqual(book.title, item.title)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: temporary.path), ["Reader.plist"])
+        let catalog = ReaderLibrary(resumeFile: record)
+        XCTAssertNil(catalog.issue)
+        XCTAssertEqual(catalog.entries.count, 1)
+        let migrated = try XCTUnwrap(catalog.entries.first)
+        XCTAssertEqual(migrated.kind, .mokuroFiles)
+        XCTAssertEqual(migrated.source, item.source)
+        XCTAssertEqual(migrated.companion, item.images)
+        let book = try await PublicationImporter().reopen(migrated)
+        XCTAssertEqual(migrated.position(in: book.pages), 1)
+        XCTAssertEqual(book.title, item.title)
         let reordered = LocalPublication(title: book.title, pages: Array(book.pages.reversed()), assets: book.assets)
-        XCTAssertEqual(saved.startingIndex(in: reordered), 0)
+        XCTAssertEqual(migrated.position(in: reordered.pages), 0)
+        XCTAssertEqual(ReaderLibrary(resumeFile: record).entries, [migrated])
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: temporary.path)), ["Reader.plist", "Reader.media"])
         let incomplete = PublicationResume(kind: .mokuroFiles, source: item.source, images: nil,
                                            title: item.title, index: item.index, path: item.path)
         XCTAssertThrowsError(try incomplete.save(to: record))
