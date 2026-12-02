@@ -108,6 +108,7 @@ expected = {
     "learning-review-front",
     "language-pack-management",
     "profile-dictionary-settings",
+    "settings-study-languages",
     "profiles-search-settings",
     "settings-profile-management",
     "settings-profile-menu",

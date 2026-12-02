@@ -6,6 +6,60 @@ extension String {
     }
 }
 
+// Language identity for user-owned records. Accept language, script, region and variants.
+struct LanguageTag: Hashable, Identifiable, Sendable {
+    let rawValue: String
+    var id: String { rawValue }
+    var primary: String { String(rawValue.prefix { $0 != "-" }) }
+    var title: String { Locale.current.localizedString(forIdentifier: rawValue) ?? rawValue }
+
+    static let suggestions = ["en", "ja", "zh-Hans", "zh-Hant", "ko", "es", "fr", "de", "it", "pt", "ar", "vi"]
+        .compactMap { LanguageTag($0) }
+
+    private static let aliases = [
+        "ara": "ar", "chi": "zh", "deu": "de", "dut": "nl", "eng": "en", "fas": "fa",
+        "fra": "fr", "fre": "fr", "ger": "de", "hin": "hi", "ind": "id", "ita": "it", "iw": "he",
+        "in": "id", "ji": "yi", "jpn": "ja", "kor": "ko", "msa": "ms", "nld": "nl", "nor": "no",
+        "per": "fa", "por": "pt", "ron": "ro", "rum": "ro", "rus": "ru", "spa": "es", "tgl": "tl",
+        "tha": "th", "tur": "tr", "vie": "vi", "zho": "zh"
+    ]
+
+    init?(_ input: String) {
+        guard input.utf8.count <= 64, !input.containsControlCode else { return nil }
+        let parts = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            .replacingOccurrences(of: "_", with: "-").split(separator: "-", omittingEmptySubsequences: false)
+        guard let first = parts.first, (2...3).contains(first.count), Self.letters(first),
+              !["und", "mul", "zxx", "mis"].contains(first) else { return nil }
+        let base = Self.aliases[String(first)] ?? String(first)
+        guard Locale.LanguageCode(base).isISOLanguage else { return nil }
+        var result = [base]
+        var remaining = parts.dropFirst()
+        if let script = remaining.first, script.count == 4 && Self.letters(script) {
+            result.append(script.capitalized)
+            remaining = remaining.dropFirst()
+        }
+        if let region = remaining.first,
+           (region.count == 2 && Self.letters(region)) ||
+           (region.count == 3 && region.utf8.allSatisfy({ (48...57).contains($0) })) {
+            result.append(region.uppercased())
+            remaining = remaining.dropFirst()
+        }
+        var variants = Set<Substring>()
+        for variant in remaining {
+            let firstIsDigit = variant.utf8.first.map { (48...57).contains($0) } ?? false
+            guard (5...8).contains(variant.count) || (variant.count == 4 && firstIsDigit),
+                  variant.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) }),
+                  variants.insert(variant).inserted else { return nil }
+            result.append(String(variant))
+        }
+        rawValue = result.joined(separator: "-")
+    }
+
+    private static func letters(_ value: Substring) -> Bool {
+        value.utf8.allSatisfy { (97...122).contains($0) }
+    }
+}
+
 struct StudyProfile: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
@@ -21,10 +75,17 @@ struct ProfileOverview: Sendable {
 struct ProfileDictionary: Identifiable, Equatable, Sendable {
     let dictionary: DictionaryInfo
     let enabled: Bool
-    var sourceLanguage: String? = nil
-    var assignedLanguage: InflectionLanguage? = nil
+    var sourceLanguage: LanguageTag? = nil
+    var assignedLanguage: LanguageTag? = nil
+    var definitionLanguage: LanguageTag? = nil
+    var assignedDefinitionLanguage: LanguageTag? = nil
 
     var id: Int64 { dictionary.id }
+    var termLanguage: LanguageTag? { sourceLanguage ?? assignedLanguage }
+
+    static func studyLanguages(in dictionaries: [Self]) -> [LanguageTag] {
+        Set(dictionaries.filter(\.enabled).compactMap(\.termLanguage)).sorted { $0.rawValue < $1.rawValue }
+    }
 }
 
 enum ProfileError: LocalizedError {

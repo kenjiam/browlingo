@@ -83,6 +83,8 @@ struct SettingsView<InstalledDictionaries: View>: View {
             .accessibilityLabel("Profile")
             .accessibilityValue(Text(verbatim: active.name))
             .accessibilityIdentifier("profile.active")
+            NavigationLink("Study Languages") { DerivedStudyLanguagesView(library: library) }
+                .accessibilityIdentifier("profile.study-languages")
         }
     }
 
@@ -173,6 +175,31 @@ private struct ProfileSearchSettings: View {
         } footer: {
             Text("Submitting keywords in Browser sends them to the selected search engine.")
         }
+    }
+}
+
+@MainActor
+private struct DerivedStudyLanguagesView: View {
+    let library: LibraryModel
+
+    var body: some View {
+        List {
+            Section {
+                if library.studyLanguages.isEmpty {
+                    Text("No study languages yet.")
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("profile.study-languages.empty")
+                }
+                ForEach(library.studyLanguages) { language in
+                    LabeledContent(language.title, value: language.rawValue)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("profile.study-language.\(language.rawValue)")
+                }
+            } footer: {
+                Text("Study languages come from the term languages of the dictionaries enabled for this profile.")
+            }
+        }
+        .navigationTitle("Study Languages")
     }
 }
 
@@ -315,24 +342,20 @@ private struct ProfileDictionaryRow: View {
                 .labelsHidden()
                 .accessibilityIdentifier("dictionary.use.\(dictionary.title)")
             }
-            if let source = preference.sourceLanguage {
-                Text(InflectionLanguage(rawValue: source)?.title ?? "Dictionary language: \(source)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                Picker("Term language", selection: Binding(
-                    get: { preference.assignedLanguage },
-                    set: { language in Task { await library.assignDictionaryLanguage(dictionary.id, language: language) } }
-                )) {
-                    Text("Unspecified").tag(nil as InflectionLanguage?)
-                    ForEach(library.inflectionChoices) { language in
-                        Text(language.title).tag(Optional(language))
-                    }
-                }
-                .pickerStyle(.menu)
-                .accessibilityValue(Text(verbatim: preference.assignedLanguage?.title ?? "Unspecified"))
-                .accessibilityIdentifier("dictionary.language.\(dictionary.title)")
+            DictionaryLanguageField(
+                title: "Term language", declared: preference.sourceLanguage,
+                assigned: preference.assignedLanguage, languages: library.studyLanguages
+            ) { language in
+                Task { await library.setDictionaryLanguage(dictionary.id, language: language, definitions: false) }
             }
+            .accessibilityIdentifier("dictionary.language.\(dictionary.title)")
+            DictionaryLanguageField(
+                title: "Definition language", declared: preference.definitionLanguage,
+                assigned: preference.assignedDefinitionLanguage, languages: library.studyLanguages
+            ) { language in
+                Task { await library.setDictionaryLanguage(dictionary.id, language: language, definitions: true) }
+            }
+            .accessibilityIdentifier("dictionary.definition-language.\(dictionary.title)")
             HStack(spacing: 12) {
                 priorityButton(up: true, disabled: library.dictionaries.first?.id == dictionary.id)
                 priorityButton(up: false, disabled: library.dictionaries.last?.id == dictionary.id)
@@ -351,5 +374,99 @@ private struct ProfileDictionaryRow: View {
         .disabled(disabled)
         .accessibilityLabel(up ? "Move \(title) up" : "Move \(title) down")
         .accessibilityIdentifier("dictionary.priority.\(up ? "up" : "down").\(title)")
+    }
+}
+
+struct LanguageTagField: View {
+    @Binding var input: String
+    let languages: [LanguageTag]
+
+    var body: some View {
+        TextField("Language tag", text: $input)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .accessibilityIdentifier("language.tag")
+        Menu("Choose Language") {
+            ForEach(languages) { tag in
+                Button(tag.title) { input = tag.rawValue }
+            }
+        }
+        Text("Use a tag such as en, ja or zh-Hant.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+    }
+}
+
+@MainActor
+struct LanguageTagSheet: View {
+    let title: LocalizedStringKey
+    let languages: [LanguageTag]
+    var deck: String? = nil
+    let commit: (LanguageTag) async -> Void
+    @State private var input = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let deck { LabeledContent("Deck", value: deck) }
+                LanguageTagField(input: $input, languages: languages)
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        guard let tag = LanguageTag(input) else { return }
+                        dismiss()
+                        Task { await commit(tag) }
+                    }
+                    .disabled(LanguageTag(input) == nil)
+                    .accessibilityIdentifier("language.save")
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+private struct DictionaryLanguageField: View {
+    let title: LocalizedStringKey
+    let declared: LanguageTag?
+    let assigned: LanguageTag?
+    let languages: [LanguageTag]
+    let set: (LanguageTag?) -> Void
+    @State private var enteringTag = false
+
+    private var choices: [LanguageTag] {
+        var seen = Set<LanguageTag>()
+        return (languages + LanguageTag.suggestions + [assigned].compactMap { $0 }).filter { seen.insert($0).inserted }
+    }
+
+    var body: some View {
+        if let declared {
+            LabeledContent(title) { Text(verbatim: declared.title) }
+                .font(.subheadline)
+        } else {
+            Menu {
+                Button("Unspecified") { set(nil) }
+                ForEach(choices) { tag in
+                    Button(tag.title) { set(tag) }
+                }
+                Button("Other Language Tag…") { enteringTag = true }
+            } label: {
+                LabeledContent {
+                    if let assigned { Text(verbatim: assigned.title) } else { Text("Unspecified") }
+                } label: {
+                    Text(title)
+                }
+            }
+            .accessibilityLabel(Text(title))
+            .accessibilityValue(assigned.map { Text(verbatim: $0.title) } ?? Text("Unspecified"))
+            .sheet(isPresented: $enteringTag) {
+                LanguageTagSheet(title: title, languages: choices) { tag in set(tag) }
+            }
+        }
     }
 }

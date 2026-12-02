@@ -470,7 +470,17 @@ final class BrowlingoUITests: XCTestCase {
             format: "identifier == %@ AND value == %@", toggleID, "1"
         )).firstMatch
         XCTAssertTrue(enabledDictionary.waitForExistence(timeout: 5))
+        let definition = "dictionary.definition-language.\(title)"
+        chooseProfileOption(in: app, picker: definition, option: "English")
+        XCTAssertTrue(profilePicker(in: app, id: definition, value: "English").waitForExistence(timeout: 5))
         attach("profile-dictionary-settings")
+
+        showSettingsHome(in: app)
+        app.buttons["profile.study-languages"].tap()
+        let japanese = app.descendants(matching: .any).matching(identifier: "profile.study-language.ja").firstMatch
+        XCTAssertTrue(japanese.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "profile.study-language.en").firstMatch.exists)
+        attach("settings-study-languages")
 
         openProfileManagement(in: app)
         let rename = app.buttons["Rename Island Study"]
@@ -521,6 +531,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(restored.waitForExistence(timeout: 5))
         XCTAssertEqual(restored.value as? String, "1")
         XCTAssertTrue(profilePicker(in: relaunched, id: languageID, value: "Japanese").exists)
+        XCTAssertTrue(profilePicker(in: relaunched, id: definition, value: "English").exists)
     }
 
     @MainActor

@@ -261,9 +261,11 @@ final class LibraryModel {
         await changeDictionaries { try await storage.setDictionary(id, enabled: enabled) }
     }
 
-    func assignDictionaryLanguage(_ id: Int64, language: InflectionLanguage?) async {
+    var studyLanguages: [LanguageTag] { ProfileDictionary.studyLanguages(in: dictionaries) }
+
+    func setDictionaryLanguage(_ id: Int64, language: LanguageTag?, definitions: Bool) async {
         let storage = storage
-        await changeDictionaries { try await storage.assignDictionaryLanguage(id, language: language) }
+        await changeDictionaries { try await storage.setDictionaryLanguage(id, language: language, definitions: definitions) }
     }
 
     func moveDictionary(_ id: Int64, up: Bool) async {

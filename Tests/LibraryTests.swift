@@ -474,6 +474,9 @@ final class LibraryTests: XCTestCase {
                 ALTER TABLE dictionaries DROP COLUMN source_language;
                 ALTER TABLE study_profiles DROP COLUMN inflection_language;
                 ALTER TABLE profile_dictionaries DROP COLUMN inflection_language;
+                DROP TABLE dictionary_language_history;
+                ALTER TABLE dictionaries DROP COLUMN target_language;
+                ALTER TABLE profile_dictionaries DROP COLUMN target_language;
                 PRAGMA user_version = 3;
                 """)
 
@@ -505,6 +508,9 @@ final class LibraryTests: XCTestCase {
                 ALTER TABLE dictionaries DROP COLUMN source_language;
                 ALTER TABLE study_profiles DROP COLUMN inflection_language;
                 ALTER TABLE profile_dictionaries DROP COLUMN inflection_language;
+                DROP TABLE dictionary_language_history;
+                ALTER TABLE dictionaries DROP COLUMN target_language;
+                ALTER TABLE profile_dictionaries DROP COLUMN target_language;
                 PRAGMA user_version = 4;
                 """)
             let migrated = LocalLibrary(directory: directory)
@@ -799,6 +805,61 @@ final class LibraryTests: XCTestCase {
             let renamedProfile = LocalLibrary(directory: directory, learningProfile: id)
             let assignments = try await renamedProfile.profileDictionaries()
             XCTAssertEqual(assignments, enabled)
+        }
+    }
+
+    func testLanguageTagNormalization() {
+        XCTAssertEqual(LanguageTag("  ZH_hant_tw  ")?.rawValue, "zh-Hant-TW")
+        XCTAssertEqual(LanguageTag("eng_US"), LanguageTag("en-US"))
+        XCTAssertEqual(LanguageTag("JPN"), LanguageTag("ja"))
+        XCTAssertNotEqual(LanguageTag("zh"), LanguageTag("zh-Hant"))
+        for invalid in ["", "und", "mul", "en--US", "ja-JP-extra-extra", "日本語", "en\u{0}", "en,ja"] {
+            XCTAssertNil(LanguageTag(invalid), invalid)
+        }
+    }
+
+    func testStudyLanguagesFollowEnabledDictionarySourcesAndKeepHistory() async throws {
+        try await withLibrary { directory, library in
+            let english = try XCTUnwrap(LanguageTag("en"))
+            let japanese = try XCTUnwrap(LanguageTag("ja"))
+            let french = try XCTUnwrap(LanguageTag("fr"))
+            let archive = try fixture("TestJapaneseDictionary")
+            let declared = try await library.importArchive(at: fixture("TestEnglishInflectionDictionary"))
+            let missing = try await library.importArchive(at: archive)
+            let before = try await library.profileDictionaries()
+            XCTAssertEqual(before.first?.sourceLanguage, english)
+            XCTAssertEqual(before.first?.definitionLanguage, english)
+            XCTAssertEqual(ProfileDictionary.studyLanguages(in: before), [english])
+            try await library.setDictionaryLanguage(missing.id, language: japanese, definitions: false)
+            try await library.setDictionaryLanguage(missing.id, language: french, definitions: true)
+            let configured = try await library.profileDictionaries()
+            XCTAssertEqual(ProfileDictionary.studyLanguages(in: configured), [english, japanese])
+            do {
+                try await library.setDictionaryLanguage(declared.id, language: japanese, definitions: true)
+                XCTFail("Declared metadata must be preferred.")
+            } catch ProfileError.dictionaryUnavailable {}
+            try await library.setDictionary(missing.id, enabled: false)
+            try await library.setDictionaryLanguage(missing.id, language: english, definitions: true)
+            let reimported = try await library.importArchive(at: archive)
+            XCTAssertEqual(reimported.id, missing.id)
+            let disabled = try await library.profileDictionaries()
+            XCTAssertEqual(ProfileDictionary.studyLanguages(in: disabled), [english])
+            XCTAssertEqual(disabled.last?.assignedLanguage, japanese)
+            let historical = try await library.dictionaryLanguageHistory()
+            XCTAssertEqual(historical, [english, french, japanese])
+            try await library.createProfile("Separate")
+            let profiles = try await library.profiles()
+            let other = LocalLibrary(directory: directory, learningProfile: profiles.active.id)
+            let separate = try await other.profileDictionaries()
+            XCTAssertTrue(ProfileDictionary.studyLanguages(in: separate).isEmpty)
+            XCTAssertNil(separate.last?.assignedLanguage)
+            try seedLibrary(at: directory.appending(path: "library.sqlite"), sql: """
+                PRAGMA foreign_keys = ON;
+                DELETE FROM dictionaries WHERE id = \(missing.id);
+                """)
+            let reopened = LocalLibrary(directory: directory)
+            let retained = try await reopened.dictionaryLanguageHistory()
+            XCTAssertEqual(retained, [english, french, japanese])
         }
     }
 

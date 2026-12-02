@@ -39,3 +39,13 @@
 "Use Import Dictionary in Settings to add a dictionary." = "設定の「辞書をインポート」から辞書を追加できます。";
 "Enabled dictionaries are searched from highest to lowest priority." = "有効な辞書を優先順位が高いものから順に検索します。";
 "Dictionary files are shared on this device. A new import is enabled for the current profile." = "辞書本体はこの端末で共有されます。新しく取り込んだ辞書は、現在のプロファイルで有効になります。";
+"Study Languages" = "学習対象言語";
+"No study languages yet." = "学習対象言語がまだありません。";
+"Study languages come from the term languages of the dictionaries enabled for this profile." = "このプロファイルで有効な辞書の検索対象言語が、学習対象言語になります。";
+"Term language" = "検索対象言語";
+"Definition language" = "解説言語";
+"Choose Language" = "言語を選ぶ";
+"Language tag" = "言語タグ";
+"Use a tag such as en, ja or zh-Hant." = "en、ja、zh-Hant などの言語タグを入力してください。";
+"Other Language Tag…" = "その他の言語タグ…";
+"Unspecified" = "未設定";

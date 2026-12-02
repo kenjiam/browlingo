@@ -219,6 +219,9 @@ actor LocalLibrary {
                     PRAGMA user_version = 5;
                     """)
             }
+            if version < 6 {
+                try Self.migrateDictionaryLanguages(in: db)
+            }
             try Self.ensureLearningProfile(learningProfile, in: db)
         }
         database = db
@@ -262,13 +265,14 @@ actor LocalLibrary {
         let db = try connection()
         return try db.transaction {
             let id = try db.evaluate("""
-                INSERT INTO dictionaries(title, revision, count, source_language) VALUES (?, ?, 0, ?)
-                ON CONFLICT(title) DO UPDATE SET revision = excluded.revision,
-                    source_language = excluded.source_language RETURNING id
+                INSERT INTO dictionaries(title, revision, count, source_language, target_language) VALUES (?, ?, 0, ?, ?)
+                ON CONFLICT(title) DO UPDATE SET revision = excluded.revision, source_language = excluded.source_language,
+                    target_language = excluded.target_language RETURNING id
                 """) { statement in
                 try Database.bind(title, to: 1, in: statement)
                 try Database.bind(index.revision, to: 2, in: statement)
-                try Database.bind(index.termLanguage, to: 3, in: statement)
+                try Database.bind(index.sourceLanguage?.rawValue ?? "", to: 3, in: statement)
+                try Database.bind(index.targetLanguage?.rawValue ?? "", to: 4, in: statement)
                 try Database.check(sqlite3_step(statement), SQLITE_ROW)
                 let id = sqlite3_column_int64(statement, 0)
                 try Database.check(sqlite3_step(statement), SQLITE_DONE)
@@ -316,6 +320,7 @@ actor LocalLibrary {
                 try Database.check(sqlite3_step(statement), SQLITE_DONE)
             }
             try addDictionaryToProfiles(id, in: db)
+            try Self.recordDictionaryLanguages(id, in: db)
             return DictionaryInfo(id: id, title: title, revision: index.revision, count: count)
         }
     }
@@ -401,7 +406,10 @@ actor LocalLibrary {
                 JOIN dictionaries b ON b.id = d.dictionary_id
                 JOIN profile_dictionaries p ON p.dictionary_id = b.id AND p.profile_key = ?2 AND p.enabled = 1
                 WHERE probes.exact OR (
-                    COALESCE(NULLIF(b.source_language, ''), p.inflection_language) = ?3
+                    (
+                        COALESCE(NULLIF(NULLIF(b.source_language, ''), 'und'), p.inflection_language) = ?3
+                        OR COALESCE(NULLIF(NULLIF(b.source_language, ''), 'und'), p.inflection_language) LIKE (?3 || '-%')
+                    )
                     AND EXISTS (SELECT 1 FROM study_profiles WHERE id = ?2 AND inflection_language = ?3)
                     AND ((d.inflection_classes & probes.bit) != 0 OR EXISTS (
                         SELECT 1 FROM json_each(probes.tags) tag WHERE instr(d.inflection_tags, ' ' || tag.value || ' ') > 0
@@ -582,10 +590,25 @@ extension LocalLibrary {
     }
 
     func assignDictionaryLanguage(_ id: Int64, language: InflectionLanguage?) throws {
-        try connection().evaluate("""
-            UPDATE profile_dictionaries SET inflection_language = ?1
+        try setDictionaryLanguage(id, language: language.flatMap { LanguageTag($0.rawValue) }, definitions: false)
+    }
+
+    func setDictionaryLanguage(_ id: Int64, language: LanguageTag?, definitions: Bool) throws {
+        let assignment = definitions ? "target_language" : "inflection_language"
+        let metadata = definitions ? "target_language" : "source_language"
+        let db = try connection()
+        try db.transaction {
+            try updateDictionaryLanguage(id, language: language, assignment: assignment, metadata: metadata, in: db)
+            try Self.recordDictionaryLanguages(id, in: db)
+        }
+    }
+
+    private func updateDictionaryLanguage(_ id: Int64, language: LanguageTag?, assignment: String, metadata: String,
+                                          in db: Database) throws {
+        try db.evaluate("""
+            UPDATE profile_dictionaries SET \(assignment) = ?1
             WHERE profile_key = ?2 AND dictionary_id = ?3
-                  AND EXISTS (SELECT 1 FROM dictionaries WHERE id = ?3 AND source_language = '')
+                  AND EXISTS (SELECT 1 FROM dictionaries WHERE id = ?3 AND \(metadata) IN ('', 'und'))
             RETURNING dictionary_id
             """) { statement in
             try Database.bind(language?.rawValue ?? "", to: 1, in: statement)
@@ -598,13 +621,61 @@ extension LocalLibrary {
         }
     }
 
+    private static func migrateDictionaryLanguages(in db: Database) throws {
+        try db.execute("""
+            ALTER TABLE dictionaries ADD COLUMN target_language TEXT NOT NULL DEFAULT '';
+            ALTER TABLE profile_dictionaries ADD COLUMN target_language TEXT NOT NULL DEFAULT '';
+            CREATE TABLE dictionary_language_history(
+                dictionary_id INTEGER NOT NULL, dictionary_title TEXT NOT NULL, profile_key TEXT NOT NULL,
+                source_language TEXT NOT NULL, target_language TEXT NOT NULL,
+                PRIMARY KEY(dictionary_id, dictionary_title, profile_key, source_language, target_language)
+            );
+            PRAGMA user_version = 6;
+            """)
+        try recordDictionaryLanguages(nil, in: db)
+    }
+
+    // Snapshots remain independent of the current archive and survive its replacement or deletion.
+    private static func recordDictionaryLanguages(_ id: Int64?, in db: Database) throws {
+        try db.evaluate("""
+            INSERT OR IGNORE INTO dictionary_language_history
+                (dictionary_id, dictionary_title, profile_key, source_language, target_language)
+            SELECT id, title, '', CASE WHEN source_language = 'und' THEN '' ELSE source_language END, target_language
+            FROM dictionaries
+            WHERE (?1 IS NULL OR id = ?1) AND (source_language NOT IN ('', 'und') OR target_language != '')
+            UNION ALL
+            SELECT d.id, d.title, p.profile_key,
+                   COALESCE(NULLIF(NULLIF(d.source_language, ''), 'und'), p.inflection_language),
+                   COALESCE(NULLIF(d.target_language, ''), p.target_language)
+            FROM dictionaries d JOIN profile_dictionaries p ON p.dictionary_id = d.id
+            WHERE (?1 IS NULL OR d.id = ?1)
+              AND ((d.source_language IN ('', 'und') AND p.inflection_language != '')
+                   OR (d.target_language = '' AND p.target_language != ''))
+            """) { statement in
+            if let id { try Database.bind(id, to: 1, in: statement) }
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+    }
+
+    func dictionaryLanguageHistory() throws -> [LanguageTag] {
+        let codes = try connection().evaluate("""
+            SELECT source_language FROM dictionary_language_history WHERE source_language != ''
+            UNION SELECT target_language FROM dictionary_language_history WHERE target_language != ''
+            ORDER BY 1
+            """) { statement in
+            try Database.rows(statement) { Database.text(statement, 0) }
+        }
+        return Set(codes.compactMap { LanguageTag($0) }).sorted { $0.rawValue < $1.rawValue }
+    }
+
     func profileDictionaries() throws -> [ProfileDictionary] {
         try profileDictionaries(in: connection())
     }
 
     private func profileDictionaries(in db: Database) throws -> [ProfileDictionary] {
         try db.evaluate("""
-            SELECT d.id, d.title, d.revision, d.count, p.enabled, d.source_language, p.inflection_language
+            SELECT d.id, d.title, d.revision, d.count, p.enabled, d.source_language, p.inflection_language,
+                   d.target_language, p.target_language
             FROM profile_dictionaries p JOIN dictionaries d ON d.id = p.dictionary_id
             WHERE p.profile_key = ? ORDER BY p.position, d.id
             """) { statement in
@@ -612,10 +683,11 @@ extension LocalLibrary {
             return try Database.rows(statement) {
                 let dictionary = DictionaryInfo(id: sqlite3_column_int64(statement, 0), title: Database.text(statement, 1),
                                                 revision: Database.text(statement, 2), count: Int(sqlite3_column_int64(statement, 3)))
-                let declared = Database.text(statement, 5)
                 return ProfileDictionary(dictionary: dictionary, enabled: sqlite3_column_int(statement, 4) == 1,
-                                         sourceLanguage: declared.isEmpty ? nil : declared,
-                                         assignedLanguage: InflectionLanguage(rawValue: Database.text(statement, 6)))
+                                         sourceLanguage: LanguageTag(Database.text(statement, 5)),
+                                         assignedLanguage: LanguageTag(Database.text(statement, 6)),
+                                         definitionLanguage: LanguageTag(Database.text(statement, 7)),
+                                         assignedDefinitionLanguage: LanguageTag(Database.text(statement, 8)))
             }
         }
     }
@@ -1024,15 +1096,19 @@ private struct DictionaryIndex: Decodable {
     let revision: String
     let format: Int?
     let version: Int?
-    let sourceLanguage: String?
+    let sourceLanguage: LanguageTag?
+    let targetLanguage: LanguageTag?
 
-    var termLanguage: String {
-        guard let sourceLanguage, !sourceLanguage.isEmpty else { return "" }
-        let primary = sourceLanguage.lowercased().split(separator: "-").first.map(String.init) ?? ""
-        if primary == "jpn" { return "ja" }
-        if primary == "eng" { return "en" }
-        // Retain a declaration outside the supported languages so it cannot be relabelled as missing.
-        return (2...3).contains(primary.utf8.count) && primary.utf8.allSatisfy { (97...122).contains($0) } ? primary : "und"
+    private enum CodingKeys: CodingKey { case title, revision, format, version, sourceLanguage, targetLanguage }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        title = try values.decode(String.self, forKey: .title)
+        revision = try values.decode(String.self, forKey: .revision)
+        format = try values.decodeIfPresent(Int.self, forKey: .format)
+        version = try values.decodeIfPresent(Int.self, forKey: .version)
+        sourceLanguage = (try? values.decode(String.self, forKey: .sourceLanguage)).flatMap { LanguageTag($0) }
+        targetLanguage = (try? values.decode(String.self, forKey: .targetLanguage)).flatMap { LanguageTag($0) }
     }
 }
 
