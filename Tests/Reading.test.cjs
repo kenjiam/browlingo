@@ -475,3 +475,12 @@ test("Native double taps ignore different anchors, stale pages and Browsing Mode
   assert.deepEqual(browser.activations, []);
   assert.deepEqual(browser.messages, []);
 });
+
+test("leaves YouTube-family documents alone before installing any browser hooks", () => {
+  for (const hostname of ["www.youtube.com", "M.YouTube.com.", "youtu.be", "www.youtube-nocookie.com"]) {
+    // No DOM stub is supplied: installing any observer or tap hook would throw.
+    const context = vm.createContext({ location: { hostname } });
+    vm.runInContext(source, context);
+    assert.equal(context.browlingoSetReading, undefined);
+  }
+});

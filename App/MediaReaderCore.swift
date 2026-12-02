@@ -2,7 +2,7 @@ import Foundation
 import NaturalLanguage
 
 enum MediaReaderError: LocalizedError {
-    case invalidFile, fileTooLarge, unreadablePDF, invalidSubtitles, noText, invalidMediaURL, invalidYouTubeURL
+    case invalidFile, fileTooLarge, unreadablePDF, invalidSubtitles, noText, invalidMediaURL
 
     var errorDescription: String? {
         switch self {
@@ -12,7 +12,6 @@ enum MediaReaderError: LocalizedError {
         case .invalidSubtitles: "No readable subtitles were found. Choose a UTF-8 SRT or WebVTT file."
         case .noText: "No readable words were found on this page."
         case .invalidMediaURL: "Enter a direct HTTPS video or HLS address without credentials."
-        case .invalidYouTubeURL: "Enter a YouTube video link."
         }
     }
 }
@@ -276,35 +275,11 @@ enum ReaderMediaURL {
     static func https(_ input: String) throws -> URL {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard value.utf8.count <= 8_192, !value.containsControlCode, !value.contains(where: \.isWhitespace),
-              let url = try? BrowserAddress.explicitPageURL(value), url.scheme?.lowercased() == "https" else {
+              let url = try? BrowserAddress.explicitPageURL(value), url.scheme?.lowercased() == "https",
+              !BrowserController.isProtectedVideoURL(url) else {
             throw MediaReaderError.invalidMediaURL
         }
         return url
     }
 
-    static func youtube(_ input: String) throws -> URL {
-        guard let url = try? https(input),
-              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let host = components.host?.lowercased(), components.port == nil || components.port == 443 else {
-            throw MediaReaderError.invalidYouTubeURL
-        }
-        let path = url.pathComponents.dropFirst()
-        let id: String?
-        if host == "youtu.be", path.count == 1 {
-            id = path.first
-        } else if ["youtube.com", "www.youtube.com", "m.youtube.com"].contains(host) {
-            if components.path == "/watch" {
-                id = components.queryItems?.first { $0.name == "v" }?.value
-            } else if path.count == 2 && ["shorts", "live"].contains(path.first ?? "") {
-                id = path.last
-            } else { id = nil }
-        } else { id = nil }
-        guard let id, id.utf8.count == 11,
-              id.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
-                  (97...122).contains($0) || $0 == 45 || $0 == 95 }),
-              let canonical = URL(string: "https://www.youtube.com/watch?v=\(id)") else {
-            throw MediaReaderError.invalidYouTubeURL
-        }
-        return canonical
-    }
 }

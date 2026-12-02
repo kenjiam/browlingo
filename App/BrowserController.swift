@@ -68,6 +68,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var pageTitle = ""
     private(set) var error: String?
     var onLookup: ((LookupRequest?) -> Void)?
+    var onVisit: ((BrowserEntry) -> Void)?
 
     private let publication: PublicationSchemeHandler?
     private let world = WKContentWorld.world(name: "BrowlingoReading")
@@ -82,13 +83,15 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var testPages: Set<URL> = []
     #endif
 
-    init(publication: PublicationSchemeHandler? = nil) {
+    init(publication: PublicationSchemeHandler? = nil, websiteDataStore: WKWebsiteDataStore? = nil) {
         self.publication = publication
         let configuration = WKWebViewConfiguration()
         if let publication {
             configuration.setURLSchemeHandler(publication, forURLScheme: PublicationPath.scheme)
             configuration.websiteDataStore = .nonPersistent()
             configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        } else if let websiteDataStore {
+            configuration.websiteDataStore = websiteDataStore
         }
         let sourceURL = Bundle.main.url(forResource: "Reading", withExtension: "js")
         readingSource = sourceURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
@@ -115,7 +118,12 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         readingDoubleTap.addTarget(self, action: #selector(followReadingDoubleTap(_:)))
         webView.addGestureRecognizer(readingDoubleTap)
         observations = [
-            webView.observe(\.url) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
+            webView.observe(\.url) { [weak self] _, _ in
+                Task { @MainActor in
+                    self?.refresh()
+                    self?.recordCurrentPage()
+                }
+            },
             webView.observe(\.canGoBack) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
             webView.observe(\.canGoForward) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
             webView.observe(\.isLoading) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
@@ -135,6 +143,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func refresh() {
         currentURL = webView.url
+        syncReadingRecognizer()
         pageTitle = webView.title ?? ""
         canGoBack = webView.canGoBack
         canGoForward = webView.canGoForward
@@ -165,9 +174,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func open(_ address: String, search: SearchSettings?) {
         do {
             guard let url = try BrowserAddress.resolve(address, search: search) else { return }
-            hasOpenedPage = true
-            error = nil
-            webView.load(URLRequest(url: url))
+            try reopenSavedPage(url)
         } catch {
             self.error = error.localizedDescription
         }
@@ -176,6 +183,16 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     nonisolated static func isWebURL(_ url: URL) -> Bool {
         let scheme = url.scheme?.lowercased()
         return (scheme == "http" || scheme == "https") && (url.host?.isEmpty == false)
+    }
+
+    var isProtectedVideoPage: Bool { Self.isProtectedVideoURL(currentURL) }
+
+    nonisolated static func isProtectedVideoURL(_ url: URL?) -> Bool {
+        guard let host = url?.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) else {
+            return false
+        }
+        return host == "youtu.be" || host.hasSuffix(".youtu.be") || host == "youtube.com" || host.hasSuffix(".youtube.com") ||
+            host == "youtube-nocookie.com" || host.hasSuffix(".youtube-nocookie.com")
     }
 
     var page: BrowserPage? {
@@ -235,7 +252,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private func pageTool<Result: Decodable>(_ operation: PageTool, page: BrowserPage,
                                               vocabulary: PageVocabulary? = nil) async throws -> Result {
         guard !Task.isCancelled, isCurrent(page) else { throw PageToolsError.pageChanged }
-        guard pageToolsSource != nil else { throw PageToolsError.unavailable }
+        guard !Self.isProtectedVideoURL(page.url), pageToolsSource != nil else { throw PageToolsError.unavailable }
         let payload = try await webView.callAsyncJavaScript(
             "return JSON.stringify(globalThis.browlingoPageAnalysis[operation](input))",
             arguments: ["operation": operation.rawValue, "input": vocabulary?.bridgeInput ?? [:]],
@@ -271,9 +288,14 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    private func syncReadingRecognizer() {
+        let enabled = mode == .reading && !Self.isProtectedVideoURL(webView.url)
+        if readingDoubleTap.isEnabled != enabled { readingDoubleTap.isEnabled = enabled }
+    }
+
     func toggleMode() {
         mode = mode == .browsing ? .reading : .browsing
-        readingDoubleTap.isEnabled = mode == .reading
+        syncReadingRecognizer()
         resetReading()
     }
 
@@ -285,7 +307,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     @objc private func followReadingDoubleTap(_ recognizer: ReadingDoubleTapRecognizer) {
-        guard mode == .reading, pageIsCommitted, recognizer.state == .recognized,
+        guard mode == .reading, pageIsCommitted, !Self.isProtectedVideoURL(webView.url), recognizer.state == .recognized,
               recognizer.tapLocations.count == 2 else { return }
 
         let viewport = webView.bounds.inset(by: webView.scrollView.adjustedContentInset)
@@ -329,7 +351,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
             if mode == .reading, pageIsCommitted, message.frameInfo.isMainFrame { viewportRevision &+= 1 }
             return
         }
-        guard mode == .reading, pageIsCommitted, message.frameInfo.isMainFrame,
+        guard mode == .reading, pageIsCommitted, !Self.isProtectedVideoURL(webView.url), message.frameInfo.isMainFrame,
               let payload = message.body as? [String: Any], payload["revision"] as? Int == revision else { return }
         if payload["kind"] as? String == "dismiss" {
             onLookup?(nil)
@@ -356,6 +378,12 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func clearError() { error = nil }
+
+    func stopForClosedTab() {
+        onLookup = nil
+        onVisit = nil
+        webView.stopLoading()
+    }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -394,7 +422,16 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         refresh()
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { refresh() }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        refresh()
+        recordCurrentPage()
+    }
+
+    private func recordCurrentPage() {
+        guard onVisit != nil, let page, let address = savedAddress(for: page),
+              let entry = BrowserEntry(url: address, title: page.title) else { return }
+        onVisit?(entry)
+    }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         navigationFailed(error)
@@ -436,12 +473,17 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         return URL(string: "https://browlingo-fixture.invalid/\(url.lastPathComponent)")
     }
 
+    func registerTestPage(named name: String) {
+        testPages = Set([name, "TestDestination", "TestEnglishInflectionPage"].compactMap {
+            Bundle.main.url(forResource: $0, withExtension: "html")?.standardizedFileURL
+        })
+    }
+
     func openTestPage(named name: String) {
+        registerTestPage(named: name)
         guard let start = Bundle.main.url(forResource: name, withExtension: "html"),
-              let next = Bundle.main.url(forResource: "TestDestination", withExtension: "html") else { return }
-        testPages = [start.standardizedFileURL, next.standardizedFileURL]
-        hasOpenedPage = true
-        webView.loadFileURL(start, allowingReadAccessTo: start.deletingLastPathComponent())
+              let address = fixtureAddress(for: start) else { return }
+        try? reopenSavedPage(address)
     }
     #endif
 }

@@ -364,3 +364,12 @@ test("analysis and highlight budgets report truncation and retain bounded result
   assert.equal(browser([deep, element("p", ["visible"])]).api.analyze(profile()).truncated, true);
   assert.equal(browser([element("p", [" ".repeat(150000)])]).api.analyze(profile()).truncated, true);
 });
+
+test("leaves YouTube-family documents alone before installing any browser hooks", () => {
+  for (const hostname of ["www.youtube.com", "M.YouTube.com.", "youtu.be", "www.youtube-nocookie.com"]) {
+    // No DOM stub is supplied: installing any observer or tap hook would throw.
+    const context = vm.createContext({ location: { hostname } });
+    vm.runInContext(source, context);
+    assert.equal(context.browlingoPageAnalysis, undefined);
+  }
+});

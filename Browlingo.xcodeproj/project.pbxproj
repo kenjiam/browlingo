@@ -4,6 +4,53 @@
 	classes = {};
 	objectVersion = 56;
 	objects = {
+		0000000000000000000000B7 /* TestStudyIndexPage.html */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.html;
+			path = TestStudyIndexPage.html;
+			sourceTree = "<group>";
+		};
+		0000000000000000000000B8 /* TestStudyIndexPage.html in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 0000000000000000000000B7;
+		};
+		0000000000000000000000B4 /* ja */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.strings;
+			name = ja;
+			path = ja.lproj/Localizable.strings;
+			sourceTree = "<group>";
+		};
+		0000000000000000000000B5 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (0000000000000000000000B4,);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+		0000000000000000000000B6 /* Localizable.strings in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 0000000000000000000000B5;
+		};
+		0000000000000000000000B0 /* BrowserSession.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = BrowserSession.swift;
+			sourceTree = "<group>";
+		};
+		0000000000000000000000B1 /* BrowserSession.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 0000000000000000000000B0;
+		};
+		0000000000000000000000B2 /* TestStudyIndexDictionary.zip */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = archive.zip;
+			path = TestStudyIndexDictionary.zip;
+			sourceTree = "<group>";
+		};
+		0000000000000000000000B3 /* TestStudyIndexDictionary.zip in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 0000000000000000000000B2;
+		};
 		000000000000000000000080 /* LocalPDFReader.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -273,6 +320,8 @@
 				000000000000000000000080,
 				000000000000000000000082,
 				000000000000000000000084,
+				0000000000000000000000B0,
+				0000000000000000000000B5,
 				000000000000000000000086,
 				000000000000000000000005,
 				000000000000000000000006,
@@ -386,6 +435,8 @@
 				00000000000000000000008A,
 				00000000000000000000008C,
 				00000000000000000000008E,
+				0000000000000000000000B2,
+				0000000000000000000000B7,
 				000000000000000000000012,
 				000000000000000000000013,
 				000000000000000000000014,
@@ -447,6 +498,8 @@
 				TestReader.pdf,
 				TestSubtitleVideo.mp4,
 				TestSubtitleTrack.vtt,
+				TestStudyIndexDictionary.zip,
+				TestStudyIndexPage.html,
 				TestDestination.html,
 				TestDictionary.zip,
 				TestJapanesePage.html,
@@ -529,6 +582,7 @@
 				000000000000000000000081,
 				000000000000000000000083,
 				000000000000000000000085,
+				0000000000000000000000B1,
 				000000000000000000000087,
 				00000000000000000000001E,
 				00000000000000000000001F,
@@ -595,6 +649,9 @@
 				00000000000000000000008B,
 				00000000000000000000008D,
 				00000000000000000000008F,
+				0000000000000000000000B3,
+				0000000000000000000000B8,
+				0000000000000000000000B6,
 				000000000000000000000026,
 				000000000000000000000027,
 				000000000000000000000051,
@@ -1006,6 +1063,7 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
+				ja,
 				Base,
 			);
 			mainGroup = 000000000000000000000001;

@@ -54,6 +54,11 @@ final class LibraryModel {
 
     var profileControlsDisabled: Bool { changingProfile || importing || changingDeck || updatingDictionaries }
 
+    var browserArchiveFile: URL? {
+        guard let id = activeProfile?.id, id == LocalLibrary.defaultLearningProfile || UUID(uuidString: id) != nil else { return nil }
+        return directory.appending(path: "Browser-\(id).json")
+    }
+
     var publicationResumeFile: URL? {
         guard let id = activeProfile?.id, PublicationPath.isSafe(id), !id.contains("/") else { return nil }
         return directory.appending(path: "Reader-\(id).plist")
@@ -284,7 +289,7 @@ final class LibraryModel {
                 popup?.definitions = definitions
                 if definitions.isEmpty {
                     if dictionaries.isEmpty {
-                        popup?.message = "Import a dictionary from the Dictionaries tab."
+                        popup?.message = "Import a dictionary in Settings → Dictionaries."
                     } else if !dictionaries.contains(where: \.enabled) {
                         popup?.message = "Enable a dictionary for this profile in the Dictionaries tab."
                     } else {
@@ -319,9 +324,9 @@ final class LibraryModel {
 
 @MainActor
 private struct RootView: View {
-    private enum Section { case browser, learning, dictionaries, profile, reader }
+    private enum Section { case browser, library, learning, settings }
 
-    @State private var browser = BrowserController()
+    @State private var browserSession = BrowserSession()
     @State private var library: LibraryModel
     @State private var section = Section.browser
     @State private var initialized = false
@@ -329,6 +334,8 @@ private struct RootView: View {
     private let testSession: UUID?
     #if DEBUG
     private let inflectionTestFixture: InflectionLanguage?
+    private let restoreBrowserFixture: Bool
+    private let wordIndexFixture: Bool
     #endif
 
     init() {
@@ -339,6 +346,8 @@ private struct RootView: View {
             : nil
         inflectionTestFixture = session == nil ? nil : process.environment["BROWLINGO_TEST_LANGUAGE"]
             .flatMap { InflectionLanguage(rawValue: $0) }
+        restoreBrowserFixture = session != nil && process.environment["BROWLINGO_TEST_RESTORE_BROWSER"] == "1"
+        wordIndexFixture = session != nil && process.environment["BROWLINGO_TEST_WORD_INDEX"] == "1"
         #else
         let session: UUID? = nil
         #endif
@@ -364,96 +373,62 @@ private struct RootView: View {
     var body: some View {
         TabView(selection: $section) {
             Tab("Browser", systemImage: "safari", value: .browser) {
-                BrowserView(browser: browser, library: library, isActive: section == .browser)
-            }
-            Tab("Learning", systemImage: "bookmark", value: .learning) {
-                LearningView(library: library, isActive: section == .learning)
-                    .id(library.activeProfile?.id)
-            }
-            Tab("Dictionaries", systemImage: "books.vertical", value: .dictionaries) {
-                NavigationStack {
-                    List {
-                        if library.importing { ProgressView("Importing dictionary…") }
-                        if let profile = library.activeProfile, !library.dictionaries.isEmpty {
-                            SwiftUI.Section {
-                                ForEach(library.dictionaries) { preference in
-                                    ProfileDictionaryRow(preference: preference, library: library)
-                                }
-                            } header: {
-                                Text("Dictionaries for \(profile.name)")
-                            } footer: {
-                                Text("Enabled dictionaries are searched from highest to lowest priority.")
-                            }
-                        }
-                        #if DEBUG
-                        if testSession != nil {
-                            Button("Import test dictionary") {
-                                let name = switch inflectionTestFixture?.rawValue {
-                                case "ja": "TestJapaneseDictionary"
-                                case "en": "TestEnglishInflectionDictionary"
-                                default: "TestDictionary"
-                                }
-                                guard let url = Bundle.main.url(forResource: name, withExtension: "zip")
-                                else { return }
-                                Task { await library.importDictionary(url) }
-                            }
-                            .disabled(library.importing || library.changingProfile || library.activeProfile == nil)
-                        }
-                        #endif
-                    }
-                    .overlay {
-                        if library.dictionaries.isEmpty && !library.importing && testSession == nil {
-                            ContentUnavailableView("No dictionaries", systemImage: "books.vertical",
-                                                   description: Text("Import a Yomitan format 3 dictionary ZIP."))
-                        }
-                    }
-                    .navigationTitle("Dictionaries")
-                    .toolbar {
-                        ToolbarItem(placement: .primaryAction) {
-                            Button("Import ZIP", systemImage: "square.and.arrow.down") { showingImporter = true }
-                                .disabled(library.importing || library.changingProfile || library.updatingDictionaries || library.activeProfile == nil)
-                        }
-                    }
+                if let browser = browserSession.browser {
+                    BrowserView(browser: browser, session: browserSession, library: library, isActive: section == .browser)
+                        .id(browserSession.selectedID)
+                } else {
+                    ProgressView("Opening browser…")
                 }
             }
-            Tab("Profiles", systemImage: "person.crop.circle", value: .profile) {
-                ProfilesView(library: library)
+            Tab("Library", systemImage: "book", value: .library) {
+                MediaReadersView(library: library, isActive: section == .library, testFixtures: testSession != nil)
             }
-            Tab("Reader", systemImage: "book", value: .reader) {
-                MediaReadersView(library: library, isActive: section == .reader, testFixtures: testSession != nil)
+            Tab("Learning", systemImage: "bookmark", value: .learning) {
+                #if DEBUG
+                LearningView(library: library, isActive: section == .learning, testIndexRows: wordIndexFixture)
+                    .id(library.activeProfile?.id)
+                #else
+                LearningView(library: library, isActive: section == .learning)
+                    .id(library.activeProfile?.id)
+                #endif
+            }
+            Tab("Settings", systemImage: "gearshape", value: .settings) {
+                NavigationStack {
+                    List {
+                        NavigationLink {
+                            dictionarySettings
+                        } label: {
+                            Label("Dictionaries", systemImage: "books.vertical")
+                        }
+                        .accessibilityIdentifier("settings.dictionaries")
+                        NavigationLink {
+                            ProfilesView(library: library)
+                        } label: {
+                            Label("Profiles", systemImage: "person.crop.circle")
+                        }
+                        .accessibilityIdentifier("settings.profiles")
+                    }
+                    .navigationTitle("Settings")
+                }
             }
         }
         .onChange(of: section) { _, selection in
             library.lookup(nil)
             if selection != .browser {
-                browser.resetReading()
-                browser.invalidatePageHighlightIndex()
+                browserSession.browser?.resetReading()
+                browserSession.browser?.invalidatePageHighlightIndex()
             }
         }
-        .onChange(of: library.activeProfile?.id) { previous, _ in
-            if previous != nil {
-                browser.resetReading()
-                browser.invalidatePageHighlightIndex()
-            }
-        }
+        .onChange(of: library.activeProfile?.id) { _, _ in configureBrowser() }
         .task {
             guard !initialized else { return }
             initialized = true
             let activeSection = $section
-            browser.onLookup = { [weak library] request in
+            browserSession.onLookup = { [weak library] request in
                 if activeSection.wrappedValue == .browser { library?.lookup(request) }
             }
             await library.start()
-            #if DEBUG
-            if testSession != nil {
-                let name = switch inflectionTestFixture?.rawValue {
-                case "ja": "TestJapanesePage"
-                case "en": "TestEnglishInflectionPage"
-                default: "TestPage"
-                }
-                browser.openTestPage(named: name)
-            }
-            #endif
+            configureBrowser()
         }
         .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.zip]) { result in
             switch result {
@@ -469,18 +444,79 @@ private struct RootView: View {
             Text(library.error ?? "")
         }
     }
+    private var dictionarySettings: some View {
+        List {
+            if library.importing { ProgressView("Importing dictionary…") }
+            if let profile = library.activeProfile, !library.dictionaries.isEmpty {
+                SwiftUI.Section {
+                    ForEach(library.dictionaries) { preference in
+                        ProfileDictionaryRow(preference: preference, library: library)
+                    }
+                } header: {
+                    Text("Dictionaries for \(profile.name)")
+                } footer: {
+                    Text("Enabled dictionaries are searched from highest to lowest priority.")
+                }
+            }
+            #if DEBUG
+            if testSession != nil {
+                Button("Import test dictionary") {
+                    let name = switch inflectionTestFixture?.rawValue {
+                    case "ja": "TestJapaneseDictionary"
+                    case "en": "TestEnglishInflectionDictionary"
+                    default: "TestDictionary"
+                    }
+                    let fixture = wordIndexFixture ? "TestStudyIndexDictionary" : name
+                    guard let url = Bundle.main.url(forResource: fixture, withExtension: "zip") else { return }
+                    Task { await library.importDictionary(url) }
+                }
+                .disabled(library.importing || library.changingProfile || library.activeProfile == nil)
+            }
+            #endif
+        }
+        .overlay {
+            if library.dictionaries.isEmpty && !library.importing && testSession == nil {
+                ContentUnavailableView("No dictionaries", systemImage: "books.vertical",
+                                       description: Text("Import a Yomitan format 3 dictionary ZIP."))
+            }
+        }
+        .navigationTitle("Dictionaries")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Import ZIP", systemImage: "square.and.arrow.down") { showingImporter = true }
+                    .disabled(library.importing || library.changingProfile || library.updatingDictionaries || library.activeProfile == nil)
+            }
+        }
+    }
+
+    private func configureBrowser() {
+        guard let id = library.activeProfile?.id, let file = library.browserArchiveFile else { return }
+        #if DEBUG
+        let name = switch inflectionTestFixture?.rawValue {
+        case "ja": "TestJapanesePage"
+        case "en": "TestEnglishInflectionPage"
+        default: "TestPage"
+        }
+        let fixture = testSession == nil ? nil : (wordIndexFixture ? "TestStudyIndexPage" : name)
+        browserSession.configure(profile: id, file: file, testFixture: fixture, restoreFixture: restoreBrowserFixture)
+        #else
+        browserSession.configure(profile: id, file: file, testFixture: nil, restoreFixture: false)
+        #endif
+    }
 }
 
 @MainActor
 private struct BrowserView: View {
     private enum PageSheet: String, Identifiable {
-        case analysis, readingList
+        case analysis, readingList, tabs, bookmarks, history, lookup
         var id: Self { self }
     }
 
     let browser: BrowserController
+    let session: BrowserSession
     let library: LibraryModel
     let isActive: Bool
+    @State private var lookupInput = ""
     @State private var address = ""
     @State private var sheet: PageSheet?
     @State private var estimate: PageEstimate?
@@ -489,6 +525,7 @@ private struct BrowserView: View {
     @State private var savingPage = false
     @State private var highlightsEnabled = false
     @FocusState private var editingAddress: Bool
+    @FocusState private var editingLookup: Bool
 
     private var saveAddress: URL? { browser.page.flatMap { browser.savedAddress(for: $0) } }
 
@@ -500,33 +537,17 @@ private struct BrowserView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    TextField("Address or search", text: $address)
-                        .keyboardType(.webSearch)
-                        .textContentType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.go)
-                        .focused($editingAddress)
-                        .onSubmit(submitAddress)
-                        .accessibilityIdentifier("browser.address")
-                        .padding(.leading, 14)
-                    Button(action: browser.reloadOrStop) {
-                        Image(systemName: browser.isLoading ? "xmark" : "arrow.clockwise")
-                            .frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel(browser.isLoading ? "Stop loading" : "Reload")
-                    .disabled(!browser.hasOpenedPage)
-                }
-                .glassEffect()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                browserBar
 
-                if let error = browser.error {
+                if let error = browser.error ?? session.error {
                     HStack {
                         Text(error).font(.footnote)
                         Spacer()
-                        Button("Dismiss", systemImage: "xmark", action: browser.clearError).labelStyle(.iconOnly)
+                        Button("Dismiss", systemImage: "xmark") {
+                            browser.clearError()
+                            session.error = nil
+                        }
+                        .labelStyle(.iconOnly)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
@@ -534,7 +555,7 @@ private struct BrowserView: View {
                 }
 
                 PageWordHighlights(browser: browser, library: library,
-                                   enabled: browser.mode == .reading && highlightsEnabled,
+                                   enabled: browser.mode == .reading && highlightsEnabled && !browser.isProtectedVideoPage,
                                    isActive: isActive && sheet == nil && !editingAddress) { marks in
                     GeometryReader { geometry in
                         WebContent(view: browser.webView)
@@ -550,7 +571,7 @@ private struct BrowserView: View {
                                 }
                             }
                             .overlay(alignment: library.popup?.request.upperHalf == false ? .top : .bottom) {
-                                if isActive, let popup = library.popup {
+                                if isActive, !browser.isProtectedVideoPage, sheet == nil, let popup = library.popup {
                                     DictionaryPopupView(popup: popup, library: library, close: browser.resetReading)
                                         .frame(maxHeight: min(255, max(0, geometry.size.height * 0.5 - 20)))
                                         .padding(10)
@@ -559,58 +580,15 @@ private struct BrowserView: View {
                     }
                 }
             }
-            .navigationTitle("Browlingo")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarLeading) {
-                    Button("Back", systemImage: "chevron.left", action: browser.goBack).disabled(!browser.canGoBack)
-                    Button("Forward", systemImage: "chevron.right", action: browser.goForward).disabled(!browser.canGoForward)
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button(action: browser.toggleMode) {
-                        Label(browser.mode.rawValue, systemImage: browser.mode == .reading ? "book.fill" : "safari")
-                    }
-                    .accessibilityIdentifier("browser.mode")
-                    .accessibilityLabel(browser.mode.rawValue)
-                    .accessibilityHint("Switch between reading and browsing")
-
-                    Button(isPageSaved ? "Page saved" : "Save page",
-                           systemImage: isPageSaved ? "bookmark.fill" : "bookmark") {
-                        Task { await saveCurrentPage() }
-                    }
-                    .accessibilityIdentifier("browser.save-page")
-                    .disabled(saveAddress == nil || savingPage || isPageSaved ||
-                              library.activeProfile == nil || library.changingProfile)
-
-                    Menu("Page tools", systemImage: "ellipsis.circle") {
-                        Button("Page Analysis", systemImage: "chart.bar.xaxis") {
-                            estimate = nil
-                            estimateFailure = nil
-                            estimatePartial = false
-                            sheet = .analysis
-                        }
-                        .disabled(browser.page == nil || library.activeProfile == nil || library.changingProfile)
-                        Button("Reading List", systemImage: "books.vertical") { sheet = .readingList }
-                            .disabled(library.activeProfile == nil || library.changingProfile)
-                        if browser.mode == .reading {
-                            Button(highlightsEnabled ? "Turn Word Highlights Off" : "Turn Word Highlights On",
-                                   systemImage: "highlighter") { highlightsEnabled.toggle() }
-                        }
-                    }
-                    .accessibilityIdentifier("browser.page-tools")
-                }
-            }
-            .onChange(of: browser.currentURL) { _, url in
-                guard !editingAddress, let url else { return }
-                if BrowserController.isWebURL(url) { address = url.absoluteString }
-                else { address = "" }
-            }
+            .toolbar(.hidden, for: .navigationBar)
+            .onAppear(perform: updateAddress)
+            .onChange(of: browser.currentURL) { _, _ in updateAddress() }
         }
         .onChange(of: library.activeProfile?.id) { _, _ in
             highlightsEnabled = false
             sheet = nil
         }
-        .sheet(item: $sheet) { value in
+        .sheet(item: $sheet, onDismiss: { browser.resetReading() }) { value in
             NavigationStack {
                 Group {
                     switch value {
@@ -622,6 +600,31 @@ private struct BrowserView: View {
                                         open: openSavedPage, remove: { entry in
                             Task { await library.removePage(entry) }
                         })
+                    case .tabs:
+                        BrowserTabsView(session: session) { sheet = nil }
+                    case .bookmarks:
+                        BrowserEntriesView(title: "Bookmarks", entries: session.archive.bookmarks,
+                                           open: openBrowserEntry, remove: session.toggleBookmark)
+                    case .history:
+                        BrowserEntriesView(title: "History", entries: session.archive.history,
+                                           open: openBrowserEntry, clear: session.clearHistory)
+                    case .lookup:
+                        Form {
+                            TextField("Word", text: $lookupInput)
+                                .focused($editingLookup)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .submitLabel(.search)
+                                .onSubmit(lookUpTypedWord)
+                                .accessibilityIdentifier("browser.lookup-input")
+                            Button("Look Up", action: lookUpTypedWord)
+                                .disabled(lookupInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            if let popup = library.popup {
+                                DictionaryPopupView(popup: popup, library: library, close: { library.lookup(nil) })
+                                    .frame(maxHeight: 240)
+                            }
+                        }
+                        .navigationTitle("Look Up Word")
                     }
                 }
                 .toolbar {
@@ -632,6 +635,166 @@ private struct BrowserView: View {
                 }
             }
         }
+    }
+
+    private var browserBar: some View {
+        GlassEffectContainer(spacing: 0) {
+            HStack(spacing: 8) {
+                navigationControls
+                addressControls
+                browserMenu
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+    }
+
+    private var navigationControls: some View {
+        HStack(spacing: 0) {
+            Button(action: browser.goBack) {
+                Image(systemName: "chevron.left")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Back")
+            .disabled(!browser.canGoBack)
+            Button(action: browser.goForward) {
+                Image(systemName: "chevron.right")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Forward")
+            .disabled(!browser.canGoForward)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+
+    private var addressControls: some View {
+        HStack(spacing: 4) {
+            if session.isPrivate {
+                Image(systemName: "lock.shield.fill").accessibilityLabel("Private tab")
+            }
+            TextField("Address or search", text: $address)
+                .keyboardType(.webSearch)
+                .textContentType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.go)
+                .focused($editingAddress)
+                .onSubmit(submitAddress)
+                .accessibilityIdentifier("browser.address")
+                .accessibilityAction(named: Text("Manage tabs")) { openTabs() }
+            Button(action: browser.reloadOrStop) {
+                Image(systemName: browser.isLoading ? "xmark" : "arrow.clockwise")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(browser.isLoading ? "Stop loading" : "Reload")
+            .disabled(!browser.hasOpenedPage)
+        }
+        .padding(.leading, 12)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
+            let translation = drag.translation
+            if !editingAddress, translation.height > 38, translation.height > abs(translation.width) * 1.35 {
+                openTabs()
+            }
+        })
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+
+    private var browserMenu: some View {
+        Menu {
+            Button("Tabs", systemImage: "square.on.square", action: openTabs)
+            Button("Bookmarks", systemImage: "bookmarks") { sheet = .bookmarks }
+                .disabled(session.isPrivate)
+            Button("History", systemImage: "clock.arrow.circlepath") { sheet = .history }
+                .disabled(session.isPrivate)
+            if let entry = currentEntry {
+                let added = session.archive.bookmarks.contains { $0.url == entry.url }
+                Button(added ? "Remove Bookmark" : "Add Bookmark", systemImage: "bookmark") {
+                    session.toggleBookmark(entry)
+                }
+                .disabled(session.isPrivate)
+            }
+            Button(isPageSaved ? "Page saved" : "Add to Reading List", systemImage: "text.badge.plus") {
+                Task { await saveCurrentPage() }
+            }
+            .accessibilityIdentifier("browser.save-page")
+            .disabled(session.isPrivate || saveAddress == nil || savingPage || isPageSaved ||
+                      library.activeProfile == nil || library.changingProfile)
+            Button("Reading List", systemImage: "books.vertical") { sheet = .readingList }
+                .disabled(session.isPrivate || library.activeProfile == nil || library.changingProfile)
+
+            Section("Reading") {
+                Button(browser.mode.rawValue, systemImage: browser.mode == .reading ? "book.fill" : "safari",
+                       action: browser.toggleMode)
+                    .accessibilityIdentifier("browser.mode")
+                    .accessibilityHint("Switch between reading and browsing")
+                    .disabled(browser.isProtectedVideoPage)
+                Button("Page Analysis", systemImage: "chart.bar.xaxis") {
+                    estimate = nil
+                    estimateFailure = nil
+                    estimatePartial = false
+                    sheet = .analysis
+                }
+                .disabled(browser.isProtectedVideoPage || browser.page == nil ||
+                          library.activeProfile == nil || library.changingProfile)
+                if browser.mode == .reading && !browser.isProtectedVideoPage {
+                    Button(highlightsEnabled ? "Turn Word Highlights Off" : "Turn Word Highlights On",
+                           systemImage: "highlighter") { highlightsEnabled.toggle() }
+                }
+                Button("Look Up Word", systemImage: "text.magnifyingglass") {
+                    lookupInput = ""
+                    browser.resetReading()
+                    sheet = .lookup
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityLabel("Page tools")
+        .accessibilityValue(browser.isProtectedVideoPage ? BrowserMode.browsing.rawValue : browser.mode.rawValue)
+        .accessibilityIdentifier("browser.page-tools")
+    }
+
+    private var currentEntry: BrowserEntry? {
+        guard let page = browser.page, let url = browser.savedAddress(for: page) else { return nil }
+        return BrowserEntry(url: url, title: page.title)
+    }
+
+    private func updateAddress() {
+        guard !editingAddress else { return }
+        if let url = browser.currentURL, BrowserController.isWebURL(url) { address = url.absoluteString }
+        else { address = "" }
+    }
+
+    private func openTabs() {
+        editingAddress = false
+        browser.resetReading()
+        sheet = .tabs
+    }
+
+    private func openBrowserEntry(_ entry: BrowserEntry) {
+        do {
+            try browser.reopenSavedPage(entry.url)
+            sheet = nil
+        } catch { library.error = error.localizedDescription }
+    }
+
+    private func lookUpTypedWord() {
+        let word = lookupInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !word.isEmpty, word.utf8.count <= 512 else { return }
+        editingLookup = false
+        let japanese = MediaLexicon.japaneseContext(in: word, utf16Offset: 0)
+        library.lookup(LookupRequest(candidates: [word], upperHalf: true, japanese: japanese))
     }
 
     private func analyzeCurrentPage() async {
@@ -654,7 +817,7 @@ private struct BrowserView: View {
     }
 
     private func saveCurrentPage() async {
-        guard !savingPage, !isPageSaved, !library.changingProfile, library.activeProfile != nil,
+        guard !session.isPrivate, !savingPage, !isPageSaved, !library.changingProfile, library.activeProfile != nil,
               let page = browser.page, let url = browser.savedAddress(for: page) else { return }
         savingPage = true
         defer { savingPage = false }

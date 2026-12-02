@@ -1,5 +1,8 @@
 (() => {
   "use strict";
+  const pageHost = globalThis.location?.hostname?.toLowerCase().replace(/\.+$/, "") ?? "";
+  if (/^(?:[^.]+\.)*(?:youtube\.com|youtube-nocookie\.com|youtu\.be)$/.test(pageHost)) return;
+
   if (globalThis.browlingoSetReading) return;
 
   const doubleTapInterval = 550;

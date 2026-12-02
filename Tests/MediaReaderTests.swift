@@ -53,14 +53,12 @@ final class MediaReaderTests: XCTestCase {
         XCTAssertThrowsError(try SubtitleTrack(data: Data(repeating: 65, count: SubtitleTrack.maxBytes + 1), plainTranscript: true))
     }
 
-    func testMediaURLsUseHTTPSAndYouTubeCanonicalHost() throws {
+    func testMediaURLsUseHTTPSWithoutCredentials() throws {
         XCTAssertEqual(try ReaderMediaURL.https("https://example.test/media.m3u8").path, "/media.m3u8")
         XCTAssertThrowsError(try ReaderMediaURL.https("http://example.test/movie.mp4"))
         XCTAssertThrowsError(try ReaderMediaURL.https("https://name@example.test/movie.mp4"))
-        XCTAssertEqual(try ReaderMediaURL.youtube("https://youtu.be/abcDEF123_-?si=ignored").absoluteString,
-                       "https://www.youtube.com/watch?v=abcDEF123_-")
-        XCTAssertThrowsError(try ReaderMediaURL.youtube("https://youtube.com.example.test/watch?v=abcDEF123_-"))
-        XCTAssertThrowsError(try ReaderMediaURL.youtube("https://www.youtube.com/watch?v=invalid"))
+        XCTAssertThrowsError(try ReaderMediaURL.https("https://www.youtube.com/watch?v=synthetic"))
+
     }
 
     func testWordRangesKeepOriginalTextAndNormalizeSavedVocabularyKeys() {

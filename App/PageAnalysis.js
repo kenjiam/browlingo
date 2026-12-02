@@ -1,5 +1,8 @@
 (() => {
   "use strict";
+  const pageHost = globalThis.location?.hostname?.toLowerCase().replace(/\.+$/, "") ?? "";
+  if (/^(?:[^.]+\.)*(?:youtube\.com|youtube-nocookie\.com|youtu\.be)$/.test(pageHost)) return;
+
   if (Object.hasOwn(globalThis, "browlingoPageAnalysis")) return;
 
   // Use one main-frame-only WKContentWorld. analyze and prepareHighlights accept

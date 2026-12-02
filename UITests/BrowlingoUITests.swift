@@ -4,10 +4,13 @@ final class BrowlingoUITests: XCTestCase {
     private var libraryID = UUID().uuidString
 
     @MainActor
-    private func startApp(language: String? = nil, servePacks: Bool = true) -> XCUIApplication {
+    private func startApp(language: String? = nil, servePacks: Bool = true, wordIndex: Bool = false,
+                          restoredPage: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing"]
+        app.launchArguments = ["--ui-testing", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launchEnvironment["BROWLINGO_TEST_LIBRARY"] = libraryID
+        if wordIndex { app.launchEnvironment["BROWLINGO_TEST_WORD_INDEX"] = "1" }
+        if restoredPage != nil { app.launchEnvironment["BROWLINGO_TEST_RESTORE_BROWSER"] = "1" }
         if let language {
             app.launchEnvironment["BROWLINGO_TEST_LANGUAGE"] = language
             if servePacks {
@@ -29,14 +32,14 @@ final class BrowlingoUITests: XCTestCase {
         case "en": "English inflection fixture"
         default: "Reading fixture"
         }
-        XCTAssertTrue(app.webViews.staticTexts[title].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts[restoredPage ?? (wordIndex ? "Study word fixture" : title)].waitForExistence(timeout: 10))
         return app
     }
 
     @MainActor
     func testReaderOpensEPUBInSpineOrderAndSavesWordToReview() {
         let app = startApp()
-        app.tabBars.buttons["Dictionaries"].tap()
+        openSettings("Dictionaries", in: app)
         app.buttons["Import test dictionary"].tap()
         XCTAssertTrue(app.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 10))
 
@@ -93,7 +96,7 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     func testReaderOpensMokuroAndLooksUpVerticalOCRText() {
         let app = startApp(language: "ja", servePacks: false)
-        app.tabBars.buttons["Dictionaries"].tap()
+        openSettings("Dictionaries", in: app)
         app.buttons["Import test dictionary"].tap()
         XCTAssertTrue(app.staticTexts["Browlingo Japanese Fixture"].waitForExistence(timeout: 10))
 
@@ -125,14 +128,14 @@ final class BrowlingoUITests: XCTestCase {
     func testReadingModeLooksUpJapaneseInflectionFromStemAndSuffix() {
         let app = startApp(language: "ja")
         installPack(in: app, code: "ja", language: "Japanese")
-        app.tabBars.buttons["Dictionaries"].tap()
+        openSettings("Dictionaries", in: app)
         app.buttons["Import test dictionary"].tap()
         XCTAssertTrue(app.staticTexts["Browlingo Japanese Fixture"].waitForExistence(timeout: 5))
         chooseProfileOption(in: app, picker: "dictionary.language.Browlingo Japanese Fixture", option: "Japanese")
         XCTAssertTrue(profilePicker(in: app, id: "dictionary.language.Browlingo Japanese Fixture", value: "Japanese")
             .waitForExistence(timeout: 5))
         app.tabBars.buttons["Browser"].tap()
-        app.buttons["browser.mode"].tap()
+        switchBrowserMode(in: app)
 
         let popup = lookupCard(in: app)
         let inflected = app.webViews.staticTexts["駅に行った。"]
@@ -163,11 +166,11 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     func testEnglishPackIsDeliberateAndWorksAfterOfflineRelaunch() {
         let app = startApp(language: "en")
-        app.tabBars.buttons["Dictionaries"].tap()
+        openSettings("Dictionaries", in: app)
         app.buttons["Import test dictionary"].tap()
         XCTAssertTrue(app.staticTexts["Browlingo English Fixture"].waitForExistence(timeout: 5))
         app.tabBars.buttons["Browser"].tap()
-        app.buttons["browser.mode"].tap()
+        switchBrowserMode(in: app)
         let went = app.webViews.staticTexts["went"]
         XCTAssertTrue(went.waitForExistence(timeout: 5))
         went.tap()
@@ -178,9 +181,8 @@ final class BrowlingoUITests: XCTestCase {
         installPack(in: app, code: "en", language: "English", capture: true)
         app.terminate()
         let offline = startApp(language: "en", servePacks: false)
-        let mode = offline.buttons["browser.mode"]
-        XCTAssertEqual(mode.label, "Browsing Mode")
-        mode.tap()
+        XCTAssertEqual(offline.buttons["browser.page-tools"].value as? String, "Browsing Mode")
+        switchBrowserMode(in: offline)
         let source = offline.webViews.staticTexts["went"]
         source.tap()
         let popup = lookupCard(in: offline)
@@ -197,7 +199,7 @@ final class BrowlingoUITests: XCTestCase {
 
     @MainActor
     private func installPack(in app: XCUIApplication, code: String, language: String, capture: Bool = false) {
-        app.tabBars.buttons["Profiles"].tap()
+        openSettings("Profiles", in: app)
         let link = app.buttons["profile.language-packs"]
         XCTAssertTrue(link.waitForExistence(timeout: 5))
         link.tap()
@@ -217,7 +219,7 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     func testReadingLookupSaveAndPersistence() {
         let app = startApp()
-        app.tabBars.buttons["Dictionaries"].tap()
+        openSettings("Dictionaries", in: app)
         app.buttons["Import test dictionary"].tap()
         XCTAssertTrue(app.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 10))
         attach("dictionaries-after-import")
@@ -238,10 +240,10 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(learningText(in: app, id: "learning.selected-deck", label: "General").waitForExistence(timeout: 5))
         app.tabBars.buttons["Browser"].tap()
 
-        let mode = app.buttons["browser.mode"]
-        XCTAssertEqual(mode.label, "Browsing Mode")
-        mode.tap()
-        XCTAssertEqual(mode.label, "Reading Mode")
+        let tools = app.buttons["browser.page-tools"]
+        XCTAssertEqual(tools.value as? String, "Browsing Mode")
+        switchBrowserMode(in: app)
+        XCTAssertEqual(tools.value as? String, "Reading Mode")
 
         let link = app.webViews.links["Find cedar here"]
         let popup = lookupCard(in: app)
@@ -319,7 +321,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(learningText(in: persisted, id: "learning.selected-deck", label: "English").waitForExistence(timeout: 5))
         XCTAssertTrue(learningText(in: persisted, id: "learning.due", label: "0 due").waitForExistence(timeout: 5))
         XCTAssertTrue(persisted.staticTexts["review.next-date"].exists)
-        persisted.tabBars.buttons["Dictionaries"].tap()
+        openSettings("Dictionaries", in: persisted)
         XCTAssertTrue(persisted.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 5))
     }
 
@@ -328,7 +330,7 @@ final class BrowlingoUITests: XCTestCase {
         let app = startApp()
         let link = app.webViews.links["Find cedar here"]
         XCTAssertTrue(link.waitForExistence(timeout: 5))
-        XCTAssertEqual(app.buttons["browser.mode"].label, "Browsing Mode")
+        XCTAssertEqual(app.buttons["browser.page-tools"].value as? String, "Browsing Mode")
         link.tap()
         XCTAssertTrue(app.webViews.staticTexts["Linked destination"].waitForExistence(timeout: 5))
         XCTAssertFalse(lookupCard(in: app).exists)
@@ -338,11 +340,11 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     func testPageAnalysisPrivateHighlightsAndReadingList() {
         let app = startApp()
-        app.tabBars.buttons["Dictionaries"].tap()
+        openSettings("Dictionaries", in: app)
         app.buttons["Import test dictionary"].tap()
         XCTAssertTrue(app.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 10))
         app.tabBars.buttons["Browser"].tap()
-        app.buttons["browser.mode"].tap()
+        switchBrowserMode(in: app)
         let link = app.webViews.links["Find cedar here"]
         XCTAssertTrue(link.waitForExistence(timeout: 5))
         link.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50)).tap()
@@ -379,11 +381,20 @@ final class BrowlingoUITests: XCTestCase {
         app.buttons["page-tools.done"].tap()
         XCTAssertTrue(marks.waitForExistence(timeout: 8))
 
-        let save = app.buttons["browser.save-page"]
+        tools.tap()
+        let save = app.buttons["Add to Reading List"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
         save.tap()
-        XCTAssertTrue(app.buttons.matching(NSPredicate(
-            format: "identifier == %@ AND label == %@", "browser.save-page", "Page saved"
-        )).firstMatch.waitForExistence(timeout: 8))
+        // Reopen the menu until its saved state reflects the asynchronous coverage snapshot.
+        let savedState = app.buttons["Page saved"]
+        let deadline = Date().addingTimeInterval(8)
+        repeat {
+            tools.tap()
+            if savedState.waitForExistence(timeout: 1) { break }
+            dismissBrowserMenu(in: app)
+        } while Date() < deadline
+        XCTAssertTrue(savedState.exists)
+        if savedState.exists { dismissBrowserMenu(in: app) }
         link.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50)).doubleTap()
         XCTAssertTrue(app.webViews.staticTexts["Linked destination"].waitForExistence(timeout: 5))
         XCTAssertFalse(popup.exists)
@@ -412,7 +423,7 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     func testProfilesPersistSearchSettingsAndDictionaryUse() {
         let app = startApp()
-        app.tabBars.buttons["Dictionaries"].tap()
+        openSettings("Dictionaries", in: app)
         app.buttons["Import test dictionary"].tap()
         let title = "Browlingo Test Dictionary"
         XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 5))
@@ -420,7 +431,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(dictionary.waitForExistence(timeout: 5))
         XCTAssertEqual(dictionary.value as? String, "1")
 
-        app.tabBars.buttons["Profiles"].tap()
+        openSettings("Profiles", in: app)
         XCTAssertTrue(profilePicker(in: app, id: "profile.active", value: "Default").waitForExistence(timeout: 5))
         app.buttons["profile.new"].tap()
         let form = app.alerts["New profile"]
@@ -446,7 +457,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(profilePicker(in: app, id: "profile.results-language", value: "English").waitForExistence(timeout: 5))
         attach("profiles-search-settings")
 
-        app.tabBars.buttons["Dictionaries"].tap()
+        openSettings("Dictionaries", in: app)
         XCTAssertTrue(dictionary.waitForExistence(timeout: 5))
         XCTAssertEqual(dictionary.value as? String, "0")
         attach("profile-dictionary-settings")
@@ -458,14 +469,14 @@ final class BrowlingoUITests: XCTestCase {
 
         app.terminate()
         let relaunched = startApp()
-        relaunched.tabBars.buttons["Profiles"].tap()
+        openSettings("Profiles", in: relaunched)
         XCTAssertTrue(profilePicker(in: relaunched, id: "profile.active", value: "Island Study").waitForExistence(timeout: 5))
         XCTAssertTrue(profilePicker(in: relaunched, id: "profile.results-language", value: "English").exists)
         chooseProfileOption(in: relaunched, picker: "profile.active", option: "Default")
         XCTAssertTrue(profilePicker(in: relaunched, id: "profile.results-language", value: "Automatic").waitForExistence(timeout: 5))
         chooseProfileOption(in: relaunched, picker: "profile.active", option: "Island Study")
         XCTAssertTrue(profilePicker(in: relaunched, id: "profile.results-language", value: "English").waitForExistence(timeout: 5))
-        relaunched.tabBars.buttons["Dictionaries"].tap()
+        openSettings("Dictionaries", in: relaunched)
         let restored = relaunched.switches["dictionary.use.\(title)"]
         XCTAssertTrue(restored.waitForExistence(timeout: 5))
         XCTAssertEqual(restored.value as? String, "1")
@@ -548,26 +559,290 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
-    func testYouTubeUsesAnExternalLinkAndReadsImportedTranscriptSeparately() {
+    func testLibraryReadsStandaloneTranscriptWithoutPlayback() {
         let app = startMediaReader("readers.subtitles")
-        app.buttons["video.sources"].tap()
-        app.buttons["YouTube Link"].tap()
-        let address = app.textFields["video.source-address"]
-        XCTAssertTrue(address.waitForExistence(timeout: 6))
-        address.tap()
-        address.typeText("https://youtu.be/abcDEF123_-")
-        app.buttons["Use link"].tap()
-
-        let externalLink = app.descendants(matching: .any).matching(identifier: "video.open-youtube").firstMatch
-        XCTAssertTrue(externalLink.waitForExistence(timeout: 6))
-        XCTAssertTrue(app.staticTexts["video.unsynchronized"].label.contains("separate transcript"))
         app.buttons["video.test-transcript"].tap()
         let word = app.buttons["cedar"]
         XCTAssertTrue(word.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Transcript without playback synchronization"].exists)
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "video.current-subtitles").firstMatch.exists)
-        attach("reader-youtube-transcript")
+        XCTAssertFalse(app.buttons["video.play"].exists)
+        attach("reader-standalone-transcript")
         word.tap()
         XCTAssertTrue(text(in: lookupCard(in: app), containing: "An evergreen tree.").waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testBrowserChromeTabsBookmarkHistoryAndPrivateRelaunch() {
+        let app = startApp()
+        for name in ["Browser", "Library", "Learning", "Settings"] {
+            XCTAssertTrue(app.tabBars.buttons[name].exists)
+        }
+        XCTAssertEqual(app.tabBars.buttons.count, 4)
+        XCTAssertFalse(app.navigationBars["Browlingo"].exists)
+        let address = app.textFields["browser.address"]
+        XCTAssertTrue(address.exists)
+        XCTAssertTrue(app.buttons["Back"].exists)
+        XCTAssertTrue(app.buttons["Forward"].exists)
+        attach("browser-address-bar")
+
+        let menu = app.buttons["browser.page-tools"]
+        menu.tap()
+        XCTAssertTrue(app.buttons["Tabs"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Bookmarks"].exists)
+        XCTAssertTrue(app.buttons["History"].exists)
+        XCTAssertTrue(app.buttons["Add to Reading List"].exists)
+        attach("browser-menu")
+        app.buttons["Add Bookmark"].tap()
+        menu.tap()
+        app.buttons["Bookmarks"].tap()
+        XCTAssertTrue(app.buttons["Reading fixture"].waitForExistence(timeout: 6))
+        app.buttons["page-tools.done"].tap()
+
+        app.webViews.links["Find cedar here"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Linked destination"].waitForExistence(timeout: 5))
+        app.buttons["Back"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Reading fixture"].waitForExistence(timeout: 5))
+        app.buttons["Forward"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Linked destination"].waitForExistence(timeout: 5))
+        app.buttons["Back"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Reading fixture"].waitForExistence(timeout: 5))
+
+        let start = address.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
+        let end = start.withOffset(CGVector(dx: 0, dy: 105))
+        start.press(forDuration: 0.03, thenDragTo: end)
+        XCTAssertTrue(app.buttons["browser.new-tab"].waitForExistence(timeout: 5))
+        attach("browser-tabs")
+        app.buttons["browser.new-tab"].tap()
+        XCTAssertTrue(app.staticTexts["Open a website"].waitForExistence(timeout: 5))
+        enterFixtureAddress("TestDestination.html", in: app)
+        let destination = app.webViews.staticTexts["Linked destination"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 8))
+
+        menu.tap()
+        app.buttons["Tabs"].tap()
+        app.buttons["browser.new-private-tab"].tap()
+        XCTAssertTrue(app.staticTexts["Open a website"].waitForExistence(timeout: 5))
+        enterFixtureAddress("TestEnglishInflectionPage.html", in: app)
+        XCTAssertTrue(app.webViews.staticTexts["English inflection fixture"].waitForExistence(timeout: 8))
+        menu.tap()
+        XCTAssertFalse(app.buttons["History"].isEnabled)
+        XCTAssertFalse(app.buttons["Bookmarks"].isEnabled)
+        app.terminate()
+
+        let reopened = startApp(restoredPage: "Linked destination")
+        reopened.buttons["browser.page-tools"].tap()
+        reopened.buttons["Tabs"].tap()
+        XCTAssertTrue(reopened.buttons["browser.new-private-tab"].waitForExistence(timeout: 6))
+        XCTAssertEqual(reopened.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Close ")).count, 2)
+        reopened.buttons["page-tools.done"].tap()
+        reopened.buttons["browser.page-tools"].tap()
+        reopened.buttons["History"].tap()
+        XCTAssertTrue(reopened.buttons["Linked destination"].waitForExistence(timeout: 6))
+        XCTAssertFalse(reopened.buttons["English inflection fixture"].exists)
+        reopened.buttons["page-tools.done"].tap()
+        reopened.buttons["browser.page-tools"].tap()
+        reopened.buttons["Bookmarks"].tap()
+        XCTAssertTrue(reopened.buttons["Reading fixture"].waitForExistence(timeout: 6))
+        reopened.buttons["page-tools.done"].tap()
+
+        reopened.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(reopened.buttons["readers.publications"].waitForExistence(timeout: 5))
+        XCTAssertTrue(reopened.buttons["readers.pdf"].exists)
+        XCTAssertTrue(reopened.buttons["readers.subtitles"].exists)
+        attach("library-home")
+        reopened.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(reopened.buttons["settings.profiles"].waitForExistence(timeout: 5))
+        XCTAssertTrue(reopened.buttons["settings.dictionaries"].exists)
+        attach("settings-home")
+    }
+
+    @MainActor
+    func testWordsUseExplicitIndexLanguageWithBaiduAndInflectionOff() {
+        let app = startApp(wordIndex: true)
+        prepareIndexProfile("Chinese Study", provider: "Baidu", in: app)
+
+        app.buttons["browser.page-tools"].tap()
+        app.buttons["Look Up Word"].tap()
+        let field = app.textFields["browser.lookup-input"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("cedar\n")
+        saveIndexDefinitions(["An evergreen tree."], in: app)
+        attach("browser-manual-word-lookup")
+        app.buttons["page-tools.done"].tap()
+
+        switchBrowserMode(in: app)
+        app.webViews.staticTexts["重庆"].tap()
+        saveIndexDefinitions(["A municipality in this fixture."], in: app)
+        dismissMediaLookup(in: app, definition: "A municipality in this fixture.")
+
+        app.tabBars.buttons["Learning"].tap()
+        let fill = app.buttons["learning.test-index-rows"]
+        XCTAssertTrue(fill.waitForExistence(timeout: 5))
+        fill.tap()
+        XCTAssertTrue(learningText(in: app, id: "learning.due", label: "20 due").waitForExistence(timeout: 10))
+        app.buttons["learning.words"].tap()
+        let rail = app.descendants(matching: .any).matching(identifier: "learning.word-index").firstMatch
+        XCTAssertTrue(rail.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["learning.section.A"].exists)
+        attach("learning-index-english")
+
+        chooseIndexLanguage("Chinese Pinyin", in: app)
+        let city = indexWord("重庆", reading: "chóng qìng", in: app)
+        let chineseC = app.staticTexts["learning.section.C"]
+        XCTAssertTrue(app.staticTexts["learning.section.A"].waitForExistence(timeout: 6))
+        XCTAssertFalse(city.exists && city.isHittable)
+        rail.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.10)).tap()
+        let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: city)
+        XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 6), .completed)
+        XCTAssertTrue(chineseC.exists)
+        XCTAssertLessThan(chineseC.frame.minY, city.frame.minY)
+        XCTAssertEqual(rail.value as? String, "C")
+        attach("learning-index-chinese")
+
+        prepareIndexProfile("Japanese Study", provider: "Naver", in: app)
+        app.tabBars.buttons["Learning"].tap()
+        app.buttons["learning.new-deck"].tap()
+        let newDeck = app.alerts["New deck"]
+        let deckName = newDeck.textFields["Deck name"]
+        XCTAssertTrue(deckName.waitForExistence(timeout: 5))
+        deckName.tap()
+        deckName.typeText("Japanese")
+        newDeck.buttons["Create"].tap()
+        XCTAssertTrue(learningText(in: app, id: "learning.selected-deck", label: "Japanese").waitForExistence(timeout: 5))
+
+        app.tabBars.buttons["Browser"].tap()
+        switchBrowserMode(in: app)
+        app.webViews.staticTexts["生物"].tap()
+        saveIndexDefinitions(["A living organism in this fixture.", "Uncooked food in this fixture."], in: app)
+        dismissMediaLookup(in: app, definition: "A living organism in this fixture.")
+        app.webViews.staticTexts["東京"].tap()
+        saveIndexDefinitions(["A city in this fixture."], in: app)
+        dismissMediaLookup(in: app, definition: "A city in this fixture.")
+
+        app.tabBars.buttons["Learning"].tap()
+        app.buttons["learning.words"].tap()
+        let indexLanguage = app.buttons["learning.index-language"]
+        XCTAssertTrue(indexLanguage.waitForExistence(timeout: 5))
+        XCTAssertEqual(indexLanguage.value as? String, "English A–Z")
+        chooseIndexLanguage("Japanese 五十音", in: app)
+        let sa = app.staticTexts["learning.section.さ"]
+        let na = app.staticTexts["learning.section.な"]
+        let other = app.staticTexts["learning.section.#"]
+        let seibutsu = indexWord("生物", reading: "せいぶつ", in: app)
+        let namamono = indexWord("生物", reading: "なまもの", in: app)
+        let legacy = indexWord("東京", in: app)
+        for item in [sa, na, other, seibutsu, namamono, legacy] {
+            XCTAssertTrue(item.waitForExistence(timeout: 6))
+        }
+        XCTAssertLessThan(sa.frame.minY, seibutsu.frame.minY)
+        XCTAssertLessThan(seibutsu.frame.minY, na.frame.minY)
+        XCTAssertLessThan(na.frame.minY, namamono.frame.minY)
+        XCTAssertLessThan(namamono.frame.minY, other.frame.minY)
+        XCTAssertLessThan(other.frame.minY, legacy.frame.minY)
+        attach("learning-index-japanese")
+    }
+
+    @MainActor
+    private func prepareIndexProfile(_ name: String, provider: String, in app: XCUIApplication) {
+        openSettings("Profiles", in: app)
+        app.buttons["profile.new"].tap()
+        let form = app.alerts["New profile"]
+        let profileName = form.textFields["Profile name"]
+        XCTAssertTrue(profileName.waitForExistence(timeout: 5))
+        profileName.tap()
+        profileName.typeText(name)
+        form.buttons["Create"].tap()
+        XCTAssertTrue(profilePicker(in: app, id: "profile.active", value: name).waitForExistence(timeout: 5))
+        chooseProfileOption(in: app, picker: "profile.search-engine", option: provider)
+        XCTAssertTrue(profilePicker(in: app, id: "profile.search-engine", value: provider).waitForExistence(timeout: 5))
+        XCTAssertTrue(profilePicker(in: app, id: "profile.provider-language", value: "Provider default").exists)
+        XCTAssertTrue(profilePicker(in: app, id: "profile.inflection-language", value: "Exact matches only").exists)
+
+        openSettings("Dictionaries", in: app)
+        let dictionary = app.switches["dictionary.use.Browlingo Index Fixture"]
+        if !dictionary.exists { app.buttons["Import test dictionary"].tap() }
+        XCTAssertTrue(dictionary.waitForExistence(timeout: 10))
+        if dictionary.value as? String != "1" { dictionary.tap() }
+        let enabled = app.switches.matching(NSPredicate(
+            format: "identifier == %@ AND value == %@", "dictionary.use.Browlingo Index Fixture", "1"
+        )).firstMatch
+        XCTAssertTrue(enabled.waitForExistence(timeout: 10))
+        app.tabBars.buttons["Browser"].tap()
+        enterFixtureAddress("TestStudyIndexPage.html", in: app)
+        XCTAssertTrue(app.webViews.staticTexts["Study word fixture"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    private func saveIndexDefinitions(_ definitions: [String], in app: XCUIApplication) {
+        let popup = lookupCard(in: app)
+        for definition in definitions {
+            XCTAssertTrue(text(in: popup, containing: definition).waitForExistence(timeout: 6))
+        }
+        for expected in 1...definitions.count {
+            let save = popup.buttons.matching(identifier: "Save word").firstMatch
+            XCTAssertTrue(save.waitForExistence(timeout: 5))
+            save.tap()
+            let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == %d", expected),
+                                                  object: popup.buttons.matching(identifier: "Saved"))
+            XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 5), .completed)
+        }
+    }
+
+    @MainActor
+    private func chooseIndexLanguage(_ language: String, in app: XCUIApplication) {
+        app.buttons["learning.index-language"].tap()
+        let option = app.buttons[language]
+        if !option.waitForExistence(timeout: 1) {
+            let choices = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Index language", "learning.index-language")).firstMatch
+            if choices.exists && choices.isHittable { choices.tap() }
+        }
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        option.tap()
+    }
+
+    @MainActor
+    private func indexWord(_ term: String, reading: String = "", in app: XCUIApplication) -> XCUIElement {
+        let words = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@ AND label CONTAINS %@",
+            "learning.word", term, reading.isEmpty ? term : reading
+        ))
+        return words.firstMatch
+    }
+
+    @MainActor
+    private func enterFixtureAddress(_ name: String, in app: XCUIApplication) {
+        let address = app.textFields["browser.address"]
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        address.tap()
+        address.typeText("https://browlingo-fixture.invalid/\(name)\n")
+    }
+
+    @MainActor
+    private func openSettings(_ destination: String, in app: XCUIApplication) {
+        app.tabBars.buttons["Settings"].tap()
+        if app.navigationBars[destination].exists { return }
+        let target = app.buttons["settings.\(destination.lowercased())"]
+        if !target.exists, app.navigationBars.buttons["Settings"].exists {
+            app.navigationBars.buttons["Settings"].tap()
+        }
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
+        target.tap()
+    }
+
+    @MainActor
+    private func switchBrowserMode(in app: XCUIApplication) {
+        app.buttons["browser.page-tools"].tap()
+        let current = app.buttons["browser.page-tools"].value as? String
+        let mode = app.buttons[current == "Reading Mode" ? "Reading Mode" : "Browsing Mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 5))
+        mode.tap()
+    }
+
+    @MainActor
+    private func dismissBrowserMenu(in app: XCUIApplication) {
+        app.buttons["Back"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
     @MainActor
@@ -596,7 +871,7 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     private func startMediaReader(_ identifier: String) -> XCUIApplication {
         let app = startApp()
-        app.tabBars.buttons["Dictionaries"].tap()
+        openSettings("Dictionaries", in: app)
         app.buttons["Import test dictionary"].tap()
         XCTAssertTrue(app.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 10))
         openReader(identifier, in: app)
@@ -605,7 +880,7 @@ final class BrowlingoUITests: XCTestCase {
 
     @MainActor
     private func openReader(_ identifier: String, in app: XCUIApplication) {
-        app.tabBars.buttons["Reader"].tap()
+        app.tabBars.buttons["Library"].tap()
         let reader = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
         XCTAssertTrue(reader.waitForExistence(timeout: 5))
         reader.tap()

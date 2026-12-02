@@ -29,7 +29,7 @@ struct MediaReadersView: View {
                 }
                 .accessibilityIdentifier("readers.subtitles")
             }
-            .navigationTitle("Reader")
+            .navigationTitle("Library")
         }
     }
 }

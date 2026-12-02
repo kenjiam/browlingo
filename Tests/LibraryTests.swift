@@ -4,6 +4,50 @@ import XCTest
 @testable import Browlingo
 
 final class LibraryTests: XCTestCase {
+    func testBrowserArchiveKeepsProfilesSeparateAndValidatesAddresses() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let primary = root.appending(path: "Browser-default.json")
+        let other = root.appending(path: "Browser-test-profile.json")
+        let tab = BrowserTab(id: UUID(), page: nil)
+        var archive = BrowserArchive()
+        archive.tabs = [tab]
+        archive.selected = tab.id
+        let url = try XCTUnwrap(URL(string: "https://example.invalid/reading"))
+        let entry = try XCTUnwrap(BrowserEntry(url: url, title: " Reading "))
+        XCTAssertTrue(archive.record(entry, in: tab.id))
+        XCTAssertFalse(archive.record(entry, in: tab.id))
+        archive.bookmarks = [entry]
+        try archive.save(to: primary)
+
+        let restored = try BrowserArchive.load(from: primary)
+        XCTAssertEqual(restored.selected, tab.id)
+        XCTAssertEqual(restored.tabs.first?.page?.name, "Reading")
+        XCTAssertEqual(restored.history, [entry])
+        XCTAssertEqual(restored.bookmarks, [entry])
+        XCTAssertTrue(try BrowserArchive.load(from: other).tabs.isEmpty)
+        XCTAssertNil(BrowserEntry(url: URL(fileURLWithPath: "/example"), title: "Local"))
+        let credentialURL = try XCTUnwrap(URL(string: "https://example-user@example.invalid/reading"))
+        XCTAssertNil(BrowserEntry(url: credentialURL, title: "Credential"))
+    }
+
+    func testStudyWordIndexUsesMetadataAndLocalLanguageRules() {
+        func section(_ language: StudyIndexLanguage, _ term: String, reading: String = "") -> String {
+            language.section(for: language.sortKey(term: term, reading: reading))
+        }
+        XCTAssertEqual(section(.english, "Éclair"), "E")
+        XCTAssertEqual(section(.english, "Ａpple"), "A")
+        XCTAssertEqual(section(.english, "東京"), "#")
+        XCTAssertEqual(section(.japanese, "学校", reading: "ガッコウ"), "か")
+        XCTAssertEqual(section(.japanese, "パンダ"), "は")
+        XCTAssertEqual(section(.japanese, "東京"), "#")
+        XCTAssertEqual(section(.japanese, "生物", reading: "せいぶつ"), "さ")
+        XCTAssertEqual(section(.japanese, "生物", reading: "なまもの"), "な")
+        XCTAssertEqual(section(.chinese, "重庆", reading: "chóng qìng"), "C")
+        XCTAssertEqual(section(.chinese, "重慶", reading: "Chóngqìng"), "C")
+        XCTAssertEqual(section(.chinese, "北京"), "B")
+        XCTAssertEqual(section(.chinese, "123"), "#")
+    }
     func testEPUB2And3UseSpineOrderAndKeepOnlyLocalContent() throws {
         for name in ["TestReader", "TestReader2"] {
             let url = try XCTUnwrap(Bundle(for: LibraryTests.self).url(forResource: name, withExtension: "epub"))

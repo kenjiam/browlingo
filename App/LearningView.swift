@@ -5,10 +5,14 @@ import SwiftUI
 struct LearningView: View {
     let library: LibraryModel
     let isActive: Bool
+    var testIndexRows = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var reviewDeck: LearningDeck?
     @State private var showsNewDeck = false
     @State private var deckName = ""
+    #if DEBUG
+    @State private var addingIndexRows = false
+    #endif
 
     var body: some View {
         NavigationStack {
@@ -73,6 +77,34 @@ struct LearningView: View {
             } else if let next = deck.nextReview, deck.dueCount == 0 {
                 nextReviewLabel(next)
             }
+            NavigationLink {
+                StudyWordList(library: library, deck: deck)
+            } label: {
+                Label("Words", systemImage: "list.bullet")
+            }
+            .buttonStyle(.glass)
+            .accessibilityIdentifier("learning.words")
+            #if DEBUG
+            if testIndexRows {
+                Button("Add test index rows") {
+                    addingIndexRows = true
+                    Task {
+                        defer { addingIndexRows = false }
+                        let storage = library.storage
+                        do {
+                            for number in 1...18 {
+                                let word = Definition(id: Int64(number), term: "atlas \(number)", reading: "",
+                                                      text: "Synthetic study entry.", dictionary: "Browlingo Index Fixture")
+                                try await storage.save(word, to: deck.id)
+                            }
+                            if storage === library.storage { await library.refreshLearning() }
+                        } catch { library.error = error.localizedDescription }
+                    }
+                }
+                .disabled(addingIndexRows)
+                .accessibilityIdentifier("learning.test-index-rows")
+            }
+            #endif
             if deck.dueCount > 0 {
                 Button("Review now", systemImage: "play.fill") { reviewDeck = deck }
                     .buttonStyle(.glassProminent)
@@ -240,4 +272,234 @@ private func nextReviewLabel(_ date: Date) -> some View {
         .font(.subheadline)
         .foregroundStyle(.secondary)
         .accessibilityIdentifier("review.next-date")
+}
+
+
+enum StudyIndexLanguage: String, CaseIterable, Identifiable, Sendable {
+    case english, japanese, chinese
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .english: "English A–Z"
+        case .japanese: "Japanese 五十音"
+        case .chinese: "Chinese Pinyin"
+        }
+    }
+    var keys: [String] {
+        switch self {
+        case .english, .chinese: Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ").map(String.init) + ["#"]
+        case .japanese: Array("あかさたなはまやらわ").map(String.init) + ["#"]
+        }
+    }
+
+    func sortKey(term: String, reading: String) -> String {
+        let normalizedTerm = term.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCompatibilityMapping
+        let normalizedReading = reading.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCompatibilityMapping
+        let locale = Locale(identifier: "en_US_POSIX")
+        switch self {
+        case .english:
+            return normalizedTerm.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: locale)
+        case .japanese:
+            let candidate = [normalizedReading, normalizedTerm].first { value in
+                value.range(of: #"^[\p{Hiragana}\p{Katakana}]"#, options: .regularExpression) != nil
+            }
+            guard let candidate else { return normalizedTerm }
+            return (candidate.applyingTransform(.hiraganaToKatakana, reverse: true) ?? candidate)
+                .folding(options: .diacriticInsensitive, locale: Locale(identifier: "ja_JP"))
+        case .chinese:
+            let source = normalizedReading.isEmpty ? normalizedTerm : normalizedReading
+            let latin = source.applyingTransform(.mandarinToLatin, reverse: false) ?? source
+            return latin.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: locale)
+        }
+    }
+
+    func section(for key: String) -> String {
+        guard let first = key.first else { return "#" }
+        if self == .japanese {
+            let rows = ["あぁいぃうぅえぇおぉ", "かがきぎくぐけげこご", "さざしじすずせぜそぞ",
+                        "ただちぢつっづてでとど", "なにぬねの", "はばぱひびぴふぶぷへべぺほぼぽ",
+                        "まみむめも", "やゃゆゅよょ", "らりるれろ", "わゎゐゑをん"]
+            return rows.first { $0.contains(first) }?.first.map(String.init) ?? "#"
+        }
+        let letter = String(first).uppercased(with: Locale(identifier: "en_US_POSIX"))
+        guard letter.utf8.count == 1, let ascii = letter.utf8.first, (65...90).contains(ascii) else { return "#" }
+        return letter
+    }
+}
+
+struct IndexedStudyWord: Identifiable, Sendable {
+    let id: Int64
+    let term: String
+    let reading: String
+    let dictionary: String
+}
+
+@MainActor
+private struct StudyWordList: View {
+    let library: LibraryModel
+    let deck: LearningDeck
+    private struct LoadKey: Equatable {
+        let language: StudyIndexLanguage
+        let revision: Int
+    }
+
+    @AppStorage private var language: StudyIndexLanguage
+    @State private var groups: [String: [IndexedStudyWord]] = [:]
+    @State private var displayedLanguage: StudyIndexLanguage?
+    @State private var failed = false
+    @State private var currentSection: String?
+
+    init(library: LibraryModel, deck: LearningDeck) {
+        self.library = library
+        self.deck = deck
+        _language = AppStorage(wrappedValue: StudyIndexLanguage.english,
+                               "studyWordIndex.\(library.activeProfile?.id ?? "default")")
+    }
+
+    var body: some View {
+        let loading = displayedLanguage != language
+        let groups = loading ? [:] : self.groups
+        let keys = language.keys
+        let available = keys.filter { groups[$0] != nil }
+        ScrollViewReader { scroller in
+            HStack(spacing: 0) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        ForEach(available, id: \.self) { key in
+                            Section {
+                                ForEach(groups[key] ?? []) { word in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(verbatim: word.term).font(.headline)
+                                        if !word.reading.isEmpty, word.reading != word.term {
+                                            Text(verbatim: word.reading).foregroundStyle(.secondary)
+                                        }
+                                        Text(verbatim: word.dictionary).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 8)
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityIdentifier("learning.word")
+                                    Divider()
+                                }
+                            } header: {
+                                Text(verbatim: key)
+                                    .font(.subheadline.bold())
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 6)
+                                    .background(.background)
+                                    .accessibilityAddTraits(.isHeader)
+                                    .accessibilityIdentifier("learning.section.\(key)")
+                            }
+                            .id(key)
+                        }
+                    }
+                    .padding(.leading, 16)
+                }
+                .overlay {
+                    if loading { ProgressView("Loading words…") }
+                    else if failed { ContentUnavailableView("Words unavailable", systemImage: "exclamationmark.circle") }
+                    else if groups.isEmpty { ContentUnavailableView("No saved words", systemImage: "bookmark") }
+                }
+                if !available.isEmpty {
+                    indexRail(keys: keys, available: available) { key in
+                        guard currentSection != key else { return }
+                        currentSection = key
+                        scroller.scrollTo(key, anchor: .top)
+                    }
+                }
+            }
+            .onChange(of: language) { _, _ in
+                currentSection = nil
+                if let first = available.first { scroller.scrollTo(first, anchor: .top) }
+            }
+        }
+        .navigationTitle("Words")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Picker("Index language", selection: $language) {
+                        ForEach(StudyIndexLanguage.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                } label: {
+                    Label("Index language", systemImage: "textformat")
+                }
+                .accessibilityValue(language.title)
+                .accessibilityIdentifier("learning.index-language")
+            }
+        }
+        .task(id: LoadKey(language: language, revision: library.vocabularyRevision)) {
+            let storage = library.storage
+            let indexLanguage = language
+            do {
+                let words = try await storage.indexedWords(in: deck.id)
+                try Task.checkCancellation()
+                let worker = Task.detached(priority: .userInitiated) {
+                    try Self.groupedWords(words, language: indexLanguage)
+                }
+                let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                guard !Task.isCancelled, storage === library.storage, language == indexLanguage else { return }
+                groups = result
+                failed = false
+            } catch {
+                guard !Task.isCancelled, storage === library.storage, language == indexLanguage else { return }
+                groups = [:]
+                failed = true
+            }
+            displayedLanguage = indexLanguage
+        }
+    }
+
+    private nonisolated static func groupedWords(_ words: [IndexedStudyWord], language: StudyIndexLanguage)
+    throws -> [String: [IndexedStudyWord]] {
+        let keyed = try words.map {
+            try Task.checkCancellation()
+            return (word: $0, key: language.sortKey(term: $0.term, reading: $0.reading))
+        }
+        let sorted = keyed.sorted { lhs, rhs in
+            lhs.key == rhs.key ? lhs.word.id < rhs.word.id : lhs.key < rhs.key
+        }
+        return Dictionary(grouping: sorted, by: { language.section(for: $0.key) }).mapValues { $0.map { $0.word } }
+    }
+
+    private func indexRail(keys: [String], available: [String], select: @escaping (String) -> Void) -> some View {
+        GeometryReader { frame in
+            VStack(spacing: 0) {
+                ForEach(keys, id: \.self) { key in
+                    Text(verbatim: key)
+                        .font(.caption2.bold())
+                        .minimumScaleFactor(0.55)
+                        .foregroundStyle(available.contains(key) ? Color.accentColor : Color.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                guard frame.size.height > 0 else { return }
+                let fraction = max(0, min(0.999, value.location.y / frame.size.height))
+                let position = Int(fraction * CGFloat(keys.count))
+                let nearest = available.min { lhs, rhs in
+                    abs((keys.firstIndex(of: lhs) ?? 0) - position) < abs((keys.firstIndex(of: rhs) ?? 0) - position)
+                }
+                if let nearest { select(nearest) }
+            })
+        }
+        .frame(width: 38)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Word index")
+        .accessibilityValue(currentSection ?? available.first ?? "")
+        .accessibilityHint("Adjust to jump to the next or previous group of words")
+        .accessibilityIdentifier("learning.word-index")
+        .accessibilityAdjustableAction { direction in
+            let current = currentSection.flatMap { available.firstIndex(of: $0) } ?? 0
+            switch direction {
+            case .increment: if current + 1 < available.count { select(available[current + 1]) }
+            case .decrement: if current > 0 { select(available[current - 1]) }
+            @unknown default: break
+            }
+        }
+    }
 }

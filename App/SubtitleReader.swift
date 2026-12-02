@@ -68,17 +68,6 @@ private final class SubtitlePlayback {
         replaceVideo(url, name: url.host ?? "HTTPS video", file: nil)
     }
 
-    func openTranscriptMode() {
-        player.pause()
-        itemObservation = nil
-        player.replaceCurrentItem(with: nil)
-        file = nil
-        hasVideo = false
-        videoName = nil
-        issue = nil
-        updateTime(0)
-    }
-
     private func replaceVideo(_ url: URL, name: String, file: ReaderFile?) {
         player.pause()
         itemObservation = nil
@@ -144,21 +133,14 @@ private final class SubtitlePlayback {
 
 @MainActor
 struct SubtitleReader: View {
-    private enum SourcePrompt: String, Identifiable {
-        case direct, youtube
-        var id: Self { self }
-        var title: String { self == .direct ? "Open HTTPS Video" : "YouTube Link" }
-    }
-
     private enum ImportKind { case video, subtitles }
 
     let library: LibraryModel
     let isActive: Bool
     let testFixtures: Bool
     @State private var playback = SubtitlePlayback()
-    @State private var youtube: URL?
     @State private var input = ""
-    @State private var sourcePrompt: SourcePrompt?
+    @State private var showingAddress = false
     @State private var importing = false
     @State private var importKind = ImportKind.video
     @State private var importingTrack = false
@@ -195,30 +177,19 @@ struct SubtitleReader: View {
                             .accessibilityIdentifier("video.play")
                     }
                     if let issue = playback.issue { Text(issue).foregroundStyle(.secondary) }
-                } else if let youtube {
-                    Link(destination: youtube) { Label("Open in YouTube", systemImage: "arrow.up.right.square") }
-                        .accessibilityIdentifier("video.open-youtube")
-                    Text("YouTube plays in its app or website. Imported text is a separate transcript.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("video.unsynchronized")
-                    #if DEBUG
-                    if testFixtures {
-                        Button("Import test transcript", action: loadFixtureSubtitles)
-                            .accessibilityIdentifier("video.test-transcript")
-                    }
-                    #endif
                 } else {
                     Text("Open a video or read an imported transcript.")
                         .foregroundStyle(.secondary)
                 }
 
-                if !playback.hasVideo && youtube == nil {
+                if !playback.hasVideo {
                     Button("Choose local video", systemImage: "folder") { choose(.video) }
                     #if DEBUG
                     if testFixtures {
                         Button("Open test video and subtitles", action: loadFixture)
                             .accessibilityIdentifier("video.test-open")
+                        Button("Import test transcript", action: loadFixtureSubtitles)
+                            .accessibilityIdentifier("video.test-transcript")
                     }
                     #endif
                 }
@@ -246,7 +217,7 @@ struct SubtitleReader: View {
                         .accessibilityElement(children: .contain)
                         .accessibilityLabel("Current subtitles")
                         .accessibilityIdentifier("video.current-subtitles")
-                    } else if youtube == nil {
+                    } else {
                         Text("Transcript without playback synchronization")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -279,8 +250,10 @@ struct SubtitleReader: View {
             ToolbarItem(placement: .primaryAction) {
                 Menu("Video sources", systemImage: "ellipsis.circle") {
                     Button("Choose local video", systemImage: "folder") { choose(.video) }
-                    Button("Open HTTPS Video", systemImage: "link") { show(.direct) }
-                    Button("YouTube Link", systemImage: "arrow.up.right.square") { show(.youtube) }
+                    Button("Open HTTPS Video", systemImage: "link") {
+                        input = ""
+                        showingAddress = true
+                    }
                 }
                 .accessibilityIdentifier("video.sources")
                 .disabled(importingTrack)
@@ -302,7 +275,7 @@ struct SubtitleReader: View {
                 if importKind == .video { try openVideo(url) } else { importSubtitles(url) }
             } catch { self.error = error.localizedDescription }
         }
-        .sheet(item: $sourcePrompt) { prompt in
+        .sheet(isPresented: $showingAddress) {
             NavigationStack {
                 Form {
                     TextField("Address", text: $input)
@@ -310,19 +283,15 @@ struct SubtitleReader: View {
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
                         .accessibilityIdentifier("video.source-address")
-                    if prompt == .youtube {
-                        Text("Playback opens on YouTube. Import a subtitle or transcript file to look up its words.")
-                            .foregroundStyle(.secondary)
-                    }
                 }
-                .navigationTitle(prompt.title)
+                .navigationTitle("Open HTTPS Video")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { sourcePrompt = nil }
+                        Button("Cancel") { showingAddress = false }
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button(prompt == .direct ? "Open" : "Use link") { openURL(for: prompt) }
+                        Button("Open", action: openURL)
                             .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
@@ -341,35 +310,21 @@ struct SubtitleReader: View {
         importing = true
     }
 
-    private func show(_ prompt: SourcePrompt) {
-        input = ""
-        sourcePrompt = prompt
-    }
-
-    private func openURL(for prompt: SourcePrompt) {
+    private func openURL() {
         do {
-            let replacing = playback.hasVideo || youtube != nil
-            switch prompt {
-            case .direct:
-                let url = try ReaderMediaURL.https(input)
-                youtube = nil
-                playback.openRemote(url)
-            case .youtube:
-                let url = try ReaderMediaURL.youtube(input)
-                playback.openTranscriptMode()
-                youtube = url
-            }
+            let url = try ReaderMediaURL.https(input)
+            let replacing = playback.hasVideo
+            playback.openRemote(url)
             if replacing { playback.clearTrack() }
-            sourcePrompt = nil
+            showingAddress = false
             library.lookup(nil)
         } catch { self.error = error.localizedDescription }
     }
 
     private func openVideo(_ url: URL) throws {
-        let replacing = playback.hasVideo || youtube != nil
+        let replacing = playback.hasVideo
         try playback.openFile(url)
         if replacing { playback.clearTrack() }
-        youtube = nil
         library.lookup(nil)
     }
 

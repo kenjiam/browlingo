@@ -898,6 +898,23 @@ extension LocalLibrary {
             """)
     }
 
+    func indexedWords(in deckID: Int64) throws -> [IndexedStudyWord] {
+        try connection().evaluate("""
+            SELECT w.id, w.term, w.reading, w.dictionary
+            FROM learning_cards c
+            JOIN saved w ON w.id = c.word_id
+            JOIN learning_decks d ON d.id = c.deck_id
+            WHERE c.deck_id = ?1 AND d.profile_key = ?2 ORDER BY w.id
+            """) { statement in
+            try Database.bind(deckID, to: 1, in: statement)
+            try Database.bind(learningProfile, to: 2, in: statement)
+            return try Database.rows(statement) {
+                IndexedStudyWord(id: sqlite3_column_int64(statement, 0), term: Database.text(statement, 1),
+                                 reading: Database.text(statement, 2), dictionary: Database.text(statement, 3))
+            }
+        }
+    }
+
     func pageVocabulary() throws -> PageVocabulary {
         try connection().evaluate("""
             SELECT w.term, MAX(CASE

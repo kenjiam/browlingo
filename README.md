@@ -6,20 +6,28 @@ Browlingo is a native iOS browser for looking up words while reading. It uses Sw
 
 Use Xcode 26.5 with the iOS 26.5 simulator runtime. Open `Browlingo.xcodeproj`, choose the shared **Browlingo** scheme and **iPhone 17**, then run the app. The deployment target is iOS 26.0.
 
-1. In **Dictionaries**, choose **Import ZIP** and select a Yomitan format 3 dictionary in Files.
-2. Open an HTTP or HTTPS address or submit search keywords in **Browser**. The mode button switches between **Browsing Mode** and **Reading Mode**.
+1. In **Settings → Dictionaries**, choose **Import ZIP** and select a Yomitan format 3 dictionary in Files.
+2. Open an HTTP or HTTPS address or submit search keywords in **Browser**. Use **…** to switch between **Browsing Mode** and **Reading Mode**.
 3. In Reading Mode, tap a word to look it up. Tap twice on the same link within about half a second to follow it. In Browsing Mode, a single tap follows a link.
 4. Tap the bookmark next to a definition to add it to the selected deck. Use **Save to** in the popup to change the destination.
 
+## Browser, Library, Learning and Settings
+
+The Browser puts back and forward, the address field and the **…** menu on one row. Swipe down on the address field to manage tabs, or open **… → Tabs**. Use **…** for bookmarks, history, Reading List, Page Analysis, and the Reading Mode controls. Bookmarks and history hold up to 200 addresses each. Open up to 12 normal tabs and 12 private tabs per profile. Normal tabs reopen their last pages after relaunch. Back and forward lists are available while a tab stays open in the current session.
+
+Tabs, bookmarks and history are stored on the device per study profile. WebKit uses a profile-specific website data store. Private tabs use a separate in-memory store and do not write their visits or addresses to history, tabs, bookmarks or Reading List. The private store is discarded when the last private tab closes or the profile changes. An explicit **Save word** still writes the dictionary definition to the selected study deck. Search providers and sites receive ordinary navigation requests.
+
+Watch YouTube through Browser with its normal site controls. Automatic caption lookup is unavailable under the supported access model. To check a word you heard or read, enter it in **… → Look Up Word** for an on-device dictionary check. Library’s video reader supports local videos and direct HTTPS media paired with files you provide. [YouTube Terms of Service](https://www.youtube.com/t/terms)
+
 ## Read EPUB or Mokuro offline
 
-Open **Reader → EPUB & Mokuro → Open Files**. Select a DRM-free EPUB 2 or EPUB 3 file. The reader follows the book’s spine order and supports reflowable XHTML text, local stylesheets, static PNG/JPEG/WebP/GIF images and unencrypted WOFF/WOFF2 fonts. Use **Previous page** and **Next page** to move through the spine. Double-tap a link to another included chapter. Books with DRM or no supported chapters show a message. Interactive content, fixed-layout rendering, SVG, audio, video, publisher scripts and remote resources are outside this reader’s scope.
+Open **Library → EPUB & Mokuro → Open Files**. Select a DRM-free EPUB 2 or EPUB 3 file. The reader follows the book’s spine order and supports reflowable XHTML text, local stylesheets, static PNG/JPEG/WebP/GIF images and unencrypted WOFF/WOFF2 fonts. Use **Previous page** and **Next page** to move through the spine. Double-tap a link to another included chapter. Books with DRM or no supported chapters show a message. Interactive content, fixed-layout rendering, SVG, audio, video, publisher scripts and remote resources are outside this reader’s scope.
 
 For Mokuro, select the folder containing one **.mokuro** file and its companion images. With a separately stored **.mokuro** file, open it first, then choose the folder containing the images. Relative image paths are resolved inside the selected folder. The reader also checks a same-named subfolder. It keeps the original bitmap and positions selectable OCR text over it, including vertical Japanese. Lookup uses the supplied OCR text, so missing or misaligned OCR can affect taps. This feature reads OCR results produced elsewhere and uses rectangular text blocks. It does not include an OCR engine.
 
-Tap a word to use the current profile’s dictionaries. Save a definition to a deck to review it in **Learning**. Use the highlighter button in **Reader** to mark saved, learning and known words. It shares the browser’s review rules and draws over EPUB text or the Mokuro OCR text boxes that WebKit can align. Scroll, zoom, complex layout and missing OCR can affect what is highlighted. Browser Page Analysis and Reading List apply to web pages.
+Tap a word to use the current profile’s dictionaries. Save a definition to a deck to review it in **Learning**. Use the highlighter button in **Library** to mark saved, learning and known words. It shares the browser’s review rules and draws over EPUB text or the Mokuro OCR text boxes that WebKit can align. Scroll, zoom, complex layout and missing OCR can affect what is highlighted. Browser Page Analysis and Reading List apply to web pages.
 
-After relaunch, open **Reader → EPUB & Mokuro → Resume** to return to the saved chapter or manga page for the current profile’s most recent bookmarked publication. Browlingo saves the page position and Files bookmarks and reopens the originals on demand. It stores no publication copy and does not restore scroll position within a chapter. If Files revokes access, the file or folder is unavailable, or the provider cannot save a bookmark, open the originals again through Files to start at the first page.
+After relaunch, open **Library → EPUB & Mokuro → Resume** to return to the saved chapter or manga page for the current profile’s most recent bookmarked publication. Browlingo saves the page position and Files bookmarks and reopens the originals on demand. It stores no publication copy and does not restore scroll position within a chapter. If Files revokes access, the file or folder is unavailable, or the provider cannot save a bookmark, open the originals again through Files to start at the first page.
 
 The importer caps input and expanded publication data at 96 MiB each, images at 16 MiB and 32 million pixels, and Mokuro OCR JSON at 8 MiB and 600 pages. It rejects paths that escape the chosen folder, unsafe ZIP members and XML entity declarations. EPUB ZIP members are read in memory. WebKit runs Browlingo’s tap handler in its own script world and blocks publication navigation and resources outside the local reader.
 
@@ -27,15 +35,15 @@ The EPUB reader follows the [EPUB 3.3 publication format](https://www.w3.org/TR/
 
 ## Review saved words
 
-Open **Learning** to create or select a deck and see its due cards. Existing saved words appear in **General**. Choose **Review now**, recall the meaning, and tap **Show answer** to check it. Rate the recall **Again**, **Hard**, **Good**, or **Easy** to schedule the next review. New cards are due as soon as you save them. Review dates, deck selection and saved definitions persist on the device.
+Open **Learning** to create or select a deck and see its due cards. Existing saved words appear in **General**. Choose **Review now**, recall the meaning, and tap **Show answer** to check it. Rate the recall **Again**, **Hard**, **Good**, or **Easy** to schedule the next review. New cards are due as soon as you save them. Review dates, deck selection and saved definitions persist on the device. Open **Words** to browse the selected deck. Choose English A–Z, Japanese 五十音 or Chinese Pinyin with **Index language**. The choice is per profile and independent of web search and inflection settings. Tap or drag the right-side index to jump. VoiceOver can adjust the index between populated groups. Japanese uses the reading stored on each card or a kana headword, so two readings of the same word can appear in different groups. Indexing does not depend on a dictionary title. Chinese uses the stored reading when available and otherwise transliterates on device. Entries without a usable index key appear under **#**.
 
 ## Study profiles
 
-Create or switch profiles in **Profiles**. Each profile keeps its own dictionaries, search preferences, decks and review schedule. **Default** keeps your original dictionaries and Learning state after an update. A new profile has an empty **General** deck and lets you enable any dictionaries already imported on the device.
+Create or switch profiles in **Settings → Profiles**. Each profile keeps its own dictionaries, search preferences, decks and review schedule. **Default** keeps your original dictionaries and Learning state after an update. A new profile has an empty **General** deck and lets you enable any dictionaries already imported on the device.
 
-In **Dictionaries**, turn dictionaries on or off and use the arrows to set their lookup priority. A new import is enabled for the current profile and appears at the end of each profile’s list. Reimporting updates the shared dictionary and keeps each profile’s settings.
+In **Settings → Dictionaries**, turn dictionaries on or off and use the arrows to set their lookup priority. A new import is enabled for the current profile and appears at the end of each profile’s list. Reimporting updates the shared dictionary and keeps each profile’s settings.
 
-Choose Google, Naver or Baidu in **Profiles**. Google supports a results-language filter. Naver and Baidu use the provider’s defaults. The browser opens addresses directly and sends submitted keywords to the selected engine.
+Choose Google, Naver or Baidu in **Settings → Profiles**. Google supports a results-language filter. Naver and Baidu use the provider’s defaults. The browser opens addresses directly and sends submitted keywords to the selected engine.
 
 ## Page tools and Reading List
 
@@ -49,11 +57,11 @@ Analysis works on rendered main-document text, with limits of 12,000 nodes, 120,
 
 ## PDF and subtitle readers
 
-Open **Reader → PDF Reader** to choose a PDF in Files. Tap a word on a text page to look it up. **Page text** offers the same lookup through accessible word buttons. The page shows saved words from the active profile. For an image-only page, tap **Recognize this page** to run Apple Vision on-device, then tap a recognized word on the page or in **Page text**. The app leaves the PDF unchanged and cancels recognition when you change pages or leave the reader. Locked PDFs are unsupported. Files are limited to 96 MiB and 2,000 pages. OCR processes one page at a time and limits the raster to 2,400 pixels on its longest side and the result to 600 words. Poor scans, unusual layouts and some languages may yield partial results.
+Open **Library → PDF Reader** to choose a PDF in Files. Tap a word on a text page to look it up. **Page text** offers the same lookup through accessible word buttons. The page shows saved words from the active profile. For an image-only page, tap **Recognize this page** to run Apple Vision on-device, then tap a recognized word on the page or in **Page text**. The app leaves the PDF unchanged and cancels recognition when you change pages or leave the reader. Locked PDFs are unsupported. Files are limited to 96 MiB and 2,000 pages. OCR processes one page at a time and limits the raster to 2,400 pixels on its longest side and the result to 600 words. Poor scans, unusual layouts and some languages may yield partial results.
 
-Open **Reader → Video & Subtitles** to choose a video in Files or use **Open HTTPS Video** for a direct AVPlayer-compatible media or HLS URL. Import a UTF-8 SRT or WebVTT file you have permission to use. **Current subtitles** follow playback. Tap a transcript timestamp to seek or tap a word to pause and look it up. Subtitle layout and formatting are reduced to readable text. The reader accepts up to 2 MiB and 5,000 cues, and displays up to four overlapping cues at once. A UTF-8 TXT file is available as a standalone transcript. PDF files, OCR text and imported subtitle text are processed locally, including dictionary lookup and saving definitions to the selected Learning deck. The remote media host receives playback requests when you open its URL.
+Open **Library → Video & Subtitles** to choose a video in Files or use **Open HTTPS Video** for a direct AVPlayer-compatible media or HLS URL. Import a UTF-8 SRT or WebVTT file you have permission to use. **Current subtitles** follow playback. Tap a transcript timestamp to seek or tap a word to pause and look it up. Subtitle layout and formatting are reduced to readable text. The reader accepts up to 2 MiB and 5,000 cues, and displays up to four overlapping cues at once. A UTF-8 TXT file is available as a standalone transcript. PDF files, OCR text and imported subtitle text are processed locally, including dictionary lookup and saving definitions to the selected Learning deck. The remote media host receives playback requests when you open its URL.
 
-**YouTube Link** opens playback in the official app or website. Import your own SRT, WebVTT or TXT to read alongside it without playback synchronization. The reader supports files you supply. It does not extract captions from websites or video services, and embedded browser tracks and DRM-specific players are outside its scope.
+For a standalone transcript, import a UTF-8 SRT, WebVTT or TXT file in **Library → Video & Subtitles**. Standalone transcripts support word lookup without playback synchronization.
 
 ## Dictionary compatibility
 
@@ -67,9 +75,9 @@ Dictionary format references are the published [index schema](https://github.com
 
 ### Inflected forms and language packs
 
-Exact lookup works by default. To enable inflected lookup, open **Profiles → Language packs**, download Japanese or English, and select it under **Inflected lookup** in the current profile. Packs contain language rules. Import dictionaries separately for definitions. An installed pack works offline, including after relaunch. Updates are checked deliberately. If an update fails, the installed version stays available. Packs can be removed from the same screen.
+Exact lookup works by default. To enable inflected lookup, open **Settings → Profiles → Language packs**, download Japanese or English, and select it under **Inflected lookup** in the current profile. Packs contain language rules. Import dictionaries separately for definitions. An installed pack works offline, including after relaunch. Updates are checked deliberately. If an update fails, the installed version stays available. Packs can be removed from the same screen.
 
-The selected pack applies only to enabled dictionaries for that language. Browlingo uses the dictionary’s declared term language. For dictionaries without a declaration, use **Term language** on the Dictionaries tab to assign it in the current profile. Exact matches remain available across all enabled dictionaries. A proposed lemma requires a compatible term-bank class, or compatible definition tags when the rules field is empty.
+The selected pack applies only to enabled dictionaries for that language. Browlingo uses the dictionary’s declared term language. For dictionaries without a declaration, use **Term language** in Settings → Dictionaries to assign it in the current profile. Exact matches remain available across all enabled dictionaries. A proposed lemma requires a compatible term-bank class, or compatible definition tags when the rules field is empty.
 
 Japanese supports common verb and i-adjective forms, including 食べなかった → 食べる and 行った → 行く, plus some progressive, passive and causative chains. English supports common verbs and plurals, including went → go, running → run and children → child. Ambiguous forms can match more than one entry. Japanese tap recovery is limited to a bounded span within one text node. Entries without usable class metadata still support exact lookup.
 
@@ -85,7 +93,7 @@ In Xcode, choose **Product → Test**. To reproduce CI on macOS with Xcode 26.5 
 bash Scripts/ci-ios.sh
 ```
 
-The GitHub Actions workflow builds Release, checks that the app bundle excludes packs and fixtures, and runs unit and UI tests on an iPhone 17 with iOS 26.5. The simulator tests use local fixtures for pack delivery, Japanese and English lookups, and media imports. Debug-only buttons use the same import paths as the Files pickers. The `browlingo-ios` artifact includes logs, the `.xcresult` and named PNGs under `run.*/screenshots/`. Reader scenes cover EPUB and vertical Mokuro lookup and highlights, PDF text selection, on-device OCR, synchronized subtitles and the separate YouTube transcript. The EPUB UI test resumes its chapter after relaunch.
+The GitHub Actions workflow builds Release, checks that the app bundle excludes packs and fixtures, and runs unit and UI tests on an iPhone 17 with iOS 26.5. The simulator tests use local fixtures for pack delivery, Japanese and English lookups, and media imports. Debug-only buttons use the same import paths as the Files pickers. The `browlingo-ios` artifact includes logs, the `.xcresult` and named PNGs under `run.*/screenshots/`. Reader scenes cover EPUB and vertical Mokuro lookup and highlights, PDF text selection, on-device OCR, synchronized subtitles and a standalone transcript. The EPUB UI test resumes its chapter after relaunch.
 
 Run the reading and page analysis tests with Node:
 
