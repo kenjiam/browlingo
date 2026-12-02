@@ -7,11 +7,11 @@ struct LanguagePacksView: View {
     var body: some View {
         List {
             Section {
-                ForEach(library.inflectionChoices) { language in
+                ForEach(library.sharedPackLanguages.sorted { $0.rawValue < $1.rawValue }) { language in
                     row(language)
                 }
             } footer: {
-                Text("Packs supply inflection rules. Import dictionaries separately for definitions. Installed packs work offline.")
+                Text("Installed packs supply offline inflection rules and are shared on this device. Choose a pack for each profile in Settings.")
             }
         }
         .navigationTitle("Language packs")

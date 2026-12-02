@@ -39,7 +39,7 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     func testReaderOpensEPUBInSpineOrderAndSavesWordToReview() {
         let app = startApp()
-        openSettings("Dictionaries", in: app)
+        openSettings(.installedDictionaries, in: app)
         app.buttons["Import test dictionary"].tap()
         XCTAssertTrue(app.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 10))
 
@@ -99,7 +99,7 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     func testReaderOpensMokuroAndLooksUpVerticalOCRText() {
         let app = startApp(language: "ja", servePacks: false)
-        openSettings("Dictionaries", in: app)
+        openSettings(.installedDictionaries, in: app)
         app.buttons["Import test dictionary"].tap()
         XCTAssertTrue(app.staticTexts["Browlingo Japanese Fixture"].waitForExistence(timeout: 10))
 
@@ -131,9 +131,10 @@ final class BrowlingoUITests: XCTestCase {
     func testReadingModeLooksUpJapaneseInflectionFromStemAndSuffix() {
         let app = startApp(language: "ja")
         installPack(in: app, code: "ja", language: "Japanese")
-        openSettings("Dictionaries", in: app)
+        openSettings(.installedDictionaries, in: app)
         app.buttons["Import test dictionary"].tap()
         XCTAssertTrue(app.staticTexts["Browlingo Japanese Fixture"].waitForExistence(timeout: 5))
+        openSettings(.assignments, in: app)
         chooseProfileOption(in: app, picker: "dictionary.language.Browlingo Japanese Fixture", option: "Japanese")
         XCTAssertTrue(profilePicker(in: app, id: "dictionary.language.Browlingo Japanese Fixture", value: "Japanese")
             .waitForExistence(timeout: 5))
@@ -169,7 +170,7 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     func testEnglishPackIsDeliberateAndWorksAfterOfflineRelaunch() {
         let app = startApp(language: "en")
-        openSettings("Dictionaries", in: app)
+        openSettings(.installedDictionaries, in: app)
         app.buttons["Import test dictionary"].tap()
         XCTAssertTrue(app.staticTexts["Browlingo English Fixture"].waitForExistence(timeout: 5))
         app.tabBars.buttons["Browser"].tap()
@@ -202,10 +203,7 @@ final class BrowlingoUITests: XCTestCase {
 
     @MainActor
     private func installPack(in app: XCUIApplication, code: String, language: String, capture: Bool = false) {
-        openSettings("Profiles", in: app)
-        let link = app.buttons["profile.language-packs"]
-        XCTAssertTrue(link.waitForExistence(timeout: 5))
-        link.tap()
+        openSettings(.languagePacks, in: app)
         let status = app.staticTexts["pack.status.\(code)"]
         XCTAssertTrue(status.waitForExistence(timeout: 5))
         XCTAssertEqual(status.label, "Not installed")
@@ -214,7 +212,7 @@ final class BrowlingoUITests: XCTestCase {
                                                              "pack.status.\(code)", "Available offline")).firstMatch
         XCTAssertTrue(installed.waitForExistence(timeout: 10))
         if capture { attach("language-pack-management") }
-        app.navigationBars["Language packs"].buttons["Profiles"].tap()
+        showSettingsHome(in: app)
         chooseProfileOption(in: app, picker: "profile.inflection-language", option: language)
         XCTAssertTrue(profilePicker(in: app, id: "profile.inflection-language", value: language).waitForExistence(timeout: 5))
     }
@@ -222,7 +220,7 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     func testReadingLookupSaveAndPersistence() {
         let app = startApp()
-        openSettings("Dictionaries", in: app)
+        openSettings(.installedDictionaries, in: app)
         app.buttons["Import test dictionary"].tap()
         XCTAssertTrue(app.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 10))
         attach("dictionaries-after-import")
@@ -327,7 +325,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(learningText(in: persisted, id: "learning.selected-deck", label: "English").waitForExistence(timeout: 5))
         XCTAssertTrue(learningText(in: persisted, id: "learning.due", label: "0 due").waitForExistence(timeout: 5))
         XCTAssertTrue(persisted.staticTexts["review.next-date"].exists)
-        openSettings("Dictionaries", in: persisted)
+        openSettings(.installedDictionaries, in: persisted)
         XCTAssertTrue(persisted.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 5))
     }
 
@@ -346,7 +344,7 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     func testPageAnalysisPrivateHighlightsAndReadingList() {
         let app = startApp()
-        openSettings("Dictionaries", in: app)
+        openSettings(.installedDictionaries, in: app)
         app.buttons["Import test dictionary"].tap()
         XCTAssertTrue(app.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 10))
         app.tabBars.buttons["Browser"].tap()
@@ -428,25 +426,23 @@ final class BrowlingoUITests: XCTestCase {
 
     @MainActor
     func testProfilesPersistSearchSettingsAndDictionaryUse() {
-        let app = startApp()
-        openSettings("Dictionaries", in: app)
+        let app = startApp(language: "ja")
+        openSettings(.installedDictionaries, in: app)
         app.buttons["Import test dictionary"].tap()
-        let title = "Browlingo Test Dictionary"
+        let title = "Browlingo Japanese Fixture"
+        let toggleID = "dictionary.use.\(title)"
+        let languageID = "dictionary.language.\(title)"
         XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 5))
-        let dictionary = app.switches["dictionary.use.\(title)"]
+        XCTAssertFalse(app.switches[toggleID].exists)
+        openSettings(.assignments, in: app)
+        let dictionary = app.switches[toggleID]
         XCTAssertTrue(dictionary.waitForExistence(timeout: 5))
         XCTAssertEqual(dictionary.value as? String, "1")
 
-        openSettings("Profiles", in: app)
+        showSettingsHome(in: app)
         XCTAssertTrue(profilePicker(in: app, id: "profile.active", value: "Default").waitForExistence(timeout: 5))
-        app.buttons["profile.new"].tap()
-        let form = app.alerts["New profile"]
-        let name = form.textFields["Profile name"]
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
-        name.tap()
-        name.typeText("Island Study")
-        form.buttons["Create"].tap()
-        XCTAssertTrue(profilePicker(in: app, id: "profile.active", value: "Island Study").waitForExistence(timeout: 5))
+        createProfile("Island Study", in: app)
+        installPack(in: app, code: "ja", language: "Japanese")
         chooseProfileOption(in: app, picker: "profile.results-language", option: "English")
         XCTAssertTrue(profilePicker(in: app, id: "profile.results-language", value: "English").waitForExistence(timeout: 5))
         chooseProfileOption(in: app, picker: "profile.search-engine", option: "Naver")
@@ -454,31 +450,75 @@ final class BrowlingoUITests: XCTestCase {
         assertProviderDefaultLanguage(in: app)
         chooseProfileOption(in: app, picker: "profile.search-engine", option: "Google")
         XCTAssertTrue(profilePicker(in: app, id: "profile.results-language", value: "English").waitForExistence(timeout: 5))
+        chooseProfileOption(in: app, picker: "profile.word-index", option: "Japanese 五十音")
+        XCTAssertTrue(profilePicker(in: app, id: "profile.word-index", value: "Japanese 五十音").waitForExistence(timeout: 5))
         attach("profiles-search-settings")
 
-        openSettings("Dictionaries", in: app)
+        openSettings(.installedDictionaries, in: app)
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.switches[toggleID].exists)
+        openSettings(.assignments, in: app)
         XCTAssertTrue(dictionary.waitForExistence(timeout: 5))
         XCTAssertEqual(dictionary.value as? String, "0")
-        attach("profile-dictionary-settings")
+        XCTAssertTrue(profilePicker(in: app, id: languageID, value: "Unspecified").exists)
+        chooseProfileOption(in: app, picker: languageID, option: "Japanese")
+        XCTAssertTrue(profilePicker(in: app, id: languageID, value: "Japanese").waitForExistence(timeout: 5))
         dictionary.tap()
         let enabledDictionary = app.switches.matching(NSPredicate(
-            format: "identifier == %@ AND value == %@", "dictionary.use.\(title)", "1"
+            format: "identifier == %@ AND value == %@", toggleID, "1"
         )).firstMatch
         XCTAssertTrue(enabledDictionary.waitForExistence(timeout: 5))
+        attach("profile-dictionary-settings")
+
+        openSettings(.management, in: app)
+        let rename = app.buttons["Rename Island Study"]
+        XCTAssertTrue(rename.waitForExistence(timeout: 5))
+        rename.tap()
+        let form = app.alerts["Rename profile"]
+        let name = form.textFields["Profile name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertEqual(name.value as? String, "Island Study")
+        name.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        name.typeText(" JP")
+        form.buttons["Save"].tap()
+        let renamed = app.buttons["Rename Island Study JP"]
+        XCTAssertTrue(renamed.waitForExistence(timeout: 5))
+        attach("settings-profile-management")
+        showSettingsHome(in: app)
+        XCTAssertTrue(profilePicker(in: app, id: "profile.active", value: "Island Study JP").waitForExistence(timeout: 5))
+
+        app.tabBars.buttons["Learning"].tap()
+        let words = app.buttons["learning.words"]
+        XCTAssertTrue(words.waitForExistence(timeout: 5))
+        words.tap()
+        let indexLanguage = app.buttons["learning.index-language"]
+        XCTAssertTrue(indexLanguage.waitForExistence(timeout: 5))
+        XCTAssertEqual(indexLanguage.value as? String, "Japanese 五十音")
 
         app.terminate()
-        let relaunched = startApp()
-        openSettings("Profiles", in: relaunched)
-        XCTAssertTrue(profilePicker(in: relaunched, id: "profile.active", value: "Island Study").waitForExistence(timeout: 5))
+        let relaunched = startApp(language: "ja", servePacks: false)
+        showSettingsHome(in: relaunched)
+        XCTAssertTrue(profilePicker(in: relaunched, id: "profile.active", value: "Island Study JP").waitForExistence(timeout: 5))
         XCTAssertTrue(profilePicker(in: relaunched, id: "profile.results-language", value: "English").exists)
+        XCTAssertTrue(profilePicker(in: relaunched, id: "profile.inflection-language", value: "Japanese").exists)
+        XCTAssertTrue(profilePicker(in: relaunched, id: "profile.word-index", value: "Japanese 五十音").exists)
+
         chooseProfileOption(in: relaunched, picker: "profile.active", option: "Default")
         XCTAssertTrue(profilePicker(in: relaunched, id: "profile.results-language", value: "Automatic").waitForExistence(timeout: 5))
-        chooseProfileOption(in: relaunched, picker: "profile.active", option: "Island Study")
+        XCTAssertTrue(profilePicker(in: relaunched, id: "profile.inflection-language", value: "Exact matches only").exists)
+        XCTAssertTrue(profilePicker(in: relaunched, id: "profile.word-index", value: "English A–Z").exists)
+        openSettings(.assignments, in: relaunched)
+        XCTAssertTrue(profilePicker(in: relaunched, id: languageID, value: "Unspecified").waitForExistence(timeout: 5))
+        XCTAssertEqual(relaunched.switches[toggleID].value as? String, "1")
+
+        showSettingsHome(in: relaunched)
+        chooseProfileOption(in: relaunched, picker: "profile.active", option: "Island Study JP")
         XCTAssertTrue(profilePicker(in: relaunched, id: "profile.results-language", value: "English").waitForExistence(timeout: 5))
-        openSettings("Dictionaries", in: relaunched)
-        let restored = relaunched.switches["dictionary.use.\(title)"]
+        openSettings(.assignments, in: relaunched)
+        let restored = relaunched.switches[toggleID]
         XCTAssertTrue(restored.waitForExistence(timeout: 5))
         XCTAssertEqual(restored.value as? String, "1")
+        XCTAssertTrue(profilePicker(in: relaunched, id: languageID, value: "Japanese").exists)
     }
 
     @MainActor
@@ -650,9 +690,13 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(reopened.buttons["readers.pdf"].exists)
         XCTAssertTrue(reopened.buttons["readers.subtitles"].exists)
         attach("library-home")
-        reopened.tabBars.buttons["Settings"].tap()
-        XCTAssertTrue(reopened.buttons["settings.profiles"].waitForExistence(timeout: 5))
-        XCTAssertTrue(reopened.buttons["settings.dictionaries"].exists)
+        showSettingsHome(in: reopened)
+        let current = profilePicker(in: reopened, id: "profile.active", value: "Default")
+        let assignments = reopened.buttons["profile.dictionaries"]
+        XCTAssertTrue(current.waitForExistence(timeout: 5))
+        XCTAssertTrue(current.isHittable)
+        XCTAssertTrue(assignments.isHittable)
+        XCTAssertLessThan(current.frame.minY, assignments.frame.minY)
         attach("settings-home")
     }
 
@@ -776,23 +820,18 @@ final class BrowlingoUITests: XCTestCase {
 
     @MainActor
     private func prepareIndexProfile(_ name: String, provider: String, in app: XCUIApplication) {
-        openSettings("Profiles", in: app)
-        app.buttons["profile.new"].tap()
-        let form = app.alerts["New profile"]
-        let profileName = form.textFields["Profile name"]
-        XCTAssertTrue(profileName.waitForExistence(timeout: 5))
-        profileName.tap()
-        profileName.typeText(name)
-        form.buttons["Create"].tap()
-        XCTAssertTrue(profilePicker(in: app, id: "profile.active", value: name).waitForExistence(timeout: 5))
+        createProfile(name, in: app)
         chooseProfileOption(in: app, picker: "profile.search-engine", option: provider)
         XCTAssertTrue(profilePicker(in: app, id: "profile.search-engine", value: provider).waitForExistence(timeout: 5))
         assertProviderDefaultLanguage(in: app)
         XCTAssertTrue(profilePicker(in: app, id: "profile.inflection-language", value: "Exact matches only").exists)
 
-        openSettings("Dictionaries", in: app)
+        openSettings(.installedDictionaries, in: app)
+        let installed = app.staticTexts["Browlingo Index Fixture"]
+        if !installed.exists { app.buttons["Import test dictionary"].tap() }
+        XCTAssertTrue(installed.waitForExistence(timeout: 10))
+        openSettings(.assignments, in: app)
         let dictionary = app.switches["dictionary.use.Browlingo Index Fixture"]
-        if !dictionary.exists { app.buttons["Import test dictionary"].tap() }
         XCTAssertTrue(dictionary.waitForExistence(timeout: 10))
         if dictionary.value as? String != "1" { dictionary.tap() }
         let enabled = app.switches.matching(NSPredicate(
@@ -849,16 +888,73 @@ final class BrowlingoUITests: XCTestCase {
         address.typeText("https://browlingo-fixture.invalid/\(name)\n")
     }
 
-    @MainActor
-    private func openSettings(_ destination: String, in app: XCUIApplication) {
-        app.tabBars.buttons["Settings"].tap()
-        if app.navigationBars[destination].exists { return }
-        let target = app.buttons["settings.\(destination.lowercased())"]
-        if !target.exists, app.navigationBars.buttons["Settings"].exists {
-            app.navigationBars.buttons["Settings"].tap()
+    private enum SettingsDestination: String {
+        case installedDictionaries = "Installed Dictionaries"
+        case assignments = "Dictionary Assignments"
+        case management = "Manage Profiles"
+        case languagePacks = "Language packs"
+
+        var identifier: String {
+            switch self {
+            case .installedDictionaries: "settings.dictionaries"
+            case .assignments: "profile.dictionaries"
+            case .management: "settings.profiles"
+            case .languagePacks: "profile.language-packs"
+            }
         }
-        XCTAssertTrue(target.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func showSettingsHome(in app: XCUIApplication) {
+        let tab = app.tabBars.buttons["Settings"]
+        if !tab.isSelected { tab.tap() }
+        let home = app.navigationBars["Settings"]
+        if !home.exists {
+            let back = app.navigationBars.buttons["Settings"]
+            XCTAssertTrue(back.waitForExistence(timeout: 5))
+            back.tap()
+        }
+        XCTAssertTrue(home.waitForExistence(timeout: 5))
+        let profile = app.buttons["profile.active"]
+        revealSettingsRow(profile, scrollingDown: false, in: app)
+    }
+
+    @MainActor
+    private func openSettings(_ destination: SettingsDestination, in app: XCUIApplication) {
+        let tab = app.tabBars.buttons["Settings"]
+        if !tab.isSelected { tab.tap() }
+        let screen = app.navigationBars[destination.rawValue]
+        if screen.exists { return }
+        showSettingsHome(in: app)
+        let target = app.buttons[destination.identifier]
+        revealSettingsRow(target, scrollingDown: true, in: app)
         target.tap()
+        XCTAssertTrue(screen.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func revealSettingsRow(_ row: XCUIElement, scrollingDown: Bool, in app: XCUIApplication) {
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: scrollingDown ? 0.76 : 0.33))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: scrollingDown ? 0.33 : 0.76))
+        for _ in 0..<3 where !row.isHittable {
+            from.press(forDuration: 0.05, thenDragTo: to)
+        }
+        XCTAssertTrue(row.isHittable)
+    }
+
+    @MainActor
+    private func createProfile(_ name: String, in app: XCUIApplication) {
+        openSettings(.management, in: app)
+        app.buttons["profile.new"].tap()
+        let form = app.alerts["New profile"]
+        let field = form.textFields["Profile name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(name)
+        form.buttons["Create"].tap()
+        XCTAssertTrue(app.buttons["Rename \(name)"].waitForExistence(timeout: 5))
+        showSettingsHome(in: app)
+        XCTAssertTrue(profilePicker(in: app, id: "profile.active", value: name).waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -901,7 +997,7 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     private func startMediaReader(_ identifier: String) -> XCUIApplication {
         let app = startApp()
-        openSettings("Dictionaries", in: app)
+        openSettings(.installedDictionaries, in: app)
         app.buttons["Import test dictionary"].tap()
         XCTAssertTrue(app.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 10))
         openReader(identifier, in: app)
@@ -936,6 +1032,9 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     private func chooseProfileOption(in app: XCUIApplication, picker: String, option: String) {
         let button = app.buttons.matching(NSPredicate(format: "identifier == %@ AND enabled == true", picker)).firstMatch
+        if app.navigationBars["Settings"].exists {
+            revealSettingsRow(app.buttons[picker], scrollingDown: picker != "profile.active", in: app)
+        }
         XCTAssertTrue(button.waitForExistence(timeout: 5))
         button.tap()
         let item = app.buttons[option].firstMatch

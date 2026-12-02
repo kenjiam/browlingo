@@ -1,120 +1,278 @@
 import SwiftUI
 
 @MainActor
-struct ProfilesView: View {
+struct SettingsView<InstalledDictionaries: View>: View {
     let library: LibraryModel
-    @State private var showingNewProfile = false
-    @State private var newProfileName = ""
+    let dictionaries: InstalledDictionaries
 
     var body: some View {
         List {
             if let active = library.activeProfile {
-                Section("Study profile") {
-                    Picker("Active profile", selection: Binding(
-                        get: { active.id },
-                        set: { id in Task { await library.selectProfile(id) } }
-                    )) {
-                        ForEach(library.profiles) { profile in
-                            Text(verbatim: profile.name).tag(profile.id)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .accessibilityValue(Text(verbatim: active.name))
-                    .accessibilityIdentifier("profile.active")
+                activeProfileSection(active)
+                dictionarySection(active)
+                ProfileSearchSettings(active: active, library: library)
+                Section("Learning") {
+                    ProfileWordIndexPicker(profileID: active.id)
+                        .id(active.id)
                 }
                 Section {
-                    Picker("Inflected lookup", selection: Binding(
-                        get: { active.inflectionLanguage },
-                        set: { language in Task { await library.setInflectionLanguage(language) } }
-                    )) {
-                        Text("Exact matches only").tag(nil as InflectionLanguage?)
-                        ForEach(library.inflectionChoices) { language in
-                            if library.installedPacks[language] != nil || active.inflectionLanguage == language {
-                                Text(library.installedPacks[language] == nil ? "\(language.title) (pack missing)" : language.title)
-                                    .tag(Optional(language))
-                            }
-                        }
+                    NavigationLink {
+                        ManageProfilesView(library: library)
+                    } label: {
+                        Label("Manage Profiles", systemImage: "person.crop.circle")
                     }
-                    .pickerStyle(.menu)
-                    .accessibilityValue(Text(verbatim: active.inflectionLanguage?.title ?? "Exact matches only"))
-                    .accessibilityIdentifier("profile.inflection-language")
-                    NavigationLink("Language packs") { LanguagePacksView(library: library) }
-                        .accessibilityIdentifier("profile.language-packs")
-                } header: {
-                    Text("Dictionary lookup")
-                } footer: {
-                    Text("Use one installed pack for inflected forms in this profile. Exact lookup works with all enabled dictionaries.")
+                    .accessibilityIdentifier("settings.profiles")
                 }
-                Section {
-                    Picker("Search engine", selection: Binding(
-                        get: { active.search.engine },
-                        set: { engine in
-                            Task { await library.setSearch(SearchSettings(engine: engine, language: active.search.language)) }
-                        }
-                    )) {
-                        ForEach(SearchEngine.allCases) { engine in
-                            Text(engine.title).tag(engine)
-                        }
+                Section("Shared on this device") {
+                    NavigationLink {
+                        dictionaries
+                    } label: {
+                        Label("Installed Dictionaries", systemImage: "books.vertical")
                     }
-                    .pickerStyle(.menu)
-                    .accessibilityValue(Text(verbatim: active.search.engine.title))
-                    .accessibilityIdentifier("profile.search-engine")
-
-                    if active.search.engine == .google {
-                        Picker("Results language", selection: Binding(
-                            get: { active.search.language },
-                            set: { language in
-                                Task { await library.setSearch(SearchSettings(engine: active.search.engine, language: language)) }
-                            }
-                        )) {
-                            ForEach(SearchLanguage.allCases) { language in
-                                Text(language.title).tag(language)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .accessibilityValue(Text(verbatim: active.search.language.title))
-                        .accessibilityIdentifier("profile.results-language")
-                    } else {
-                        LabeledContent("Results language", value: "Provider default")
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("Results language")
-                            .accessibilityValue("Provider default")
-                            .accessibilityIdentifier("profile.provider-language")
+                    .accessibilityIdentifier("settings.dictionaries")
+                    NavigationLink {
+                        LanguagePacksView(library: library)
+                    } label: {
+                        Label("Language packs", systemImage: "shippingbox")
                     }
-                } header: {
-                    Text("Web search")
-                } footer: {
-                    Text("Submitting keywords in Browser sends them to the selected search engine.")
+                    .accessibilityIdentifier("profile.language-packs")
                 }
             } else {
                 ProgressView("Loading profiles…")
             }
         }
         .disabled(library.profileControlsDisabled)
-        .navigationTitle("Profiles")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("New profile", systemImage: "plus") {
-                    newProfileName = ""
-                    showingNewProfile = true
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func activeProfileSection(_ active: StudyProfile) -> some View {
+        Section {
+            Picker("Profile", selection: Binding(
+                get: { active.id },
+                set: { id in Task { await library.selectProfile(id) } }
+            )) {
+                ForEach(library.profiles) { profile in
+                    Text(verbatim: profile.name).tag(profile.id)
                 }
-                .accessibilityIdentifier("profile.new")
-                .disabled(library.activeProfile == nil || library.profileControlsDisabled)
             }
+            .pickerStyle(.menu)
+            .accessibilityValue(Text(verbatim: active.name))
+            .accessibilityIdentifier("profile.active")
         }
-        .alert("New profile", isPresented: $showingNewProfile) {
-            TextField("Profile name", text: $newProfileName)
-            Button("Cancel", role: .cancel) {}
-            Button("Create") {
-                let name = newProfileName
-                Task { await library.createProfile(name) }
+    }
+
+    private func dictionarySection(_ active: StudyProfile) -> some View {
+        Section("Dictionary lookup") {
+            NavigationLink {
+                ProfileDictionarySettings(library: library)
+            } label: {
+                Text("Dictionary assignments")
             }
+            .accessibilityIdentifier("profile.dictionaries")
+
+            Picker("Inflected lookup", selection: Binding(
+                get: { active.inflectionLanguage },
+                set: { language in Task { await library.setInflectionLanguage(language) } }
+            )) {
+                Text("Exact matches only").tag(nil as InflectionLanguage?)
+                ForEach(library.inflectionChoices) { language in
+                    if library.installedPacks[language] != nil || active.inflectionLanguage == language {
+                        if library.installedPacks[language] == nil {
+                            Text("\(language.title) (pack missing)").tag(Optional(language))
+                        } else {
+                            Text(verbatim: language.title).tag(Optional(language))
+                        }
+                    }
+                }
+            }
+            .pickerStyle(.menu)
+            .accessibilityValue(inflectionValue(active.inflectionLanguage))
+            .accessibilityIdentifier("profile.inflection-language")
+        }
+    }
+
+    private func inflectionValue(_ language: InflectionLanguage?) -> Text {
+        guard let language else { return Text("Exact matches only") }
+        return library.installedPacks[language] != nil
+            ? Text(verbatim: language.title)
+            : Text("\(language.title) (pack missing)")
+    }
+}
+
+@MainActor
+private struct ProfileSearchSettings: View {
+    let active: StudyProfile
+    let library: LibraryModel
+
+    var body: some View {
+        Section {
+            Picker("Search engine", selection: Binding(
+                get: { active.search.engine },
+                set: { engine in
+                    Task { await library.setSearch(SearchSettings(engine: engine, language: active.search.language)) }
+                }
+            )) {
+                ForEach(SearchEngine.allCases) { engine in
+                    Text(engine.title).tag(engine)
+                }
+            }
+            .pickerStyle(.menu)
+            .accessibilityValue(Text(verbatim: active.search.engine.title))
+            .accessibilityIdentifier("profile.search-engine")
+
+            if active.search.engine == .google {
+                Picker("Results language", selection: Binding(
+                    get: { active.search.language },
+                    set: { language in
+                        Task { await library.setSearch(SearchSettings(engine: active.search.engine, language: language)) }
+                    }
+                )) {
+                    ForEach(SearchLanguage.allCases) { language in
+                        Text(language.title).tag(language)
+                    }
+                }
+                .pickerStyle(.menu)
+                .accessibilityValue(Text(verbatim: active.search.language.title))
+                .accessibilityIdentifier("profile.results-language")
+            } else {
+                LabeledContent("Results language", value: "Provider default")
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Results language")
+                    .accessibilityValue("Provider default")
+                    .accessibilityIdentifier("profile.provider-language")
+            }
+        } header: {
+            Text("Web search")
+        } footer: {
+            Text("Submitting keywords in Browser sends them to the selected search engine.")
         }
     }
 }
 
 @MainActor
-struct ProfileDictionaryRow: View {
+private struct ProfileWordIndexPicker: View {
+    @AppStorage private var language: StudyIndexLanguage
+
+    init(profileID: String) {
+        _language = AppStorage(wrappedValue: StudyIndexLanguage.english, StudyIndexLanguage.settingsKey(for: profileID))
+    }
+
+    var body: some View {
+        Picker("Word index", selection: $language) {
+            ForEach(StudyIndexLanguage.allCases) { choice in
+                Text(verbatim: choice.title).tag(choice)
+            }
+        }
+        .pickerStyle(.menu)
+        .accessibilityValue(Text(verbatim: language.title))
+        .accessibilityIdentifier("profile.word-index")
+    }
+}
+
+@MainActor
+private struct ProfileDictionarySettings: View {
+    let library: LibraryModel
+
+    var body: some View {
+        List {
+            if let profile = library.activeProfile {
+                Section {
+                    if library.dictionaries.isEmpty {
+                        Text("Import a dictionary in Installed Dictionaries to enable it here.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(library.dictionaries) { preference in
+                            ProfileDictionaryRow(preference: preference, library: library)
+                        }
+                    }
+                } header: {
+                    Text("Dictionaries for \(profile.name)")
+                } footer: {
+                    if !library.dictionaries.isEmpty {
+                        Text("Enabled dictionaries are searched from highest to lowest priority.")
+                    }
+                }
+            }
+        }
+        .navigationTitle("Dictionary Assignments")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+@MainActor
+private struct ManageProfilesView: View {
+    let library: LibraryModel
+    @State private var showingNameForm = false
+    @State private var name = ""
+    @State private var renaming: StudyProfile?
+
+    var body: some View {
+        List(library.profiles) { profile in
+            Button {
+                renaming = profile
+                name = profile.name
+                showingNameForm = true
+            } label: {
+                HStack {
+                    Text(verbatim: profile.name)
+                    Spacer()
+                    if profile.id == library.activeProfile?.id {
+                        Text("Current")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    Image(systemName: "pencil")
+                        .accessibilityHidden(true)
+                }
+            }
+            .accessibilityLabel("Rename \(profile.name)")
+            .accessibilityAddTraits(profile.id == library.activeProfile?.id ? .isSelected : [])
+        }
+        .disabled(library.profileControlsDisabled)
+        .navigationTitle("Manage Profiles")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("New profile", systemImage: "plus") {
+                    renaming = nil
+                    name = ""
+                    showingNameForm = true
+                }
+                .accessibilityIdentifier("profile.new")
+                .disabled(library.activeProfile == nil || library.profileControlsDisabled)
+            }
+        }
+        .alert(renaming == nil ? "New profile" : "Rename profile", isPresented: $showingNameForm) {
+            TextField("Profile name", text: $name)
+            Button("Cancel", role: .cancel) {}
+            Button(renaming == nil ? "Create" : "Save") {
+                let submittedName = name
+                if let renaming {
+                    Task { await library.renameProfile(renaming.id, to: submittedName) }
+                } else {
+                    Task { await library.createProfile(submittedName) }
+                }
+            }
+        }
+    }
+}
+
+struct DictionaryInfoLabel: View {
+    let dictionary: DictionaryInfo
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: dictionary.title).font(.headline)
+            Text("\(dictionary.count) entries · \(dictionary.revision)")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+@MainActor
+private struct ProfileDictionaryRow: View {
     let preference: ProfileDictionary
     let library: LibraryModel
 
@@ -122,12 +280,7 @@ struct ProfileDictionaryRow: View {
         let dictionary = preference.dictionary
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: dictionary.title).font(.headline)
-                    Text("\(dictionary.count) entries · \(dictionary.revision)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
+                DictionaryInfoLabel(dictionary: dictionary)
                 Spacer()
                 Toggle("Use \(dictionary.title)", isOn: Binding(
                     get: { preference.enabled },

@@ -76,6 +76,10 @@ final class LibraryModel {
         await changeProfile { try await catalog.createProfile(name) }
     }
 
+    func renameProfile(_ id: String, to name: String) async {
+        await changeProfile { try await catalog.renameProfile(id, to: name) }
+    }
+
     func selectProfile(_ id: String) async {
         guard id != activeProfile?.id else { return }
         await changeProfile { try await catalog.selectProfile(id) }
@@ -91,8 +95,12 @@ final class LibraryModel {
         installedPacks = await packStore.installed()
     }
 
+    var sharedPackLanguages: Set<InflectionLanguage> {
+        Set(InflectionLanguage.initialChoices + catalogLanguages + Array(installedPacks.keys))
+    }
+
     var inflectionChoices: [InflectionLanguage] {
-        var choices = Set(InflectionLanguage.initialChoices + catalogLanguages + Array(installedPacks.keys))
+        var choices = sharedPackLanguages
         if let active = activeProfile?.inflectionLanguage { choices.insert(active) }
         return choices.sorted { $0.rawValue < $1.rawValue }
     }
@@ -394,21 +402,7 @@ private struct RootView: View {
             }
             Tab("Settings", systemImage: "gearshape", value: .settings) {
                 NavigationStack {
-                    List {
-                        NavigationLink {
-                            dictionarySettings
-                        } label: {
-                            Label("Dictionaries", systemImage: "books.vertical")
-                        }
-                        .accessibilityIdentifier("settings.dictionaries")
-                        NavigationLink {
-                            ProfilesView(library: library)
-                        } label: {
-                            Label("Profiles", systemImage: "person.crop.circle")
-                        }
-                        .accessibilityIdentifier("settings.profiles")
-                    }
-                    .navigationTitle("Settings")
+                    SettingsView(library: library, dictionaries: installedDictionarySettings)
                 }
             }
         }
@@ -444,18 +438,18 @@ private struct RootView: View {
             Text(library.error ?? "")
         }
     }
-    private var dictionarySettings: some View {
+    private var installedDictionarySettings: some View {
         List {
             if library.importing { ProgressView("Importing dictionary…") }
-            if let profile = library.activeProfile, !library.dictionaries.isEmpty {
+            if !library.dictionaries.isEmpty {
                 SwiftUI.Section {
-                    ForEach(library.dictionaries) { preference in
-                        ProfileDictionaryRow(preference: preference, library: library)
+                    // Every installed dictionary already has an assignment row for every profile.
+                    // Device inventory uses import order, independently of that profile's lookup order.
+                    ForEach(library.dictionaries.map(\.dictionary).sorted { $0.id < $1.id }) { dictionary in
+                        DictionaryInfoLabel(dictionary: dictionary)
                     }
-                } header: {
-                    Text("Dictionaries for \(profile.name)")
                 } footer: {
-                    Text("Enabled dictionaries are searched from highest to lowest priority.")
+                    Text("Dictionary files are shared on this device. A new import is enabled for the current profile.")
                 }
             }
             #if DEBUG
@@ -480,7 +474,7 @@ private struct RootView: View {
                                        description: Text("Import a Yomitan format 3 dictionary ZIP."))
             }
         }
-        .navigationTitle("Dictionaries")
+        .navigationTitle("Installed Dictionaries")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("Import ZIP", systemImage: "square.and.arrow.down") { showingImporter = true }

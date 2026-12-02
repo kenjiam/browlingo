@@ -485,9 +485,7 @@ extension LocalLibrary {
     }
 
     func createProfile(_ name: String) throws {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name.count <= 60, name.utf8.count <= 512,
-              !name.containsControlCode else { throw ProfileError.invalidName }
+        let name = try Self.profileName(name)
         let id = UUID().uuidString
         let db = try connection()
         try db.transaction {
@@ -507,6 +505,27 @@ extension LocalLibrary {
             try addExistingDictionaries(to: id, in: db)
             try Self.selectProfile(id, in: db)
         }
+    }
+
+    func renameProfile(_ id: String, to name: String) throws {
+        let name = try Self.profileName(name)
+        try connection().evaluate("UPDATE study_profiles SET name = ?1, name_key = ?2 WHERE id = ?3 RETURNING id") { statement in
+            try Database.bind(name, to: 1, in: statement)
+            try Database.bind(Self.key(name), to: 2, in: statement)
+            try Database.bind(id, to: 3, in: statement)
+            let result = sqlite3_step(statement)
+            if result == SQLITE_CONSTRAINT { throw ProfileError.duplicateName }
+            guard result != SQLITE_DONE else { throw ProfileError.unavailable }
+            try Database.check(result, SQLITE_ROW)
+            try Database.check(sqlite3_step(statement), SQLITE_DONE)
+        }
+    }
+
+    private static func profileName(_ raw: String) throws -> String {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 60, name.utf8.count <= 512,
+              !name.containsControlCode else { throw ProfileError.invalidName }
+        return name
     }
 
     private func addExistingDictionaries(to id: String, in db: Database) throws {

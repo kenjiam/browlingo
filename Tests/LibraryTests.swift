@@ -724,6 +724,7 @@ final class LibraryTests: XCTestCase {
             XCTAssertEqual(created.active.name, "日本語")
             let japanese = LocalLibrary(directory: directory, learningProfile: created.active.id)
             let japaneseDictionaries = try await japanese.profileDictionaries()
+            XCTAssertEqual(japaneseDictionaries.map(\.id), original.map(\.id))
             XCTAssertEqual(japaneseDictionaries.map(\.enabled), [false, false])
             let withoutDictionaries = try await japanese.lookup(["cedar"])
             XCTAssertTrue(withoutDictionaries.isEmpty)
@@ -774,6 +775,30 @@ final class LibraryTests: XCTestCase {
             XCTAssertTrue(noDefinition.isEmpty)
             let definition = try await island.lookup(["cedar"])
             XCTAssertEqual(definition.first?.term, "cedar")
+
+            let id = profiles.active.id
+            try await library.renameProfile(id, to: "  ISLAND STUDY  ")
+            do {
+                try await library.renameProfile(id, to: " default ")
+                XCTFail("Expected a duplicate profile name to be rejected.")
+            } catch ProfileError.duplicateName {}
+            do {
+                try await library.renameProfile(id, to: " ")
+                XCTFail("Expected an empty profile name to be rejected.")
+            } catch ProfileError.invalidName {}
+            do {
+                try await library.renameProfile("missing", to: "Another")
+                XCTFail("Expected a missing profile to be rejected.")
+            } catch ProfileError.unavailable {}
+
+            let reopened = LocalLibrary(directory: directory)
+            let restored = try await reopened.profiles()
+            XCTAssertEqual(restored.active.id, id)
+            XCTAssertEqual(restored.active.name, "ISLAND STUDY")
+            XCTAssertEqual(restored.profiles.first?.name, "Default")
+            let renamedProfile = LocalLibrary(directory: directory, learningProfile: id)
+            let assignments = try await renamedProfile.profileDictionaries()
+            XCTAssertEqual(assignments, enabled)
         }
     }
 

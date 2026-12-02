@@ -278,6 +278,11 @@ private func nextReviewLabel(_ date: Date) -> some View {
 enum StudyIndexLanguage: String, CaseIterable, Identifiable, Sendable {
     case english, japanese, chinese
     var id: Self { self }
+
+    static func settingsKey(for profileID: String) -> String {
+        "studyWordIndex.\(profileID)"
+    }
+
     var title: String {
         switch self {
         case .english: "English A–Z"
@@ -352,8 +357,9 @@ private struct StudyWordList: View {
     init(library: LibraryModel, deck: LearningDeck) {
         self.library = library
         self.deck = deck
-        _language = AppStorage(wrappedValue: StudyIndexLanguage.english,
-                               "studyWordIndex.\(library.activeProfile?.id ?? "default")")
+        _language = AppStorage(wrappedValue: StudyIndexLanguage.english, StudyIndexLanguage.settingsKey(
+            for: library.activeProfile?.id ?? LocalLibrary.defaultLearningProfile
+        ))
     }
 
     var body: some View {

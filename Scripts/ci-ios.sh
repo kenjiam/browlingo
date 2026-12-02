@@ -109,6 +109,7 @@ expected = {
     "language-pack-management",
     "profile-dictionary-settings",
     "profiles-search-settings",
+    "settings-profile-management",
     "reading-dictionary-popup",
     "reading-link-destination",
     "reading-japanese-deinflection",
