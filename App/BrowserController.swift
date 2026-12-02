@@ -68,7 +68,12 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var pageTitle = ""
     private(set) var error: String?
     var onLookup: ((LookupRequest?) -> Void)?
-    var onVisit: ((BrowserEntry) -> Void)?
+    var onPageChange: ((BrowserEntry, Bool) -> Void)?
+
+    private struct RequestedNavigation {
+        let navigation: WKNavigation
+        let recordsHistory: Bool
+    }
 
     private let publication: PublicationSchemeHandler?
     private let world = WKContentWorld.world(name: "BrowlingoReading")
@@ -79,6 +84,11 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var revision = 0
     private var pageIsCommitted = false
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+    @ObservationIgnored private var requestedNavigation: RequestedNavigation?
+    @ObservationIgnored private var activeNavigation: WKNavigation?
+    @ObservationIgnored private var activeNavigationRecordsHistory = true
+    @ObservationIgnored private var committedPageRecordsHistory = true
+    @ObservationIgnored private var userNavigationURL: URL?
     #if DEBUG
     private var testPages: Set<URL> = []
     #endif
@@ -212,16 +222,44 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func reopenSavedPage(_ url: URL) throws {
+        try loadSavedPage(url, recordsHistory: true)
+    }
+
+    func restoreTab(_ url: URL) throws {
+        try loadSavedPage(url, recordsHistory: false)
+    }
+
+    private func loadSavedPage(_ url: URL, recordsHistory: Bool) throws {
         let address = try BrowserAddress.explicitPageURL(url.absoluteString)
         hasOpenedPage = true
         error = nil
+        if !recordsHistory { committedPageRecordsHistory = false }
         #if DEBUG
         if let fixture = testPages.first(where: { fixtureAddress(for: $0) == address }) {
-            webView.loadFileURL(fixture, allowingReadAccessTo: fixture.deletingLastPathComponent())
+            let navigation = webView.loadFileURL(fixture, allowingReadAccessTo: fixture.deletingLastPathComponent())
+            trackRequest(navigation, recordsHistory: recordsHistory)
             return
         }
         #endif
-        webView.load(URLRequest(url: address))
+        loadBrowserRequest(URLRequest(url: address), recordsHistory: recordsHistory)
+    }
+
+    private func loadBrowserRequest(_ request: URLRequest, recordsHistory: Bool) {
+        if recordsHistory, let target = request.url, let current = webView.url, target != current,
+           target.absoluteString.split(separator: "#", maxSplits: 1).first ==
+               current.absoluteString.split(separator: "#", maxSplits: 1).first {
+            // WebKit can perform a fragment change without a provisional delegate callback.
+            userNavigationURL = target
+            webView.load(request)
+        } else {
+            trackRequest(webView.load(request), recordsHistory: recordsHistory)
+        }
+    }
+
+    private func trackRequest(_ navigation: WKNavigation?, recordsHistory: Bool = true) {
+        guard let navigation else { return }
+        userNavigationURL = nil
+        requestedNavigation = RequestedNavigation(navigation: navigation, recordsHistory: recordsHistory)
     }
 
     func estimate(_ page: BrowserPage, vocabulary: PageVocabulary) async throws -> PageEstimate {
@@ -374,14 +412,14 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func goBack() { webView.goBack() }
     func goForward() { webView.goForward() }
     func reloadOrStop() {
-        if isLoading { webView.stopLoading() } else { webView.reload() }
+        if isLoading { webView.stopLoading() } else { trackRequest(webView.reload()) }
     }
 
     func clearError() { error = nil }
 
     func stopForClosedTab() {
         onLookup = nil
-        onVisit = nil
+        onPageChange = nil
         webView.stopLoading()
     }
 
@@ -397,18 +435,43 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if action.targetFrame?.isMainFrame == false {
             decisionHandler(.allow)
         } else {
-            decisionHandler(allowsTopLevel(action.request.url) ? .allow : .cancel)
+            let allowed = allowsTopLevel(action.request.url)
+            if allowed, action.targetFrame?.isMainFrame == true, Self.isUserNavigation(action.navigationType) {
+                userNavigationURL = action.request.url
+            }
+            decisionHandler(allowed ? .allow : .cancel)
+        }
+    }
+
+    private static func isUserNavigation(_ type: WKNavigationType) -> Bool {
+        switch type {
+        case .linkActivated, .formSubmitted, .backForward, .reload, .formResubmitted: return true
+        case .other: return false
+        @unknown default: return false
         }
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard publication == nil else { return nil }
-        if action.targetFrame == nil, allowsTopLevel(action.request.url) { webView.load(action.request) }
+        if action.targetFrame == nil, allowsTopLevel(action.request.url) {
+            let recordsHistory = committedPageRecordsHistory || Self.isUserNavigation(action.navigationType)
+            loadBrowserRequest(action.request, recordsHistory: recordsHistory)
+        }
         return nil
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if let request = requestedNavigation, request.navigation === navigation {
+            activeNavigationRecordsHistory = request.recordsHistory
+        } else {
+            // An older provisional callback can arrive after a replacement load was requested.
+            guard requestedNavigation == nil || userNavigationURL != nil else { return }
+            activeNavigationRecordsHistory = committedPageRecordsHistory || userNavigationURL != nil
+        }
+        requestedNavigation = nil
+        userNavigationURL = nil
+        activeNavigation = navigation
         error = nil
         pageIsCommitted = false
         pageRevision &+= 1
@@ -417,38 +480,57 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard requestedNavigation == nil, activeNavigation === navigation else { return }
+        committedPageRecordsHistory = activeNavigationRecordsHistory
         pageIsCommitted = true
         synchronizePage()
         refresh()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard requestedNavigation == nil, activeNavigation === navigation else { return }
         refresh()
         recordCurrentPage()
     }
 
     private func recordCurrentPage() {
-        guard onVisit != nil, let page, let address = savedAddress(for: page),
+        guard requestedNavigation == nil, let onPageChange, let page, let address = savedAddress(for: page),
               let entry = BrowserEntry(url: address, title: page.title) else { return }
-        onVisit?(entry)
+        // Fragment links can update the URL without a provisional navigation.
+        if userNavigationURL == page.url {
+            userNavigationURL = nil
+            committedPageRecordsHistory = true
+        }
+        onPageChange(entry, committedPageRecordsHistory)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        navigationFailed(error)
+        navigationFailed(navigation, error)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        navigationFailed(error)
+        navigationFailed(navigation, error)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        requestedNavigation = nil
+        activeNavigation = nil
+        userNavigationURL = nil
         pageIsCommitted = false
         pageRevision &+= 1
         resetReading()
         error = "The page stopped responding. Reload to try again."
     }
 
-    private func navigationFailed(_ failure: Error) {
+    private func navigationFailed(_ navigation: WKNavigation?, _ failure: Error) {
+        if let request = requestedNavigation {
+            guard request.navigation === navigation else { return }
+            requestedNavigation = nil
+        } else {
+            guard activeNavigation === navigation else { return }
+        }
+        activeNavigation = nil
+        userNavigationURL = nil
         // A failed provisional navigation may leave the previous document visible.
         pageIsCommitted = webView.url != nil
         synchronizePage()

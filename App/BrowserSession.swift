@@ -65,10 +65,12 @@ struct BrowserArchive: Codable {
         try data.write(to: file, options: .atomic)
     }
 
-    mutating func record(_ entry: BrowserEntry, in tab: UUID) -> Bool {
+    mutating func record(_ entry: BrowserEntry, in tab: UUID, recordsHistory: Bool = true) -> Bool {
         guard let index = tabs.firstIndex(where: { $0.id == tab }) else { return false }
-        if tabs[index].page == entry, history.first == entry { return false }
-        tabs[index].page = entry
+        let pageChanged = tabs[index].page != entry
+        if pageChanged { tabs[index].page = entry }
+        guard recordsHistory else { return pageChanged }
+        if !pageChanged, history.first == entry { return false }
         history.removeAll { $0.url == entry.url }
         history.insert(entry, at: 0)
         if history.count > Self.entryLimit { history.removeLast() }
@@ -202,20 +204,20 @@ final class BrowserSession {
             guard let self, self.selectedID == tab.id else { return }
             self.onLookup?(request)
         }
-        controller.onVisit = { [weak self] entry in
-            self?.visit(entry, in: tab.id, privateMode: privateMode)
+        controller.onPageChange = { [weak self] entry, recordsHistory in
+            self?.updatePage(entry, in: tab.id, privateMode: privateMode, recordsHistory: recordsHistory)
         }
         #if DEBUG
         if let fixture { controller.registerTestPage(named: fixture) }
         #endif
-        if restore, let page = tab.page { try? controller.reopenSavedPage(page.url) }
+        if restore, let page = tab.page { try? controller.restoreTab(page.url) }
     }
 
-    private func visit(_ entry: BrowserEntry, in tab: UUID, privateMode: Bool) {
+    private func updatePage(_ entry: BrowserEntry, in tab: UUID, privateMode: Bool, recordsHistory: Bool) {
         guard controllers[tab] != nil else { return }
         if privateMode {
             if let index = privateTabs.firstIndex(where: { $0.id == tab }) { privateTabs[index].page = entry }
-        } else if archive.record(entry, in: tab) {
+        } else if archive.record(entry, in: tab, recordsHistory: recordsHistory) {
             persist()
         }
     }

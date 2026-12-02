@@ -31,6 +31,25 @@ final class LibraryTests: XCTestCase {
         XCTAssertNil(BrowserEntry(url: credentialURL, title: "Credential"))
     }
 
+    func testRestoringATabUpdatesItsPageWithoutRecreatingHistory() throws {
+        let tab = BrowserTab(id: UUID(), page: nil)
+        let startURL = try XCTUnwrap(URL(string: "https://example.invalid/start"))
+        let redirectURL = try XCTUnwrap(URL(string: "https://example.invalid/redirected"))
+        let initial = try XCTUnwrap(BrowserEntry(url: startURL, title: "Start"))
+        let redirected = try XCTUnwrap(BrowserEntry(url: redirectURL, title: "Redirected"))
+        var archive = BrowserArchive()
+        archive.tabs = [tab]
+        XCTAssertTrue(archive.record(initial, in: tab.id))
+        archive.history.removeAll()
+
+        XCTAssertTrue(archive.record(redirected, in: tab.id, recordsHistory: false))
+        XCTAssertEqual(archive.tabs.first?.page, redirected)
+        XCTAssertTrue(archive.history.isEmpty)
+        XCTAssertFalse(archive.record(redirected, in: tab.id, recordsHistory: false))
+        XCTAssertTrue(archive.record(redirected, in: tab.id))
+        XCTAssertEqual(archive.history, [redirected])
+    }
+
     func testStudyWordIndexUsesMetadataAndLocalLanguageRules() {
         func section(_ language: StudyIndexLanguage, _ term: String, reading: String = "") -> String {
             language.section(for: language.sortKey(term: term, reading: reading))

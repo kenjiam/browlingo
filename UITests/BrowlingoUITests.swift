@@ -658,6 +658,37 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
+    func testClearedHistoryStaysEmptyWhenRestoringATab() {
+        let app = startApp()
+        app.buttons["browser.page-tools"].tap()
+        app.buttons["History"].tap()
+        XCTAssertTrue(app.buttons["Reading fixture"].waitForExistence(timeout: 5))
+        app.navigationBars["History"].buttons["Clear History"].tap()
+        let confirm = app.sheets.buttons["Clear History"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["No history"].waitForExistence(timeout: 5))
+        app.buttons["page-tools.done"].tap()
+        app.terminate()
+
+        let reopened = startApp(restoredPage: "Reading fixture")
+        XCTAssertTrue(reopened.buttons["Reload"].waitForExistence(timeout: 5))
+        reopened.buttons["browser.page-tools"].tap()
+        reopened.buttons["History"].tap()
+        XCTAssertTrue(reopened.staticTexts["No history"].waitForExistence(timeout: 5))
+        XCTAssertFalse(reopened.buttons["Reading fixture"].exists)
+        reopened.buttons["page-tools.done"].tap()
+
+        reopened.webViews.links["Find cedar here"].tap()
+        XCTAssertTrue(reopened.webViews.staticTexts["Linked destination"].waitForExistence(timeout: 5))
+        reopened.buttons["browser.page-tools"].tap()
+        reopened.buttons["History"].tap()
+        XCTAssertTrue(reopened.buttons["Linked destination"].waitForExistence(timeout: 5))
+        XCTAssertFalse(reopened.buttons["Reading fixture"].exists)
+        XCTAssertFalse(reopened.staticTexts["No history"].exists)
+    }
+
+    @MainActor
     func testWordsUseExplicitIndexLanguageWithBaiduAndInflectionOff() {
         let app = startApp(wordIndex: true)
         prepareIndexProfile("Chinese Study", provider: "Baidu", in: app)
