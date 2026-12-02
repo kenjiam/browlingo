@@ -313,6 +313,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         done.tap()
         XCTAssertTrue(learningText(in: relaunched, id: "learning.due", label: "0 due").waitForExistence(timeout: 5))
+        XCTAssertEqual(relaunched.buttons["learning.deck.English"].value as? String, "English, 1 card, 0 due")
         attach("learning-decks")
 
         relaunched.terminate()
@@ -507,7 +508,10 @@ final class BrowlingoUITests: XCTestCase {
             dismissBrowserMenu(in: app)
         } while Date() < deadline
         XCTAssertTrue(savedState.exists)
-        if savedState.exists { dismissBrowserMenu(in: app) }
+        if savedState.exists {
+            XCTAssertFalse(savedState.isEnabled)
+            dismissBrowserMenu(in: app)
+        }
         link.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50)).doubleTap()
         XCTAssertTrue(app.webViews.staticTexts["Linked destination"].waitForExistence(timeout: 5))
         XCTAssertFalse(popup.exists)
@@ -858,6 +862,8 @@ final class BrowlingoUITests: XCTestCase {
         attach("browser-tabs")
         app.buttons["browser.new-tab"].tap()
         XCTAssertTrue(app.staticTexts["Open a website"].waitForExistence(timeout: 5))
+        XCTAssertEqual(address.placeholderValue, "Address or search")
+        attach("browser-address-placeholder")
         enterFixtureAddress("TestDestination.html", in: app)
         let destination = app.webViews.staticTexts["Linked destination"]
         XCTAssertTrue(destination.waitForExistence(timeout: 8))

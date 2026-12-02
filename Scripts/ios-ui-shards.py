@@ -14,7 +14,8 @@ UI_SOURCE = ROOT / "UITests" / "BrowlingoUITests.swift"
 SHARDS = {
     "browser": {
         "testBrowserChromeTabsBookmarkHistoryAndPrivateRelaunch": (
-            "browser-address-bar", "browser-menu", "browser-tabs", "library-home", "settings-home",
+            "browser-address-bar", "browser-address-placeholder", "browser-menu", "browser-tabs",
+            "library-home", "settings-home",
         ),
         "testBrowsingFollowsLinkOnSingleTap": ("browsing-link-destination",),
         "testClearedHistoryStaysEmptyWhenRestoringATab": (),

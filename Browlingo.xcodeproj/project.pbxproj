@@ -4,6 +4,16 @@
 	classes = {};
 	objectVersion = 56;
 	objects = {
+		0000000000000000000000B9 /* DeckCounts.xcstrings */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.json.xcstrings;
+			path = DeckCounts.xcstrings;
+			sourceTree = "<group>";
+		};
+		0000000000000000000000BA /* DeckCounts.xcstrings in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 0000000000000000000000B9;
+		};
 		0000000000000000000000B7 /* TestStudyIndexPage.html */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = text.html;
@@ -334,6 +344,7 @@
 				000000000000000000000084,
 				0000000000000000000000B0,
 				0000000000000000000000B5,
+				0000000000000000000000B9,
 				000000000000000000000086,
 				000000000000000000000005,
 				000000000000000000000006,
@@ -689,6 +700,7 @@
 				0000000000000000000000B3,
 				0000000000000000000000B8,
 				0000000000000000000000B6,
+				0000000000000000000000BA,
 				000000000000000000000026,
 				000000000000000000000027,
 				000000000000000000000051,

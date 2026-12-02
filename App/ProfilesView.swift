@@ -409,7 +409,7 @@ private struct ManageProfilesView: View {
                     if profile.id == library.activeProfile?.id {
                         Text("Current")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.primary)
                     }
                     Image(systemName: "pencil")
                         .accessibilityHidden(true)

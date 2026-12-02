@@ -164,16 +164,18 @@ struct LearningView: View {
     }
 
     private func deckRow(_ deck: LearningDeck, selected: Bool) -> some View {
-        Button {
+        let language = deck.language?.title ?? String(localized: "Language unassigned")
+        let cardCount = String(localized: "\(deck.cardCount) cards", table: "DeckCounts")
+        return Button {
             Task { await library.selectDeck(deck.id) }
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: deck.name).font(.headline)
-                    Text(deck.language?.title ?? String(localized: "Language unassigned"))
-                        .font(.caption).foregroundStyle(.secondary)
-                    Text("\(deck.cardCount) cards · \(deck.dueCount) due")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                    Text(verbatim: language)
+                        .font(.caption).foregroundStyle(Color.primary)
+                    Text("\(cardCount) · \(deck.dueCount) due", tableName: "DeckCounts")
+                        .font(.subheadline).foregroundStyle(Color.primary)
                 }
                 Spacer()
                 if selected {
@@ -188,7 +190,7 @@ struct LearningView: View {
         .buttonStyle(.plain)
         .disabled(library.changingDeck)
         .accessibilityLabel(deck.name)
-        .accessibilityValue("\(deck.language?.title ?? String(localized: "Language unassigned")), \(deck.cardCount) cards, \(deck.dueCount) due")
+        .accessibilityValue(Text("\(language), \(cardCount), \(deck.dueCount) due", tableName: "DeckCounts"))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("learning.deck.\(deck.name)")
     }
