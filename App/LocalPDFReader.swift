@@ -768,17 +768,23 @@ private struct PDFReaderSurface: UIViewRepresentable {
                   view.currentPage === source.document.page(at: source.pageIndex) else { return }
             restoreTask = Task { [weak self, weak view] in
                 guard !Task.isCancelled, let self, let view else { return }
-                restoreTask = nil
-                restorePosition(in: view)
+                await restorePosition(in: view)
+                if !Task.isCancelled { restoreTask = nil }
             }
         }
 
-        private func observeScroll(in view: PDFView) {
-            var parent = view.documentView?.superview
+        private func pageScroll(in view: PDFView) -> UIScrollView? {
+            let pageOverlay = view.currentPage.flatMap { overlays.object(forKey: $0) }
+            var parent = pageOverlay?.superview ?? view.documentView?.superview
             while let candidate = parent, candidate !== view, !(candidate is UIScrollView) {
                 parent = candidate.superview
             }
-            let scroll = parent as? UIScrollView
+            guard let scroll = parent as? UIScrollView, scroll.isDescendant(of: view) else { return nil }
+            return scroll
+        }
+
+        private func observeScroll(in view: PDFView) {
+            let scroll = pageScroll(in: view)
             guard scroll !== observedScroll else { return }
             observedScroll = scroll
             scrollObservation = scroll?.observe(\.contentOffset) { [weak self, weak view] _, _ in
@@ -812,9 +818,8 @@ private struct PDFReaderSurface: UIViewRepresentable {
             if rendered.width <= view.bounds.width + 2, rendered.height <= view.bounds.height + 2 {
                 position = nil
             } else {
-                guard let destination = view.currentDestination, destination.page === page else { return }
-                let candidate = PDFReadingPosition(digest: digest, x: Double(destination.point.x),
-                                                   y: Double(destination.point.y),
+                let center = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: page)
+                let candidate = PDFReadingPosition(digest: digest, x: Double(center.x), y: Double(center.y),
                                                    scaleRelativeToFit: Double(view.scaleFactor / view.scaleFactorForSizeToFit))
                 guard candidate.matches(digest, in: crop) else { return }
                 position = candidate
@@ -824,24 +829,54 @@ private struct PDFReaderSurface: UIViewRepresentable {
             Task { callback(index, position) }
         }
 
-        private func restorePosition(in view: PDFView) {
+        private func restorePosition(in view: PDFView) async {
             guard let position = pendingPosition, source.isActive, view.window != nil, !view.bounds.isEmpty,
                   let page = view.currentPage, page === source.document.page(at: source.pageIndex) else { return }
             let fit = view.scaleFactorForSizeToFit
             guard fit.isFinite, fit > 0 else { return }
-            pendingPosition = nil
-            guard let digest = source.digest, position.matches(digest, in: page.bounds(for: view.displayBox)),
-                  observedScroll?.isTracking != true, observedScroll?.isDecelerating != true,
-                  observedScroll?.isZooming != true else { return }
+            let crop = page.bounds(for: view.displayBox)
             let scale = min(view.maxScaleFactor, max(view.minScaleFactor, fit * CGFloat(position.scaleRelativeToFit)))
-            guard scale.isFinite, scale > 0 else { return }
-            updatingView = true
-            defer { updatingView = false }
+            guard let digest = source.digest, position.matches(digest, in: crop),
+                  scale.isFinite, scale > 0, !userIsMovingPage(in: view) else {
+                pendingPosition = nil
+                return
+            }
             view.scaleFactor = scale
+            await Task.yield()
+            guard !Task.isCancelled, source.isActive, view.currentPage === page else { return }
+            pendingPosition = nil
+            guard !userIsMovingPage(in: view) else { return }
+            view.layoutDocumentView()
             view.layoutIfNeeded()
-            let destination = PDFDestination(page: page, at: position.point)
-            destination.zoom = scale
-            view.go(to: destination)
+            observeScroll(in: view)
+            let rendered = view.convert(crop, from: page)
+            // A horizontal page controller can sit above the zooming page. Only pan a scroll view
+            // whose overflowing content is the dimensions of this rendered page.
+            if let scroll = observedScroll,
+               rendered.width <= view.bounds.width + 2 || abs(scroll.contentSize.width - rendered.width) <= 32,
+               rendered.height <= view.bounds.height + 2 || abs(scroll.contentSize.height - rendered.height) <= 32 {
+                let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+                let target = view.convert(position.point, from: page)
+                let current = scroll.convert(center, from: view)
+                let desired = scroll.convert(target, from: view)
+                guard [desired.x, desired.y, current.x, current.y].allSatisfy(\.isFinite) else { return }
+                let inset = scroll.adjustedContentInset
+                let maximumX = max(-inset.left, scroll.contentSize.width - scroll.bounds.width + inset.right)
+                let maximumY = max(-inset.top, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
+                let offset = CGPoint(x: min(maximumX, max(-inset.left, scroll.contentOffset.x + desired.x - current.x)),
+                                     y: min(maximumY, max(-inset.top, scroll.contentOffset.y + desired.y - current.y)))
+                scroll.setContentOffset(offset, animated: false)
+            } else {
+                let visible = view.convert(view.bounds, to: page)
+                let target = visible.offsetBy(dx: position.point.x - visible.midX, dy: position.point.y - visible.midY)
+                    .intersection(crop)
+                if !target.isEmpty { view.go(to: target, on: page) }
+            }
+        }
+
+        private func userIsMovingPage(in view: PDFView) -> Bool {
+            guard let scroll = pageScroll(in: view) else { return false }
+            return scroll.isTracking || scroll.isDecelerating || scroll.isZooming
         }
 
         private func recognizedSelectionBounds() -> [CGRect]? {
