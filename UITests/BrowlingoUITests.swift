@@ -81,7 +81,7 @@ final class BrowlingoUITests: XCTestCase {
         confirm.tap()
         let done = app.alerts.buttons["Done"]
         XCTAssertTrue(done.waitForExistence(timeout: 8))
-        XCTAssertTrue(app.alerts.staticTexts["2 imported · 0 already in the deck"].exists)
+        XCTAssertTrue(app.alerts.staticTexts["2 imported · 0 duplicates skipped"].exists)
         attach("learning-text-import-results")
         done.tap()
         let review = app.buttons["learning.start-review"]
@@ -101,7 +101,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 8))
         confirm.tap()
         XCTAssertTrue(done.waitForExistence(timeout: 8))
-        XCTAssertTrue(app.alerts.staticTexts["0 imported · 2 already in the deck"].exists)
+        XCTAssertTrue(app.alerts.staticTexts["0 imported · 2 duplicates skipped"].exists)
         done.tap()
         XCTAssertTrue(fixture.waitForExistence(timeout: 5))
         XCTAssertEqual(due.label, "1 due")

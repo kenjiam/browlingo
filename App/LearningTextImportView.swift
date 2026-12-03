@@ -88,7 +88,7 @@ struct LearningTextImportView: View {
                     Text("Preview")
                 }
                 Section("What comes across") {
-                    Text("New cards are due now. Browlingo skips matching GUIDs in this deck. When a GUID is empty or absent, it skips exact matches of the mapped text from earlier imports into this deck.")
+                    Text("New cards are due now. Browlingo skips duplicate GUIDs within this file and in this deck. When a GUID is empty or absent, it skips duplicates based on the exact mapped text.")
                     if let guid = file.document.metadata[.guid] {
                         Text("GUIDs from column \(guid + 1) are used only to spot repeats.")
                     }
@@ -151,7 +151,7 @@ struct LearningTextImportView: View {
             defer { importing = false }
             do {
                 let count = try await library.importStudyText(preview, to: deckID)
-                result = String(localized: "\(count) imported · \(preview.notes.count - count) already in the deck")
+                result = String(localized: "\(count) imported · \(preview.notes.count - count) duplicates skipped")
             } catch {
                 self.error = error.localizedDescription
             }

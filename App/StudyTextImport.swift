@@ -3,7 +3,7 @@ import Foundation
 
 enum StudyTextImportError: LocalizedError, Equatable {
     case fileType, fileSize, encoding, rowLimit, columnLimit, cellLimit
-    case invalidHeader(Int), malformedFile(Int), missingColumn, missingFields, mixedNoteTypes, noNotes
+    case invalidHeader(Int), malformedFile(Int), unterminatedQuote(Int), missingColumn, missingFields, mixedNoteTypes, noNotes
 
     var errorDescription: String? {
         switch self {
@@ -15,6 +15,7 @@ enum StudyTextImportError: LocalizedError, Equatable {
         case .cellLimit: String(localized: "A text field can have up to 16 KiB of UTF-8 text.")
         case .invalidHeader(let line): String(localized: "Invalid or unsupported text directive on line \(line). Use tab-separated text and distinct, 1-based metadata columns.")
         case .malformedFile(let line): String(localized: "No rows could be read. Check the quoting starting on line \(line).")
+        case .unterminatedQuote(let line): String(localized: "A quoted field opened on line \(line) is missing its closing quote. Close the field and try again.")
         case .missingColumn: String(localized: "A metadata directive points to a missing column.")
         case .missingFields: String(localized: "The file needs at least two study columns for the word and definition.")
         case .mixedNoteTypes: String(localized: "Export one note type at a time so Browlingo can map the same fields throughout the file.")
@@ -217,6 +218,7 @@ struct StudyTextImport: Sendable {
         var cursor = start
         var line = firstLine
         var rowLine = line
+        var quoteLine = line
         var rows: [Row] = []
         var issues: [Issue] = []
         var cells: [String] = []
@@ -232,7 +234,7 @@ struct StudyTextImport: Sendable {
         func finishRow() throws {
             if state == .start, cells.isEmpty { return }
             guard rows.count + issues.count < rowLimit else { throw StudyTextImportError.rowLimit }
-            if state == .malformed || state == .quoted {
+            if state == .malformed {
                 issues.append(Issue(line: rowLine, reason: .quotes))
             } else {
                 try finishCell()
@@ -263,6 +265,7 @@ struct StudyTextImport: Sendable {
             switch (state, byte) {
             case (.start, 34):
                 state = .quoted
+                quoteLine = line
             case (.quoted, 34):
                 if cursor < bytes.count, bytes[cursor] == 34 {
                     cell.append(byte)
@@ -283,6 +286,7 @@ struct StudyTextImport: Sendable {
             }
             guard cell.count <= cellLimit else { throw StudyTextImportError.cellLimit }
         }
+        guard state != .quoted else { throw StudyTextImportError.unterminatedQuote(quoteLine) }
         try finishRow()
         return (rows, issues)
     }

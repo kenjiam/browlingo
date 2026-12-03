@@ -1017,6 +1017,62 @@ final class LibraryTests: XCTestCase {
         }
     }
 
+    func testTextImportRejectsAnUnclosedQuoteBeforePreviewOrWrites() async throws {
+        try await withLibrary { directory, library in
+            try await assignGeneralLanguage(library)
+            let original = try await library.learningOverview()
+            let deck = try XCTUnwrap(original.selectedDeckID)
+            let url = directory.appending(path: "Unclosed.tsv")
+            let text = """
+                #separator:tab
+                first\tFirst definition
+                second\tSecond definition
+                broken\t"Multiline
+                definition"\t"Unclosed sentence
+                later\tAnother definition
+                """
+            try Data(text.utf8).write(to: url)
+            do {
+                let document = try StudyTextImport.read(url)
+                let preview = try XCTUnwrap(document.preview(document.suggestedMapping))
+                _ = try await library.importStudyText(preview, to: deck)
+                XCTFail("An unclosed quoted field must prevent preview and import.")
+            } catch {
+                XCTAssertEqual(error as? StudyTextImportError, .unterminatedQuote(5))
+            }
+            let after = try await library.learningOverview()
+            XCTAssertEqual(after.selectedDeckID, original.selectedDeckID)
+            XCTAssertEqual(after.decks, original.decks)
+            let db = try Database(url: directory.appending(path: "library.sqlite"))
+            let savedCount = try db.evaluate("SELECT COUNT(*) FROM saved") { statement in
+                try Database.rows(statement) { sqlite3_column_int64(statement, 0) }.first
+            }
+            XCTAssertEqual(savedCount, 0)
+        }
+    }
+
+    func testTextImportReadsAnkiNotesInPlainTextExport() throws {
+        // Anki 26.09.5 exported these synthetic notes with HTML, GUID, note type, deck, and tags enabled.
+        let export = """
+            #separator:tab
+            #html:true
+            #guid column:1
+            #notetype column:2
+            #deck column:3
+            #tags column:6
+            "cdk#M$jcU!"\tBasic\tDefault\tharbor-fixture\t船を停める場所<br>Test line 2\t
+            Bn)M,6+V*]\tBasic\tDefault\tcypress-fixture\t糸杉 &amp; test text\t
+
+            """
+        let document = try StudyTextImport(data: Data(export.utf8))
+        XCTAssertEqual(document.metadata, [.guid: 0, .notetype: 1, .deck: 2, .tags: 5])
+        XCTAssertEqual(document.columns, [3, 4])
+        let preview = try XCTUnwrap(document.preview(document.suggestedMapping))
+        XCTAssertTrue(preview.issues.isEmpty)
+        XCTAssertEqual(preview.notes.map(\.word), ["harbor-fixture", "cypress-fixture"])
+        XCTAssertEqual(preview.notes.map(\.definition), ["船を停める場所\nTest line 2", "糸杉 & test text"])
+    }
+
     func testTextImportReportsInvalidHeadersAndBoundsAndTreatsHTMLAsPlainText() throws {
         func parse(_ text: String) throws -> StudyTextImport { try StudyTextImport(data: Data(text.utf8)) }
 
