@@ -382,11 +382,16 @@ final class BrowlingoUITests: XCTestCase {
         importer.tap()
         XCTAssertTrue(cancel.waitForExistence(timeout: 25))
         let filename = "FirstDictionary-\(libraryID.prefix(8))"
-        let zip = app.staticTexts.matching(NSPredicate(format: "label == %@ OR label == %@", filename, "\(filename).zip"))
-            .firstMatch
-        if !zip.waitForExistence(timeout: 6) {
-            let recents = app.buttons["Recents"].firstMatch
-            if recents.exists && recents.isHittable { recents.tap() }
+        let zip = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label BEGINSWITH %@ OR identifier BEGINSWITH %@", filename, filename
+        )).firstMatch
+        let browse = app.buttons["Browse"].firstMatch
+        XCTAssertTrue(browse.waitForExistence(timeout: 5))
+        if !browse.isSelected { browse.tap() }
+        if !zip.waitForExistence(timeout: 3) {
+            let local = app.staticTexts["On My iPhone"].firstMatch
+            XCTAssertTrue(local.waitForExistence(timeout: 5))
+            local.tap()
         }
         guard zip.waitForExistence(timeout: 10), zip.isHittable else {
             XCTFail("The exported dictionary ZIP was not selectable in Files.")
@@ -458,7 +463,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertFalse(popup.exists)
         tools.tap()
         app.buttons["Tabs"].tap()
-        let priorTab = app.buttons["Linked destination"]
+        let priorTab = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Linked destination,")).firstMatch
         XCTAssertTrue(priorTab.waitForExistence(timeout: 5))
         priorTab.tap()
         XCTAssertTrue(word.waitForExistence(timeout: 5))
