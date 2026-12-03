@@ -62,7 +62,8 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(importer.waitForExistence(timeout: 5))
         importer.tap()
         let cancel = app.buttons["Cancel"].firstMatch
-        XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+        // The system Files picker has exposed Cancel after the original eight-second wait on CI.
+        XCTAssertTrue(cancel.waitForExistence(timeout: 20), "The native Files picker did not expose Cancel.")
         cancel.tap()
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
 
