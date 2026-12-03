@@ -885,6 +885,48 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
+    func testReadingTranslationOnLiveFixtureThread() {
+        let app = startApp(translation: true)
+        openSettings(.installedDictionaries, in: app)
+        app.buttons["Import test dictionary"].tap()
+        let title = "Browlingo Test Dictionary"
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
+        openSettings(.assignments, in: app)
+        chooseProfileOption(in: app, picker: "dictionary.definition-language.\(title)", option: "Japanese")
+        app.tabBars.buttons["Browser"].tap()
+        switchBrowserMode(in: app)
+        let web = app.webViews.firstMatch
+        let status = app.staticTexts["translation.status"]
+        requestFixtureTranslation("Translate Page", in: app)
+        XCTAssertTrue(status.waitForExistence(timeout: 8))
+        let originalStatus = status.label
+        let oldPost = web.staticTexts["[Fixture ja] The tide chart makes a big difference today."]
+        let unchangedReply = web.staticTexts["[Fixture ja] The lower trail is still dry."]
+        XCTAssertTrue(oldPost.exists && unchangedReply.exists)
+        let update = web.buttons["Update fixture thread"]
+        revealTranslationContent(update, scrollingDown: true, in: web)
+        XCTAssertTrue(update.isHittable)
+        update.tap()
+        XCTAssertTrue(oldPost.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(unchangedReply.exists)
+        XCTAssertTrue(web.staticTexts["The cedar bridge is open again."].exists)
+        XCTAssertEqual(status.label, originalStatus)
+
+        requestFixtureTranslation("Translate Page", in: app)
+        let message = app.staticTexts["translation.message"]
+        XCTAssertTrue(message.waitForExistence(timeout: 8))
+        XCTAssertEqual(message.label, "Restore the original before starting another translation.")
+        attach("browser-live-translation-baseline")
+        translationMenuAction("Restore Original", in: app)
+        requestFixtureTranslation("Translate Page", in: app)
+        XCTAssertTrue(status.waitForExistence(timeout: 8))
+        XCTAssertTrue(web.staticTexts["[Fixture ja] The tide chart makes a big difference after tonight's rain."].exists)
+        XCTAssertTrue(web.staticTexts["[Fixture ja] The cedar bridge is open again."].exists)
+        XCTAssertTrue(unchangedReply.exists)
+        XCTAssertFalse(oldPost.exists)
+    }
+
+    @MainActor
     private func revealTranslationContent(_ element: XCUIElement, scrollingDown: Bool, in web: XCUIElement) {
         for _ in 0..<6 {
             if element.exists, element.isHittable { return }

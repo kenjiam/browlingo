@@ -45,6 +45,7 @@
   <tbody><tr><td id="tide">The tide is <em>low</em>.</td><td>Wind from the west.</td></tr></tbody>
 </table>
 <h2 id="discussion">Discussion</h2>
+<button id="update-thread" type="button">Update fixture thread</button>
 <article id="message" class="message">
   <header>Mina</header>
   <div id="message-body" class="body">
@@ -79,6 +80,13 @@ document.getElementById("select").addEventListener("click", () => {
 document.getElementById("react").addEventListener("click", event => {
   event.currentTarget.dataset.reacted = "true";
 });
+document.getElementById("update-thread").addEventListener("click", () => {
+  document.getElementById("post").querySelector("em").nextSibling.data = " after tonight's rain.";
+  const reply = document.createElement("article");
+  reply.className = "message";
+  reply.innerHTML = "<header>Sol</header><div class='body'><p>The cedar bridge is open again.</p></div>";
+  document.getElementById("message-body").append(reply);
+}, { once: true });
 </script>
 </body>
 </html>
