@@ -61,6 +61,7 @@ SHARDS = {
         "testPDFReaderLooksUpSelectableTextAndRecognizesImagePage": (
             "reader-pdf-direction", "reader-pdf-word-hit", "reader-pdf-text", "reader-pdf-ocr",
         ),
+        "testPDFReaderResumesVisibleAreaAfterClosingAndRelaunching": ("reader-pdf-resumed-position",),
         "testReaderOpensEPUBInSpineOrderAndSavesWordToReview": ("reader-epub-dictionary", "reader-epub-highlights"),
         "testReaderOpensMokuroAndLooksUpVerticalOCRText": ("reader-mokuro-vertical-dictionary", "reader-mokuro-highlights"),
         "testReaderResumesEPUBTextAfterClosingAndRelaunching": ("reader-epub-resumed-text",),

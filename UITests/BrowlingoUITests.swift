@@ -1196,6 +1196,70 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
+    func testPDFReaderResumesVisibleAreaAfterClosingAndRelaunching() throws {
+        let app = startApp()
+        openReader("readers.pdf", in: app)
+        app.buttons["pdf.test-open"].tap()
+        assertPDFPage(1, in: app)
+        let canvas = app.descendants(matching: .any).matching(identifier: "pdf.canvas").firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+
+        let fit = try pdfCanvasSample(canvas)
+        canvas.pinch(withScale: 2.2, velocity: 1.0)
+        let zoomed = try pdfCanvasSample(canvas)
+        let start = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.72))
+        start.press(forDuration: 0.06, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -140)),
+                    withVelocity: .slow, thenHoldForDuration: 0)
+        assertPDFPage(1, in: app)
+        let reading = try pdfCanvasSample(canvas)
+        let fitDifference = pdfCanvasDifference(fit, reading)
+        let panDifference = pdfCanvasDifference(zoomed, reading)
+        guard fitDifference > 0.02, panDifference > 0.02 else {
+            XCTFail("Pinch and pan must show a different reading area. Fit: \(fitDifference), pan: \(panDifference).")
+            return
+        }
+        let tolerance = min(fitDifference, panDifference) * 0.55
+
+        app.navigationBars.buttons.firstMatch.tap()
+        openReader("library.local.pdf", in: app)
+        assertPDFPage(1, in: app)
+        let reopened = try pdfCanvasSample(canvas)
+        XCTAssertLessThan(pdfCanvasDifference(reading, reopened), tolerance)
+
+        app.terminate()
+        let relaunched = startApp()
+        openReader("library.local.pdf", in: relaunched)
+        assertPDFPage(1, in: relaunched)
+        let relaunchedCanvas = relaunched.descendants(matching: .any).matching(identifier: "pdf.canvas").firstMatch
+        let restored = try pdfCanvasSample(relaunchedCanvas)
+        XCTAssertLessThan(pdfCanvasDifference(reading, restored), tolerance)
+        attach("reader-pdf-resumed-position")
+    }
+
+    @MainActor
+    private func pdfCanvasSample(_ canvas: XCUIElement) throws -> [UInt8] {
+        // Sample the rendered PDF so this also works for image pages and stays independent of PDFKit's text accessibility.
+        let image = try XCTUnwrap(canvas.screenshot().image.cgImage)
+        let width = 96
+        let height = 128
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                              bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                              bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.interpolationQuality = .medium
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        context.setFillColor(UIColor.white.cgColor)
+        context.fill(bounds)
+        context.draw(image, in: bounds)
+        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        return Array(UnsafeBufferPointer(start: bytes, count: width * height))
+    }
+
+    private func pdfCanvasDifference(_ first: [UInt8], _ second: [UInt8]) -> Double {
+        let sum = zip(first, second).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+        return Double(sum) / (255 * Double(first.count))
+    }
+
+    @MainActor
     func testVideoPlaybackUpdatesTappableSubtitlesAndSavesWord() {
         let app = startMediaReader("readers.subtitles")
         app.buttons["video.test-open"].tap()
