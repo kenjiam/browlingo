@@ -25,6 +25,10 @@ exec > >(tee "$artifacts/runner.log") 2>&1
 
 xcodebuild -version
 xcrun simctl list devices available
+device_name="iPhone 17"
+if [[ "$shard" == "study" ]]; then
+    device_name="iPhone 17e"
+fi
 device="$(
     xcrun simctl list devices available --json | python3 -c '
 import json
@@ -32,11 +36,12 @@ import sys
 
 devices = json.load(sys.stdin)["devices"]
 runtime = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
-matches = [device for device in devices.get(runtime, []) if device["name"] == "iPhone 17"]
+name = sys.argv[1]
+matches = [device for device in devices.get(runtime, []) if device["name"] == name]
 if len(matches) != 1:
-    sys.exit("Expected exactly one iPhone 17 simulator running iOS 26.5.")
+    sys.exit(f"Expected exactly one {name} simulator running iOS 26.5.")
 print(matches[0]["udid"], matches[0]["state"])
-'
+' "$device_name"
 )"
 read -r udid state <<< "$device"
 if [[ "$state" == "Shutdown" ]]; then

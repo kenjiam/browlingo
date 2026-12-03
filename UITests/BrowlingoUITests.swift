@@ -354,13 +354,19 @@ final class BrowlingoUITests: XCTestCase {
         let phrase = offline.webViews.staticTexts["looked after"]
         phrase.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.5)).tap()
         XCTAssertTrue(popup.staticTexts["look after"].waitForExistence(timeout: 5))
+        let phraseY = phrase.frame.midY
         popup.buttons["lookup.expand"].tap()
-        XCTAssertTrue(offline.navigationBars["Dictionary lookup"].waitForExistence(timeout: 5))
+        let details = offline.navigationBars["Dictionary lookup"]
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        XCTAssertLessThan(phrase.frame.maxY + 24, details.frame.minY,
+                          "The loose space between the text and the title must include the sheet's grabber.")
+        XCTAssertEqual(phrase.frame.midY, phraseY, accuracy: 3)
         let glossary = text(in: popup, containing: "harbor lantern")
         XCTAssertTrue(glossary.waitForExistence(timeout: 5))
         try tapGlossaryWord("harbor", in: glossary)
         XCTAssertTrue(text(in: popup, containing: "A coastal inlet used for mooring.").waitForExistence(timeout: 5))
         XCTAssertTrue(popup.staticTexts["harbor"].exists)
+        XCTAssertLessThan(phrase.frame.maxY + 24, details.frame.minY)
         attach("reading-dictionary-details")
         popup.buttons["lookup.back"].tap()
         XCTAssertTrue(popup.staticTexts["look after"].waitForExistence(timeout: 5))
@@ -371,6 +377,44 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(popup.staticTexts["look after"].exists)
         let sourcePoint = CGPoint(x: phrase.frame.midX, y: phrase.frame.midY)
         XCTAssertFalse(popup.frame.contains(sourcePoint))
+        XCTAssertEqual(sourcePoint.y, phraseY, accuracy: 3)
+        popup.buttons["lookup.close"].tap()
+
+        let web = offline.webViews.firstMatch
+        let longEntry = web.staticTexts["multipage"]
+        for _ in 0..<5 {
+            if longEntry.isHittable, web.frame.contains(CGPoint(x: longEntry.frame.midX, y: longEntry.frame.midY)) { break }
+            web.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(longEntry.isHittable)
+        let scrolledY = longEntry.frame.midY
+        longEntry.tap()
+        XCTAssertTrue(popup.staticTexts["multipage"].waitForExistence(timeout: 5))
+        popup.buttons["lookup.expand"].tap()
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        let initialSheetTop = details.frame.minY
+        let grabber = details.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: -9))
+        grabber.press(forDuration: 0.1, thenDragTo: grabber.withOffset(CGVector(dx: 0, dy: -300)))
+        XCTAssertLessThan(details.frame.minY, initialSheetTop - 160)
+
+        let loadMore = popup.buttons["Load more definitions"]
+        for _ in 0..<4 {
+            if loadMore.isHittable { break }
+            popup.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(loadMore.isHittable)
+        loadMore.tap()
+        let lastMeaning = text(in: popup, containing: "Practice meaning 09.")
+        for _ in 0..<3 {
+            if lastMeaning.isHittable { break }
+            popup.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(lastMeaning.isHittable)
+        popup.buttons["lookup.close"].tap()
+        XCTAssertTrue(details.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(popup.buttons["lookup.expand"].waitForExistence(timeout: 5))
+        XCTAssertEqual(longEntry.frame.midY, scrolledY, accuracy: 3)
     }
 
     @MainActor

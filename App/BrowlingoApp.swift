@@ -781,11 +781,15 @@ private struct BrowserView: View {
     let library: LibraryModel
     let isActive: Bool
     let importDictionary: () -> Void
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var lookupInput = ""
     @State private var address = ""
     @State private var browserBarHeight: CGFloat = 0
     @State private var sheet: PageSheet?
     @State private var showingLookupDetails = false
+    @State private var lookupDetailsAtReadingHeight = false
     @State private var showingDictionaryAssignments = false
     @State private var estimate: PageEstimate?
     @State private var estimateFailure: String?
@@ -865,7 +869,13 @@ private struct BrowserView: View {
                                                 insets: browser.webView.scrollView.adjustedContentInset) {
                                     DictionaryPopupView(popup: popup, library: library, close: browser.resetReading,
                                                         compact: true, detailsPresented: showingLookupDetails,
-                                                        showDetails: { showingLookupDetails = true },
+                                                        showDetails: {
+                                                            lookupDetailsAtReadingHeight = anchor != nil &&
+                                                                horizontalSizeClass == .compact &&
+                                                                verticalSizeClass == .regular &&
+                                                                !dynamicTypeSize.isAccessibilitySize
+                                                            showingLookupDetails = true
+                                                        },
                                                         performSetup: openDictionarySetup)
                                         .accessibilityHidden(showingDictionaryAssignments)
                                 }
@@ -879,7 +889,8 @@ private struct BrowserView: View {
             .onChange(of: browser.currentURL) { _, _ in updateAddress() }
             // The browser owns the full sheet independently of the transient word preview.
             .sheet(isPresented: $showingLookupDetails) {
-                DictionaryLookupDetails(library: library, close: { showingLookupDetails = false })
+                DictionaryLookupDetails(library: library, startsAtReadingHeight: lookupDetailsAtReadingHeight,
+                                        close: { showingLookupDetails = false })
             }
             .sheet(isPresented: $showingDictionaryAssignments) {
                 NavigationStack {
@@ -1289,8 +1300,19 @@ struct DictionaryPopupView: View {
 
 @MainActor
 struct DictionaryLookupDetails: View {
+    private static let readingHeight = PresentationDetent.fraction(0.36)
     let library: LibraryModel
     let close: () -> Void
+    private let restingDetent: PresentationDetent
+    @State private var detent: PresentationDetent
+
+    init(library: LibraryModel, startsAtReadingHeight: Bool = false, close: @escaping () -> Void) {
+        self.library = library
+        self.close = close
+        let restingDetent = startsAtReadingHeight ? Self.readingHeight : .medium
+        self.restingDetent = restingDetent
+        _detent = State(initialValue: restingDetent)
+    }
 
     var body: some View {
         NavigationStack {
@@ -1301,7 +1323,7 @@ struct DictionaryLookupDetails: View {
                     .navigationBarTitleDisplayMode(.inline)
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([restingDetent, .large], selection: $detent)
     }
 }
 
