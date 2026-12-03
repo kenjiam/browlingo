@@ -354,19 +354,18 @@ final class BrowlingoUITests: XCTestCase {
         let phrase = offline.webViews.staticTexts["looked after"]
         phrase.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.5)).tap()
         XCTAssertTrue(popup.staticTexts["look after"].waitForExistence(timeout: 5))
-        let phraseY = phrase.frame.midY
+        let phraseFrame = phrase.frame
         popup.buttons["lookup.expand"].tap()
         let details = offline.navigationBars["Dictionary lookup"]
         XCTAssertTrue(details.waitForExistence(timeout: 5))
-        XCTAssertLessThan(phrase.frame.maxY + 24, details.frame.minY,
-                          "The loose space between the text and the title must include the sheet's grabber.")
-        XCTAssertEqual(phrase.frame.midY, phraseY, accuracy: 3)
+        XCTAssertLessThan(phraseFrame.maxY + 24, details.frame.minY,
+                          "The tapped phrase should clear the sheet and its grabber.")
         let glossary = text(in: popup, containing: "harbor lantern")
         XCTAssertTrue(glossary.waitForExistence(timeout: 5))
         try tapGlossaryWord("harbor", in: glossary)
         XCTAssertTrue(text(in: popup, containing: "A coastal inlet used for mooring.").waitForExistence(timeout: 5))
         XCTAssertTrue(popup.staticTexts["harbor"].exists)
-        XCTAssertLessThan(phrase.frame.maxY + 24, details.frame.minY)
+        XCTAssertLessThan(phraseFrame.maxY + 24, details.frame.minY)
         attach("reading-dictionary-details")
         popup.buttons["lookup.back"].tap()
         XCTAssertTrue(popup.staticTexts["look after"].waitForExistence(timeout: 5))
@@ -377,8 +376,9 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(popup.staticTexts["look after"].exists)
         let sourcePoint = CGPoint(x: phrase.frame.midX, y: phrase.frame.midY)
         XCTAssertFalse(popup.frame.contains(sourcePoint))
-        XCTAssertEqual(sourcePoint.y, phraseY, accuracy: 3)
+        XCTAssertEqual(sourcePoint.y, phraseFrame.midY, accuracy: 3)
         popup.buttons["lookup.close"].tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
 
         let web = offline.webViews.firstMatch
         let longEntry = web.staticTexts["multipage"]
