@@ -864,9 +864,10 @@ private struct BrowserView: View {
                                 LookupPlacement(anchor: anchor, upperHalf: popup.request.upperHalf,
                                                 insets: browser.webView.scrollView.adjustedContentInset) {
                                     DictionaryPopupView(popup: popup, library: library, close: browser.resetReading,
-                                                        compact: true, showDetails: { showingLookupDetails = true },
+                                                        compact: true, detailsPresented: showingLookupDetails,
+                                                        showDetails: { showingLookupDetails = true },
                                                         performSetup: openDictionarySetup)
-                                        .accessibilityHidden(showingLookupDetails || showingDictionaryAssignments)
+                                        .accessibilityHidden(showingDictionaryAssignments)
                                 }
                             }
                         }
@@ -1251,28 +1252,35 @@ struct DictionaryPopupView: View {
     let library: LibraryModel
     let close: () -> Void
     let compact: Bool
+    let detailsPresented: Bool
     let showDetails: (() -> Void)?
     let performSetup: ((DictionaryLookupSetup) -> Void)?
     @State private var showingDetails = false
 
     init(popup: LookupPanel, library: LibraryModel, close: @escaping () -> Void, compact: Bool = false,
+         detailsPresented: Bool = false,
          showDetails: (() -> Void)? = nil, performSetup: ((DictionaryLookupSetup) -> Void)? = nil) {
         self.popup = popup
         self.library = library
         self.close = close
         self.compact = compact
+        self.detailsPresented = detailsPresented
         self.showDetails = showDetails
         self.performSetup = performSetup
     }
 
     var body: some View {
+        let previewCovered = detailsPresented || showingDetails
         DictionaryLookupContent(popup: popup, library: library, close: close,
                                 expand: compact ? (showDetails ?? { showingDetails = true }) : nil,
                                 performSetup: performSetup)
             .padding(compact ? 10 : 14)
             .frame(maxWidth: 520, alignment: .leading)
             .glassEffect(in: .rect(cornerRadius: compact ? 18 : 24))
-            .accessibilityHidden(showingDetails)
+            // Keep the presentation host mounted and remove the card from the sheet's translucent backdrop.
+            .opacity(previewCovered ? 0 : 1)
+            .allowsHitTesting(!previewCovered)
+            .accessibilityHidden(previewCovered)
             .sheet(isPresented: $showingDetails) {
                 DictionaryLookupDetails(library: library, close: { showingDetails = false })
             }

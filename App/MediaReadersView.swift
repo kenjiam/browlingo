@@ -170,8 +170,7 @@ struct MediaLookupOverlay: ViewModifier {
             if isActive, let popup = library.popup {
                 LookupPlacement(anchor: anchor, upperHalf: popup.request.upperHalf, insets: insets) {
                     DictionaryPopupView(popup: popup, library: library, close: close ?? { library.lookup(nil) },
-                                        compact: true, showDetails: showDetails)
-                        .accessibilityHidden(detailsPresented)
+                                        compact: true, detailsPresented: detailsPresented, showDetails: showDetails)
                         .onGeometryChange(for: CGRect.self) { proxy in
                             proxy.frame(in: .named(CoordinateSpace.viewport))
                         } action: { frame in

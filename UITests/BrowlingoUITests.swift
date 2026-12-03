@@ -364,6 +364,13 @@ final class BrowlingoUITests: XCTestCase {
         attach("reading-dictionary-details")
         popup.buttons["lookup.back"].tap()
         XCTAssertTrue(popup.staticTexts["look after"].waitForExistence(timeout: 5))
+        XCTAssertTrue(text(in: popup, containing: "harbor lantern").exists)
+        popup.buttons["lookup.close"].tap()
+        XCTAssertTrue(offline.navigationBars["Dictionary lookup"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(popup.buttons["lookup.expand"].waitForExistence(timeout: 5))
+        XCTAssertTrue(popup.staticTexts["look after"].exists)
+        let sourcePoint = CGPoint(x: phrase.frame.midX, y: phrase.frame.midY)
+        XCTAssertFalse(popup.frame.contains(sourcePoint))
     }
 
     @MainActor
