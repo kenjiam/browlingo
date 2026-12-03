@@ -790,6 +790,7 @@ private struct BrowserView: View {
     @State private var sheet: PageSheet?
     @State private var showingLookupDetails = false
     @State private var lookupDetailsAtReadingHeight = false
+    @State private var lookupDetailsSource: String?
     @State private var showingDictionaryAssignments = false
     @State private var estimate: PageEstimate?
     @State private var estimateFailure: String?
@@ -870,11 +871,7 @@ private struct BrowserView: View {
                                     DictionaryPopupView(popup: popup, library: library, close: browser.resetReading,
                                                         compact: true, detailsPresented: showingLookupDetails,
                                                         showDetails: {
-                                                            lookupDetailsAtReadingHeight = anchor != nil &&
-                                                                horizontalSizeClass == .compact &&
-                                                                verticalSizeClass == .regular &&
-                                                                !dynamicTypeSize.isAccessibilitySize
-                                                            showingLookupDetails = true
+                                                            openLookupDetails(for: popup, anchor: anchor)
                                                         },
                                                         performSetup: openDictionarySetup)
                                         .accessibilityHidden(showingDictionaryAssignments)
@@ -888,8 +885,9 @@ private struct BrowserView: View {
             .onAppear(perform: updateAddress)
             .onChange(of: browser.currentURL) { _, _ in updateAddress() }
             // The browser owns the full sheet independently of the transient word preview.
-            .sheet(isPresented: $showingLookupDetails) {
+            .sheet(isPresented: $showingLookupDetails, onDismiss: { lookupDetailsSource = nil }) {
                 DictionaryLookupDetails(library: library, startsAtReadingHeight: lookupDetailsAtReadingHeight,
+                                        sourcePhrase: lookupDetailsSource,
                                         close: { showingLookupDetails = false })
             }
             .sheet(isPresented: $showingDictionaryAssignments) {
@@ -1251,6 +1249,21 @@ private struct BrowserView: View {
         } catch { library.error = error.localizedDescription }
     }
 
+    private func openLookupDetails(for popup: LookupPanel, anchor: LookupAnchor?) {
+        lookupDetailsAtReadingHeight = anchor != nil && horizontalSizeClass == .compact &&
+            verticalSizeClass == .regular && !dynamicTypeSize.isAccessibilitySize
+        lookupDetailsSource = nil
+        // An anchor this low may be covered by the 36% detent, including the sheet chrome.
+        if lookupDetailsAtReadingHeight, let anchor, anchor.bottom >= 0.60 {
+            let excerpt = popup.request.studyContext?.excerpt
+            let tappedText = popup.selection?.text ?? popup.request.sourceWord
+            lookupDetailsSource = [excerpt, tappedText].compactMap { $0 }.first {
+                !$0.isEmpty && $0.utf16.count <= 64
+            }
+        }
+        showingLookupDetails = true
+    }
+
     private func submitAddress() {
         editingAddress = false
         browser.open(address, searchFor: library.searchSettings(for:))
@@ -1303,12 +1316,15 @@ struct DictionaryLookupDetails: View {
     private static let readingHeight = PresentationDetent.fraction(0.36)
     let library: LibraryModel
     let close: () -> Void
+    private let sourcePhrase: String?
     private let restingDetent: PresentationDetent
     @State private var detent: PresentationDetent
 
-    init(library: LibraryModel, startsAtReadingHeight: Bool = false, close: @escaping () -> Void) {
+    init(library: LibraryModel, startsAtReadingHeight: Bool = false, sourcePhrase: String? = nil,
+         close: @escaping () -> Void) {
         self.library = library
         self.close = close
+        self.sourcePhrase = sourcePhrase
         let restingDetent = startsAtReadingHeight ? Self.readingHeight : .medium
         self.restingDetent = restingDetent
         _detent = State(initialValue: restingDetent)
@@ -1317,7 +1333,8 @@ struct DictionaryLookupDetails: View {
     var body: some View {
         NavigationStack {
             if let current = library.popup {
-                DictionaryLookupContent(popup: current, library: library, close: close, expand: nil, performSetup: nil)
+                DictionaryLookupContent(popup: current, library: library, close: close, expand: nil,
+                                        performSetup: nil, sourcePhrase: sourcePhrase)
                     .padding()
                     .navigationTitle("Dictionary lookup")
                     .navigationBarTitleDisplayMode(.inline)
@@ -1341,6 +1358,7 @@ private struct DictionaryLookupContent: View {
     let close: () -> Void
     let expand: (() -> Void)?
     let performSetup: ((DictionaryLookupSetup) -> Void)?
+    var sourcePhrase: String? = nil
     @State private var pendingSave: PendingSave?
     private var compact: Bool { expand != nil }
 
@@ -1354,9 +1372,16 @@ private struct DictionaryLookupContent: View {
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     heading
+                    if let sourcePhrase {
+                        Text("From the page: \(sourcePhrase)")
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("lookup.source-phrase")
+                    }
                     if let word = popup.selection?.text ?? popup.request.sourceWord,
                        let term = popup.definitions?.first?.term,
-                       word.caseInsensitiveCompare(term) != .orderedSame {
+                       word.caseInsensitiveCompare(term) != .orderedSame,
+                       sourcePhrase?.range(of: word, options: .caseInsensitive) == nil {
                         Text("Looked up: \(word)").font(.caption).foregroundStyle(.secondary)
                     }
                     if let message = popup.message {
