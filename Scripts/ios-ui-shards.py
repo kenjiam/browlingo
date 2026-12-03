@@ -34,7 +34,9 @@ SHARDS = {
         ),
     },
     "study": {
-        "testTextImportPickerPreviewReviewAndRepeat": (),
+        "testTextImportPickerPreviewReviewAndRepeat": (
+            "learning-text-import-preview", "learning-text-import-results",
+        ),
         "testEnglishPackIsDeliberateAndWorksAfterOfflineRelaunch": (
             "language-pack-management", "reading-english-deinflection", "reading-dictionary-details",
         ),

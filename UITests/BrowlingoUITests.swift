@@ -77,10 +77,12 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 8))
         app.buttons["text-import.sentence"].tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Column 7")).firstMatch.tap()
+        attach("learning-text-import-preview")
         confirm.tap()
         let done = app.alerts.buttons["Done"]
         XCTAssertTrue(done.waitForExistence(timeout: 8))
         XCTAssertTrue(app.alerts.staticTexts["2 imported · 0 already in the deck"].exists)
+        attach("learning-text-import-results")
         done.tap()
         let review = app.buttons["learning.start-review"]
         XCTAssertTrue(review.waitForExistence(timeout: 5))
@@ -1518,7 +1520,8 @@ final class BrowlingoUITests: XCTestCase {
         let cancel = app.buttons["Cancel"].firstMatch
         XCTAssertFalse(cancel.exists)
         importer.tap()
-        XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+        // The first system Files presentation can take about 15 seconds on a CI simulator.
+        XCTAssertTrue(cancel.waitForExistence(timeout: 25), "The dictionary Files picker did not open.")
         XCTAssertTrue(cancel.isHittable)
         attach("settings-dictionary-file-picker")
         cancel.tap()
