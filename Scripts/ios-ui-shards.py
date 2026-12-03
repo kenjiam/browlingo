@@ -43,6 +43,7 @@ SHARDS = {
         ),
         "testEnglishPackIsDeliberateAndWorksAfterOfflineRelaunch": (
             "language-pack-management", "reading-english-deinflection", "reading-dictionary-details",
+            "reading-dictionary-bottom",
         ),
         "testProfilesPersistSearchSettingsAndDictionaryUse": (
             "settings-profile-switch-closed", "settings-profile-menu", "settings-inflected-lookup-menu",

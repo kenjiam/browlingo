@@ -366,7 +366,21 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(text(in: popup, containing: "A coastal inlet used for mooring.").waitForExistence(timeout: 5))
         XCTAssertTrue(popup.staticTexts["harbor"].exists)
         XCTAssertLessThan(phraseFrame.maxY + 24, details.frame.minY)
+        let sourceInDetails = popup.staticTexts["lookup.source-phrase"]
+        XCTAssertFalse(sourceInDetails.exists)
         attach("reading-dictionary-details")
+        let readingSheetTop = details.frame.minY
+        let readingGrabber = details.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: -9))
+        readingGrabber.press(forDuration: 0.1, thenDragTo: readingGrabber.withOffset(CGVector(dx: 0, dy: -300)))
+        XCTAssertTrue(sourceInDetails.waitForExistence(timeout: 5))
+        XCTAssertEqual(sourceInDetails.label, "From the page: looked after")
+        XCTAssertLessThan(details.frame.minY, phraseFrame.minY)
+        let largeGrabber = details.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: -9))
+        largeGrabber.press(forDuration: 0.1, thenDragTo: largeGrabber.withOffset(CGVector(dx: 0, dy: 340)))
+        XCTAssertTrue(sourceInDetails.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(details.frame.minY, readingSheetTop, accuracy: 3)
         popup.buttons["lookup.back"].tap()
         XCTAssertTrue(popup.staticTexts["look after"].waitForExistence(timeout: 5))
         XCTAssertTrue(text(in: popup, containing: "harbor lantern").exists)
@@ -415,6 +429,39 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(details.waitForNonExistence(timeout: 5))
         XCTAssertTrue(popup.buttons["lookup.expand"].waitForExistence(timeout: 5))
         XCTAssertEqual(longEntry.frame.midY, scrolledY, accuracy: 3)
+        popup.buttons["lookup.close"].tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+
+        let finalParagraph = web.staticTexts["We looked after it."]
+        for _ in 0..<3 { web.swipeUp(velocity: .fast) }
+        XCTAssertTrue(finalParagraph.isHittable)
+        let bottomFrame = finalParagraph.frame
+        web.swipeUp(velocity: .fast)
+        XCTAssertEqual(finalParagraph.frame.midY, bottomFrame.midY, accuracy: 0.5)
+        finalParagraph.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5)).tap()
+        XCTAssertTrue(popup.staticTexts["look after"].waitForExistence(timeout: 5))
+        popup.buttons["lookup.expand"].tap()
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(bottomFrame.minY, details.frame.minY, "The final paragraph sits beneath the sheet.")
+        let bottomSource = popup.staticTexts["lookup.source-phrase"]
+        XCTAssertTrue(bottomSource.waitForExistence(timeout: 5))
+        XCTAssertTrue(bottomSource.isHittable)
+        XCTAssertEqual(bottomSource.label, "From the page: We looked after it.")
+        let lowerGlossary = text(in: popup, containing: "harbor lantern")
+        XCTAssertTrue(lowerGlossary.waitForExistence(timeout: 5))
+        try tapGlossaryWord("harbor", in: lowerGlossary)
+        XCTAssertTrue(text(in: popup, containing: "A coastal inlet used for mooring.").waitForExistence(timeout: 5))
+        XCTAssertTrue(bottomSource.isHittable)
+        XCTAssertEqual(bottomSource.label, "From the page: We looked after it.")
+        attach("reading-dictionary-bottom")
+        popup.buttons["lookup.back"].tap()
+        XCTAssertTrue(popup.staticTexts["look after"].waitForExistence(timeout: 5))
+        XCTAssertEqual(bottomSource.label, "From the page: We looked after it.")
+        popup.buttons["lookup.close"].tap()
+        XCTAssertTrue(details.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(popup.buttons["lookup.expand"].waitForExistence(timeout: 5))
+        XCTAssertFalse(bottomSource.exists)
+        XCTAssertEqual(finalParagraph.frame.midY, bottomFrame.midY, accuracy: 0.5)
     }
 
     @MainActor

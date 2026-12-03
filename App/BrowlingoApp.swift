@@ -1,4 +1,5 @@
 import Observation
+import QuartzCore
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -790,6 +791,7 @@ private struct BrowserView: View {
     @State private var sheet: PageSheet?
     @State private var showingLookupDetails = false
     @State private var lookupDetailsAtReadingHeight = false
+    @State private var lookupDetailsSource: DictionaryLookupDetails.Source?
     @State private var showingDictionaryAssignments = false
     @State private var estimate: PageEstimate?
     @State private var estimateFailure: String?
@@ -870,11 +872,7 @@ private struct BrowserView: View {
                                     DictionaryPopupView(popup: popup, library: library, close: browser.resetReading,
                                                         compact: true, detailsPresented: showingLookupDetails,
                                                         showDetails: {
-                                                            lookupDetailsAtReadingHeight = anchor != nil &&
-                                                                horizontalSizeClass == .compact &&
-                                                                verticalSizeClass == .regular &&
-                                                                !dynamicTypeSize.isAccessibilitySize
-                                                            showingLookupDetails = true
+                                                            openLookupDetails(for: popup, anchor: anchor)
                                                         },
                                                         performSetup: openDictionarySetup)
                                         .accessibilityHidden(showingDictionaryAssignments)
@@ -888,8 +886,9 @@ private struct BrowserView: View {
             .onAppear(perform: updateAddress)
             .onChange(of: browser.currentURL) { _, _ in updateAddress() }
             // The browser owns the full sheet independently of the transient word preview.
-            .sheet(isPresented: $showingLookupDetails) {
+            .sheet(isPresented: $showingLookupDetails, onDismiss: { lookupDetailsSource = nil }) {
                 DictionaryLookupDetails(library: library, startsAtReadingHeight: lookupDetailsAtReadingHeight,
+                                        source: lookupDetailsSource,
                                         close: { showingLookupDetails = false })
             }
             .sheet(isPresented: $showingDictionaryAssignments) {
@@ -1251,6 +1250,22 @@ private struct BrowserView: View {
         } catch { library.error = error.localizedDescription }
     }
 
+    private func openLookupDetails(for popup: LookupPanel, anchor: LookupAnchor?) {
+        lookupDetailsAtReadingHeight = anchor != nil && horizontalSizeClass == .compact &&
+            verticalSizeClass == .regular && !dynamicTypeSize.isAccessibilitySize
+        lookupDetailsSource = nil
+        if lookupDetailsAtReadingHeight, let anchor {
+            let excerpt = popup.request.studyContext?.excerpt
+            let tappedText = popup.selection?.text ?? popup.request.sourceWord
+            if let phrase = [excerpt, tappedText].compactMap({ $0 }).first(where: {
+                !$0.isEmpty && $0.utf16.count <= 64
+            }) {
+                lookupDetailsSource = .init(phrase: phrase, anchor: anchor, webView: browser.webView)
+            }
+        }
+        showingLookupDetails = true
+    }
+
     private func submitAddress() {
         editingAddress = false
         browser.open(address, searchFor: library.searchSettings(for:))
@@ -1300,15 +1315,46 @@ struct DictionaryPopupView: View {
 
 @MainActor
 struct DictionaryLookupDetails: View {
+    @MainActor
+    struct Source {
+        let phrase: String
+        weak var webView: WKWebView?
+        let viewport: CGRect
+        let scrollOffset: CGPoint
+        let zoomScale: CGFloat
+        let rect: CGRect
+
+        init(phrase: String, anchor: LookupAnchor, webView: WKWebView) {
+            self.phrase = phrase
+            self.webView = webView
+            viewport = webView.bounds.inset(by: webView.scrollView.adjustedContentInset)
+            scrollOffset = webView.scrollView.contentOffset
+            zoomScale = webView.scrollView.zoomScale
+            rect = anchor.rect(in: viewport)
+        }
+
+        func currentView(in window: UIWindow) -> WKWebView? {
+            guard !rect.isEmpty, let webView, webView.window === window,
+                  webView.bounds.inset(by: webView.scrollView.adjustedContentInset) == viewport,
+                  webView.scrollView.contentOffset == scrollOffset,
+                  webView.scrollView.zoomScale == zoomScale else { return nil }
+            return webView
+        }
+    }
+
     private static let readingHeight = PresentationDetent.fraction(0.36)
     let library: LibraryModel
     let close: () -> Void
+    private let source: Source?
     private let restingDetent: PresentationDetent
     @State private var detent: PresentationDetent
+    @State private var sourceCovered = false
 
-    init(library: LibraryModel, startsAtReadingHeight: Bool = false, close: @escaping () -> Void) {
+    init(library: LibraryModel, startsAtReadingHeight: Bool = false, source: Source? = nil,
+         close: @escaping () -> Void) {
         self.library = library
         self.close = close
+        self.source = source
         let restingDetent = startsAtReadingHeight ? Self.readingHeight : .medium
         self.restingDetent = restingDetent
         _detent = State(initialValue: restingDetent)
@@ -1317,13 +1363,82 @@ struct DictionaryLookupDetails: View {
     var body: some View {
         NavigationStack {
             if let current = library.popup {
-                DictionaryLookupContent(popup: current, library: library, close: close, expand: nil, performSetup: nil)
+                DictionaryLookupContent(popup: current, library: library, close: close, expand: nil,
+                                        performSetup: nil, sourcePhrase: sourceCovered ? source?.phrase : nil)
                     .padding()
                     .navigationTitle("Dictionary lookup")
                     .navigationBarTitleDisplayMode(.inline)
             }
         }
+        .background {
+            if let source {
+                LookupSheetCoverage(source: source, covered: $sourceCovered)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .presentationDetents([restingDetent, .large], selection: $detent)
+    }
+}
+
+@MainActor
+private struct LookupSheetCoverage: UIViewRepresentable {
+    let source: DictionaryLookupDetails.Source
+    @Binding var covered: Bool
+
+    func makeUIView(context: Context) -> Probe { Probe() }
+
+    func updateUIView(_ view: Probe, context: Context) {
+        view.source = source
+        view.report = { value in if covered != value { covered = value } }
+    }
+
+    static func dismantleUIView(_ view: Probe, coordinator: ()) {
+        view.stop()
+    }
+
+    final class Probe: UIView {
+        var source: DictionaryLookupDetails.Source?
+        var report: ((Bool) -> Void)?
+        private var displayLink: CADisplayLink?
+        private weak var presentedView: UIView?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            stop()
+            guard window != nil else { return }
+            let link = CADisplayLink(target: self, selector: #selector(sample))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 15)
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        }
+
+        func stop() {
+            displayLink?.invalidate()
+            displayLink = nil
+            presentedView = nil
+        }
+
+        @objc private func sample() {
+            guard let source, let window, let origin = source.currentView(in: window) else {
+                report?(false)
+                return
+            }
+            if presentedView == nil {
+                presentedView = sequence(first: self as UIResponder, next: { $0.next })
+                    .compactMap { ($0 as? UIViewController)?.sheetPresentationController?.presentedView }
+                    .first { isDescendant(of: $0) }
+            }
+            guard let sheet = presentedView, sheet.window === window else { return }
+            // A detent can move the sheet before either host lays out again.
+            if let screen = window.layer.presentation(),
+               let sheetLayer = sheet.layer.presentation(), let sourceLayer = origin.layer.presentation() {
+                report?(sheetLayer.convert(sheetLayer.bounds, to: screen)
+                    .intersects(sourceLayer.convert(source.rect, to: screen)))
+            } else {
+                report?(sheet.convert(sheet.bounds, to: window).intersects(origin.convert(source.rect, to: window)))
+            }
+        }
     }
 }
 
@@ -1341,6 +1456,7 @@ private struct DictionaryLookupContent: View {
     let close: () -> Void
     let expand: (() -> Void)?
     let performSetup: ((DictionaryLookupSetup) -> Void)?
+    var sourcePhrase: String? = nil
     @State private var pendingSave: PendingSave?
     private var compact: Bool { expand != nil }
 
@@ -1354,9 +1470,16 @@ private struct DictionaryLookupContent: View {
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     heading
+                    if let sourcePhrase {
+                        Text("From the page: \(sourcePhrase)")
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("lookup.source-phrase")
+                    }
                     if let word = popup.selection?.text ?? popup.request.sourceWord,
                        let term = popup.definitions?.first?.term,
-                       word.caseInsensitiveCompare(term) != .orderedSame {
+                       word.caseInsensitiveCompare(term) != .orderedSame,
+                       sourcePhrase?.range(of: word, options: .caseInsensitive) == nil {
                         Text("Looked up: \(word)").font(.caption).foregroundStyle(.secondary)
                     }
                     if let message = popup.message {
@@ -1618,15 +1741,14 @@ struct LookupPlacement: Layout {
                         anchor: .topLeading, proposal: ProposedViewSize(width: width, height: height))
             return
         }
-        let left = viewport.minX + CGFloat(anchor.left) * viewport.width
-        let right = viewport.minX + CGFloat(anchor.right) * viewport.width
-        let top = viewport.minY + CGFloat(anchor.top) * viewport.height
-        let bottom = viewport.minY + CGFloat(anchor.bottom) * viewport.height
+        let source = anchor.rect(in: viewport)
+        let top = source.minY
+        let bottom = source.maxY
         let above = max(0, top - 8 - safe.minY)
         let below = max(0, safe.maxY - (bottom + 8))
         let placeBelow = below >= ideal || below >= above
         let height = min(ideal, placeBelow ? below : above)
-        let x = min(max((left + right - width) / 2, safe.minX), safe.maxX - width)
+        let x = min(max(source.midX - width / 2, safe.minX), safe.maxX - width)
         let y = placeBelow ? bottom + 8 : top - 8 - height
         panel.place(at: CGPoint(x: x, y: y), anchor: .topLeading,
                     proposal: ProposedViewSize(width: width, height: height))
