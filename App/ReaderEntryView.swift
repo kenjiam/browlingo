@@ -8,10 +8,12 @@ final class PublicationSchemeHandler: NSObject, WKURLSchemeHandler {
     private let assets: [String: PublicationAsset]
     private let pages: Set<String>
     let containsOCRText: Bool
+    let epubDigest: Data?
 
     init(_ book: LocalPublication) {
         assets = book.assets
         containsOCRText = book.containsOCRText
+        epubDigest = book.epubDigest
         pages = Set(book.pages)
     }
 
@@ -51,6 +53,11 @@ struct ReaderEntryView: View {
         let browser: BrowserController
         let startingPage: Int
         let entry: ReaderLibraryEntry?
+
+        var startingPosition: EPUBReadingPosition? {
+            guard entry?.pagePath == publication.pages[startingPage] else { return nil }
+            return entry?.epubPosition
+        }
     }
 
     private struct Descriptor {
@@ -88,6 +95,7 @@ struct ReaderEntryView: View {
             } else if let opened {
                 LocalPublicationView(book: opened.publication, library: library, isActive: isActive,
                                      browser: opened.browser, startingPage: opened.startingPage,
+                                     startingPosition: opened.startingPosition,
                                      savedDirection: opened.entry?.direction, positionChanged: { index in
                     rememberPosition(index, in: opened)
                 }, directionChanged: { direction in
@@ -231,6 +239,17 @@ struct ReaderEntryView: View {
     private func present(_ book: LocalPublication, entry: ReaderLibraryEntry?) {
         let browser = BrowserController(publication: PublicationSchemeHandler(book))
         browser.webView.allowsBackForwardNavigationGestures = false
+        if entry?.kind == .epub, let id = entry?.id {
+            let pages = book.pages
+            browser.onEPUBPosition = { [weak catalog] path, position in
+                guard let index = pages.firstIndex(of: path) else { return }
+                catalog?.update(id) {
+                    $0.page = index
+                    $0.pagePath = path
+                    $0.epubPosition = position
+                }
+            }
+        }
         opened = OpenBook(publication: book, browser: browser, startingPage: entry?.position(in: book.pages) ?? 0,
                           entry: entry)
     }
@@ -239,6 +258,7 @@ struct ReaderEntryView: View {
         guard opened?.id == book.id, let id = book.entry?.id,
               book.publication.pages.indices.contains(index) else { return }
         catalog.update(id) {
+            if $0.pagePath != book.publication.pages[index] { $0.epubPosition = nil }
             $0.page = index
             $0.pagePath = book.publication.pages[index]
         }
@@ -252,6 +272,7 @@ private struct LocalPublicationView: View {
     let isActive: Bool
 
     let browser: BrowserController
+    let startingPosition: EPUBReadingPosition?
     let positionChanged: (Int) -> Void
     let directionChanged: (ReaderDirection) -> Void
 
@@ -261,14 +282,17 @@ private struct LocalPublicationView: View {
     @State private var lookupAnchor: LookupAnchor?
     @State private var preparationFailed = false
     @State private var highlightsEnabled = false
+    @Environment(\.scenePhase) private var scenePhase
 
     init(book: LocalPublication, library: LibraryModel, isActive: Bool, browser: BrowserController,
-         startingPage: Int, savedDirection: ReaderDirection?, positionChanged: @escaping (Int) -> Void,
+         startingPage: Int, startingPosition: EPUBReadingPosition?, savedDirection: ReaderDirection?,
+         positionChanged: @escaping (Int) -> Void,
          directionChanged: @escaping (ReaderDirection) -> Void) {
         self.book = book
         self.library = library
         self.isActive = isActive
         self.browser = browser
+        self.startingPosition = startingPosition
         self.positionChanged = positionChanged
         self.directionChanged = directionChanged
         _page = State(initialValue: startingPage)
@@ -340,10 +364,14 @@ private struct LocalPublicationView: View {
             if active {
                 listenForLookup()
             } else {
+                browser.saveEPUBPosition(immediately: true)
                 browser.onLookup = nil
                 browser.resetReading()
                 library.lookup(nil)
             }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { browser.saveEPUBPosition(immediately: true) }
         }
         .onChange(of: library.activeProfile?.id) { _, _ in
             highlightsEnabled = false
@@ -363,6 +391,7 @@ private struct LocalPublicationView: View {
             if lookupAnchor != nil { lookupAnchor = nil }
         }
         .onDisappear {
+            browser.saveEPUBPosition(immediately: true)
             pageSwipe.detach()
             browser.onLookup = nil
             if isActive { library.lookup(nil) }
@@ -372,7 +401,7 @@ private struct LocalPublicationView: View {
             do {
                 try await browser.preparePublication()
                 try Task.checkCancellation()
-                show(page)
+                browser.openPublicationPage(book.pages[page], restoring: startingPosition)
             } catch is CancellationError {} catch {
                 preparationFailed = true
             }

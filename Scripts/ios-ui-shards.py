@@ -63,6 +63,7 @@ SHARDS = {
         ),
         "testReaderOpensEPUBInSpineOrderAndSavesWordToReview": ("reader-epub-dictionary", "reader-epub-highlights"),
         "testReaderOpensMokuroAndLooksUpVerticalOCRText": ("reader-mokuro-vertical-dictionary", "reader-mokuro-highlights"),
+        "testReaderResumesEPUBTextAfterClosingAndRelaunching": ("reader-epub-resumed-text",),
         "testVideoPlaybackUpdatesTappableSubtitlesAndSavesWord": ("reader-video-subtitles",),
     },
 }

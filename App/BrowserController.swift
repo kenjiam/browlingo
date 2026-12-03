@@ -119,6 +119,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     var onLookup: ((LookupRequest?) -> Void)?
     var onPageChange: ((BrowserEntry, Bool) -> Void)?
     var onPageTitleChange: ((BrowserEntry) -> Void)?
+    @ObservationIgnored var onEPUBPosition: ((String, EPUBReadingPosition?) -> Void)?
 
     private struct RequestedNavigation {
         let navigation: WKNavigation
@@ -146,6 +147,9 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     @ObservationIgnored private var userNavigationURL: URL?
     @ObservationIgnored private var committedVisitRevision = 0
     @ObservationIgnored private var reportedVisit: (revision: Int, url: URL)?
+    @ObservationIgnored private var epubRestore: (navigation: WKNavigation, text: EPUBReadingPosition.TextLocation)?
+    @ObservationIgnored private var epubReadyRevision: Int?
+    @ObservationIgnored private var epubCaptureTask: Task<Void, Never>?
     #if DEBUG
     private var testPages: Set<URL> = []
     #endif
@@ -207,7 +211,10 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
             },
             webView.observe(\.bounds) { [weak self] _, _ in Task { @MainActor in self?.viewportRevision &+= 1 } },
             webView.scrollView.observe(\.contentOffset) { [weak self] _, _ in
-                Task { @MainActor in self?.viewportRevision &+= 1 }
+                Task { @MainActor in
+                    self?.viewportRevision &+= 1
+                    self?.saveEPUBPosition()
+                }
             },
             webView.scrollView.observe(\.zoomScale) { [weak self] _, _ in
                 Task { @MainActor in self?.viewportRevision &+= 1 }
@@ -241,11 +248,63 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.configuration.userContentController.add(blocker)
     }
 
-    func openPublicationPage(_ path: String) {
+    func openPublicationPage(_ path: String, restoring position: EPUBReadingPosition? = nil) {
         guard let url = PublicationPath.url(path), publication?.permitsPage(url) == true else { return }
         if mode != .reading { toggleMode() }
         hasOpenedPage = true
-        webView.load(URLRequest(url: url))
+        let navigation = webView.load(URLRequest(url: url))
+        guard let digest = publication?.epubDigest else { return }
+        trackRequest(navigation)
+        epubRestore = nil
+        if let navigation, let position, position.matches(digest) {
+            epubRestore = (navigation, position.text)
+        }
+    }
+
+    func saveEPUBPosition(immediately: Bool = false) {
+        guard let onEPUBPosition, let digest = publication?.epubDigest, let page,
+              epubReadyRevision == page.revision, requestedNavigation == nil,
+              immediately || webView.window != nil,
+              let path = PublicationPath.path(of: page.url) else { return }
+        epubCaptureTask?.cancel()
+        epubCaptureTask = Task {
+            if !immediately { try? await Task.sleep(for: .milliseconds(250)) }
+            guard !Task.isCancelled, requestedNavigation == nil, isCurrent(page),
+                  immediately || webView.window != nil else { return }
+            let scroll = webView.scrollView
+            guard !scroll.isZooming, !scroll.isZoomBouncing, abs(scroll.zoomScale - scroll.minimumZoomScale) < 0.01,
+                  let payload = try? await webView.callAsyncJavaScript(
+                    "return JSON.stringify(globalThis.browlingoEPUBLocation?.());",
+                    arguments: [:], in: nil, contentWorld: world
+                  ) as? String,
+                  !Task.isCancelled, requestedNavigation == nil, isCurrent(page) else { return }
+            if payload == "null" {
+                onEPUBPosition(path, nil)
+            } else if payload.utf8.count <= 1_024,
+                      let text = try? JSONDecoder().decode(EPUBReadingPosition.TextLocation.self, from: Data(payload.utf8)),
+                      text.isValid {
+                onEPUBPosition(path, EPUBReadingPosition(digest: digest, text: text))
+            }
+        }
+    }
+
+    private func finishEPUBLoad(_ navigation: WKNavigation) {
+        guard publication?.epubDigest != nil, let page else { return }
+        guard let restore = epubRestore, restore.navigation === navigation else {
+            epubReadyRevision = page.revision
+            return
+        }
+        epubRestore = nil
+        Task {
+            guard requestedNavigation == nil, isCurrent(page) else { return }
+            let text = restore.text
+            _ = try? await webView.callAsyncJavaScript(
+                "return await globalThis.browlingoRestoreEPUBLocation?.(nodePath, offset, lineTop);",
+                arguments: ["nodePath": text.nodePath, "offset": text.offset, "lineTop": text.lineTop],
+                in: nil, contentWorld: world
+            )
+            if requestedNavigation == nil, isCurrent(page) { epubReadyRevision = page.revision }
+        }
     }
 
     func open(_ address: String, searchFor: (String) -> SearchSettings?) {
@@ -659,6 +718,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         requestedNavigation = nil
         userNavigationURL = nil
         activeNavigation = navigation
+        if epubRestore?.navigation !== navigation { epubRestore = nil }
         error = nil
         pageIsCommitted = false
         pageRevision &+= 1
@@ -679,6 +739,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard requestedNavigation == nil, activeNavigation === navigation else { return }
         refresh()
         recordCurrentPage()
+        if let navigation { finishEPUBLoad(navigation) }
     }
 
     private func recordCurrentPage(titleOnly: Bool = false) {
@@ -710,6 +771,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         requestedNavigation = nil
         activeNavigation = nil
+        epubRestore = nil
         userNavigationURL = nil
         pageIsCommitted = false
         pageRevision &+= 1
@@ -725,6 +787,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
             guard activeNavigation === navigation else { return }
         }
         activeNavigation = nil
+        epubRestore = nil
         userNavigationURL = nil
         // A failed provisional navigation may leave the previous document visible.
         pageIsCommitted = webView.url != nil

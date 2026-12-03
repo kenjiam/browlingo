@@ -26,11 +26,33 @@ struct ReaderLibraryEntry: Identifiable, Codable, Equatable, Sendable {
     var direction: ReaderDirection?
     var page = 0
     var pagePath: String?
+    var epubPosition: EPUBReadingPosition?
     var openedAt = Date()
 
     func position(in pages: [String]) -> Int {
         if pages.indices.contains(page), pages[page] == pagePath { return page }
         return pagePath.flatMap { pages.firstIndex(of: $0) } ?? 0
+    }
+}
+
+struct EPUBReadingPosition: Codable, Equatable, Sendable {
+    struct TextLocation: Codable, Equatable, Sendable {
+        let nodePath: [Int]
+        let offset: Int
+        let lineTop: Int
+
+        var isValid: Bool {
+            (1...64).contains(nodePath.count) && nodePath.allSatisfy { (0..<2_097_152).contains($0) } &&
+                (0..<2_097_152).contains(offset) && (-256...256).contains(lineTop)
+        }
+    }
+
+    var version = 1
+    let digest: Data
+    let text: TextLocation
+
+    func matches(_ digest: Data) -> Bool {
+        version == 1 && self.digest == digest && text.isValid
     }
 }
 

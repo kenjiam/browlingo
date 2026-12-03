@@ -7,12 +7,13 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     private func startApp(language: String? = nil, servePacks: Bool = true, wordIndex: Bool = false,
                           restoredPage: String? = nil, translation: Bool = false, textImport: Bool = false,
-                          dictionaryPicker: Bool = false) -> XCUIApplication {
+                          dictionaryPicker: Bool = false, legacyEPUB: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launchEnvironment["BROWLINGO_TEST_LIBRARY"] = libraryID
         if textImport { app.launchEnvironment["BROWLINGO_TEST_TEXT_IMPORT"] = "1" }
         if dictionaryPicker { app.launchEnvironment["BROWLINGO_TEST_DICTIONARY_PICKER"] = "1" }
+        if legacyEPUB { app.launchEnvironment["BROWLINGO_TEST_LEGACY_EPUB"] = "1" }
         if translation { app.launchEnvironment["BROWLINGO_TEST_TRANSLATE"] = "1" }
         if wordIndex { app.launchEnvironment["BROWLINGO_TEST_WORD_INDEX"] = "1" }
         if restoredPage != nil { app.launchEnvironment["BROWLINGO_TEST_RESTORE_BROWSER"] = "1" }
@@ -175,6 +176,68 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(relaunched.webViews.firstMatch.staticTexts["Harbor notes"].waitForExistence(timeout: 10))
         XCTAssertEqual(relaunched.staticTexts["reader.position"].label, "2 of 2")
         XCTAssertLessThan(relaunched.buttons["Next page"].frame.midX, relaunched.buttons["Previous page"].frame.midX)
+    }
+
+    @MainActor
+    func testReaderResumesEPUBTextAfterClosingAndRelaunching() {
+        let app = startApp(legacyEPUB: true)
+        openReader("readers.publications", in: app)
+        app.buttons["Open test EPUB"].tap()
+        let web = app.webViews.firstMatch
+        XCTAssertTrue(web.staticTexts["Window notes"].waitForExistence(timeout: 10))
+        app.buttons["reader.direction"].tap()
+        app.buttons["Right to left"].tap()
+        app.buttons["Next page"].tap()
+
+        let chapter = web.staticTexts["Harbor notes"]
+        let marker = web.staticTexts["The brass bell"]
+        XCTAssertTrue(chapter.waitForExistence(timeout: 5))
+        XCTAssertFalse(marker.isHittable)
+        for _ in 0..<5 {
+            if marker.isHittable && !chapter.isHittable { break }
+            web.swipeUp(velocity: .slow)
+        }
+        guard marker.isHittable, !chapter.isHittable else {
+            XCTFail("The reader did not reach the text below the chapter start.")
+            return
+        }
+        let readingY = marker.frame.midY - web.frame.minY
+
+        app.navigationBars.buttons.firstMatch.tap()
+        openReader("library.local.epub", in: app)
+        let returned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: marker)
+        XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 8), .completed)
+        XCTAssertTrue(web.frame.contains(CGPoint(x: marker.frame.midX, y: marker.frame.midY)))
+        XCTAssertEqual(marker.frame.midY - web.frame.minY, readingY, accuracy: 95)
+
+        app.tabBars.buttons["Learning"].tap()
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(marker.isHittable)
+
+        app.terminate()
+        let relaunched = startApp()
+        openReader("library.local.epub", in: relaunched)
+        let reopenedWeb = relaunched.webViews.firstMatch
+        let reopenedMarker = reopenedWeb.staticTexts["The brass bell"]
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: reopenedMarker)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 8), .completed)
+        XCTAssertTrue(reopenedWeb.frame.contains(CGPoint(x: reopenedMarker.frame.midX, y: reopenedMarker.frame.midY)))
+        XCTAssertEqual(reopenedMarker.frame.midY - reopenedWeb.frame.minY, readingY, accuracy: 95)
+        XCTAssertFalse(reopenedWeb.staticTexts["Harbor notes"].isHittable)
+        XCTAssertEqual(relaunched.staticTexts["reader.position"].label, "2 of 2")
+        XCTAssertLessThan(relaunched.buttons["Next page"].frame.midX, relaunched.buttons["Previous page"].frame.midX)
+        attach("reader-epub-resumed-text")
+
+        relaunched.navigationBars.buttons.firstMatch.tap()
+        let ebooks = relaunched.descendants(matching: .any).matching(identifier: "library.local.epub")
+        XCTAssertEqual(ebooks.count, 2)
+        ebooks.element(boundBy: 1).tap()
+        let legacyChapter = reopenedWeb.staticTexts["Harbor notes"]
+        XCTAssertTrue(legacyChapter.waitForExistence(timeout: 10))
+        XCTAssertTrue(legacyChapter.isHittable)
+        XCTAssertFalse(reopenedMarker.isHittable)
+        XCTAssertEqual(relaunched.staticTexts["reader.position"].label, "2 of 2")
+        XCTAssertGreaterThan(relaunched.buttons["Next page"].frame.midX, relaunched.buttons["Previous page"].frame.midX)
     }
 
     @MainActor

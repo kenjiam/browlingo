@@ -80,12 +80,44 @@ def make_epub(target, art, version):
       <iframe src="https://example.invalid/frame" title="Remote frame"></iframe>
     """
     style = '<link rel="stylesheet" type="text/css" href="../styles/main.css" />'
+    harbor_notes = """
+      <h1 id="harbor">Harbor notes</h1>
+      <p>A blue skiff rocked against a rope marked with red paint.</p>
+      <p>At the foot of the stairs, Mara stopped to empty the rain from her boots. She had carried a
+      folded list from the workshop to the quay, and the ink was still dry. The boat owner had asked
+      for two short boards and a new handle for the hatch. She would measure the handle herself,
+      because an old repair had left the screws closer together on one side.</p>
+      <p>She set the boards on a bench facing the water. A ferry had just left the slip. For a little
+      while its wake made the planks rise and fall against the stone. The gulls kept their places on
+      the rails, and the rope on the skiff made a soft sound each time it drew tight.</p>
+      <p>Across the harbor, someone raised a red awning above a stall. There was no wind under the
+      workshop window, but here it came through the gap between the sheds. Mara held the corner of
+      the list against her knee and wrote the first measurement in pencil. When the water calmed,
+      she checked the second measurement and put a box around it.</p>
+      <p>She waited while a cart rolled past the bench. One wheel had lost a strip of rubber, so she
+      could hear it once each turn until the cart reached the far end of the pier. As the sound grew
+      faint, the bell over the harbor office rang. She left the boards on their narrow edges to dry.</p>
+      <h2>The brass bell</h2>
+      <p>From the steps, the bell sounded closer than it looked. Mara stood still and counted the
+      space between the strokes. When the last note had faded, she put the list in her pocket and
+      turned the skiff toward the slip. The faded red mark on the rope was level with the ring.</p>
+      <p>She asked the keeper why the bell hung beneath a roof. He pointed to the lines left by the
+      rain on the stone wall. In winter the water froze where those lines met the edge of the roof.
+      A narrow board kept the drips from freezing on the bell, but it had split during the last
+      storm. He laid the two pieces on the counter and asked if she could trace the shape.</p>
+      <p>Mara drew around the longer piece and marked its three holes. The shortest edge had been
+      cut on a slant so that rain would fall away from the wall. She folded the drawing along that
+      edge and slid it into the list. By the time she came out, the sky had cleared over the ferry
+      landing, and the boards on the bench were dry enough to carry.</p>
+      <p>At the workshop she put the drawings under a clean weight. The green clock above the door
+      was slow, and for once she knew exactly how far behind it was. She made a note in the margin
+      to bring a screwdriver back to the harbor before the evening ferry.</p>
+    """
     chapters = [
         xhtml(chapter_titles[0], first, style +
               '<link rel="preconnect" href="https://example.invalid/" />'
               '<style>@import url(https://example.invalid/inline.css);</style>'),
-        xhtml(chapter_titles[1], '<h1 id="harbor">Harbor notes</h1>'
-              '<p>A blue skiff rocked against a rope marked with red paint.</p>', style),
+        xhtml(chapter_titles[1], harbor_notes, style),
     ]
     if version == 3:
         nav_name = "nav.xhtml"

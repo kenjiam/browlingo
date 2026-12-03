@@ -189,16 +189,26 @@ final class MediaReaderTests: XCTestCase {
         let migrated = try XCTUnwrap(library.entries.first)
         XCTAssertEqual(migrated.kind, .epub)
         XCTAssertEqual(migrated.position(in: ["one.xhtml", "two.xhtml"]), 1)
+        XCTAssertNil(migrated.epubPosition)
         let opened = library.open(.epub, title: "Book", source: try PublicationResume.bookmark(for: book))
         XCTAssertEqual(opened.id, migrated.id)
-        library.update(opened.id) { $0.direction = .rightToLeft }
+        let position = EPUBReadingPosition(digest: Data(repeating: 1, count: 32),
+                                           text: .init(nodePath: [3, 0], offset: 42, lineTop: -4))
+        library.update(opened.id) {
+            $0.direction = .rightToLeft
+            $0.epubPosition = position
+        }
         let savedVideo = library.open(.video, title: "Video", source: videoBookmark)
         library.update(savedVideo.id) { $0.companion = captionsBookmark }
         XCTAssertNil(library.issue)
 
         let reloaded = ReaderLibrary(resumeFile: resume)
         XCTAssertEqual(reloaded.entries.count, 2)
-        XCTAssertEqual(reloaded.entries.first(where: { $0.id == opened.id })?.direction, .rightToLeft)
+        let savedBook = try XCTUnwrap(reloaded.entries.first { $0.id == opened.id })
+        XCTAssertEqual(savedBook.direction, .rightToLeft)
+        XCTAssertEqual(savedBook.epubPosition, position)
+        XCTAssertTrue(savedBook.epubPosition?.matches(position.digest) == true)
+        XCTAssertFalse(savedBook.epubPosition?.matches(Data(repeating: 2, count: 32)) == true)
         let reopened = reloaded.open(.video, title: "Video", source: videoBookmark)
         XCTAssertEqual(reopened.id, savedVideo.id)
         let companion = try XCTUnwrap(reopened.companion)

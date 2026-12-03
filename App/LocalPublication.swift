@@ -32,6 +32,7 @@ struct LocalPublication: Sendable {
     let pages: [String]
     let assets: [String: PublicationAsset]
     var containsOCRText = false
+    var epubDigest: Data?
 
     static func html(title: String, head: String = "", body: String) -> PublicationAsset {
         let document = """

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 enum EPUBPublication {
@@ -88,7 +89,8 @@ enum EPUBPublication {
             assets[path] = safe
         }
         guard chapterPaths.allSatisfy({ assets[$0]?.mimeType == "text/html" }) else { throw PublicationError.invalidEPUB }
-        return LocalPublication(title: displayTitle, pages: chapterPaths, assets: assets)
+        return LocalPublication(title: displayTitle, pages: chapterPaths, assets: assets,
+                                epubDigest: Data(SHA256.hash(data: data)))
     }
 
     private static func checkEncryption(_ zip: BoundedZIP) throws -> Bool {

@@ -82,7 +82,17 @@ private struct ReaderLibraryView: View {
             }
         }
         .task {
-            if catalog == nil { catalog = ReaderLibrary(resumeFile: resumeFile) }
+            guard catalog == nil else { return }
+            #if DEBUG
+            if testFixtures, ProcessInfo.processInfo.environment["BROWLINGO_TEST_LEGACY_EPUB"] == "1",
+               !FileManager.default.fileExists(atPath: resumeFile.path),
+               let fixture = Bundle.main.url(forResource: "TestReader2", withExtension: "epub"),
+               let bookmark = try? PublicationResume.bookmark(for: fixture) {
+                try? PublicationResume(kind: .epub, source: bookmark, images: nil, title: "Legacy harbor fixture",
+                                       index: 1, path: "OEBPS/chapters/chapter-1.xhtml").save(to: resumeFile)
+            }
+            #endif
+            catalog = ReaderLibrary(resumeFile: resumeFile)
         }
         .alert("Save to Library", isPresented: Binding(
             get: { catalog?.issue != nil }, set: { if !$0 { catalog?.clearIssue() } }

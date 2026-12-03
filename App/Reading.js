@@ -115,6 +115,78 @@
     return anchor[0] < anchor[2] && anchor[1] < anchor[3] ? anchor : undefined;
   }
 
+  function epubViewport() {
+    const viewport = window.visualViewport;
+    const page = document.scrollingElement;
+    if (!viewport || !page || Math.abs(viewport.scale - 1) > 0.01 ||
+        viewport.width < 32 || viewport.height < 32 || page.scrollWidth > page.clientWidth + 2) return;
+    return viewport;
+  }
+
+  function glyphRect(node, offset) {
+    if (node?.nodeType !== Node.TEXT_NODE || offset < 0 || offset >= node.length ||
+        !node.data[offset].trim()) return;
+    const style = getComputedStyle(node.parentElement);
+    if (style.writingMode !== "horizontal-tb" || style.visibility !== "visible" ||
+        node.parentElement.closest("rt, rp, [hidden]")) return;
+    const range = document.createRange();
+    range.setStart(node, offset);
+    range.setEnd(node, offset + 1);
+    return Array.from(range.getClientRects()).find(rect => rect.width > 0 && rect.height > 0);
+  }
+
+  globalThis.browlingoEPUBLocation = () => {
+    const viewport = epubViewport();
+    if (!viewport || !document.body) return;
+    if (window.scrollY <= 1) return null;
+    const { offsetLeft, offsetTop, width, height } = viewport;
+    // Locate a glyph near the top of the viewport, including in a paragraph taller than the screen.
+    for (let dy = 4; dy < Math.min(200, height); dy += 12) {
+      const y = offsetTop + dy;
+      for (const fraction of [0.5, 0.25, 0.75, 0.05, 0.95]) {
+        const caret = document.caretRangeFromPoint(offsetLeft + width * fraction, y);
+        if (!caret || !document.body.contains(caret.startContainer)) continue;
+        const node = caret.startContainer;
+        for (const offset of [caret.startOffset, caret.startOffset - 1]) {
+          const rect = glyphRect(node, offset);
+          if (!rect || rect.top > y || rect.bottom < y ||
+              rect.right <= offsetLeft || rect.left >= offsetLeft + width) continue;
+          const nodePath = [];
+          for (let child = node; child !== document.body; child = child.parentNode) {
+            nodePath.push(Array.prototype.indexOf.call(child.parentNode.childNodes, child));
+          }
+          return { nodePath: nodePath.reverse(), offset, lineTop: Math.round(rect.top - offsetTop) };
+        }
+      }
+    }
+    return null;
+  };
+
+  globalThis.browlingoRestoreEPUBLocation = async (nodePath, offset, lineTop) => {
+    // Local resources have loaded. Let fonts settle and give WebKit a layout frame before scrolling.
+    const initialURL = location.href;
+    const input = new AbortController();
+    let interacted = false;
+    const options = { once: true, passive: true, signal: input.signal };
+    for (const event of ["pointerdown", "touchstart", "wheel", "keydown"]) {
+      addEventListener(event, () => { interacted = true; }, options);
+    }
+    try {
+      await document.fonts.ready;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const viewport = epubViewport();
+      if (!viewport || interacted || initialURL !== location.href || window.scrollY > 1) return;
+      const node = nodePath.reduce((parent, index) => parent?.childNodes[index], document.body);
+      const rect = glyphRect(node, offset);
+      if (!rect) return;
+      const page = document.scrollingElement;
+      const top = window.scrollY + rect.top - viewport.offsetTop - lineTop;
+      window.scrollTo({ top: Math.max(0, Math.min(top, page.scrollHeight - page.clientHeight)), behavior: "instant" });
+    } finally {
+      input.abort();
+    }
+  };
+
   function clearDictionarySelection() {
     dictionaryObserver?.disconnect();
     dictionaryObserver = undefined;
