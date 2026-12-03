@@ -19,6 +19,7 @@ struct LookupPanel {
     var progress: DictionaryLookupProgress?
     var selection: DictionarySelection?
     var message: String?
+    var setup: DictionaryLookupSetup?
     var savedDecks: [Int64: Set<Int64>] = [:]
     var hasMoreDefinitions = false
     var isLoadingMore = false
@@ -388,11 +389,12 @@ final class LibraryModel {
         guard activeProfile != nil, !importing, !changingProfile, !updatingDictionaries else { return }
         importing = true
         defer { importing = false }
+        let lookupID = popup?.id
         do {
             let source = storage
             let imported = try await source.importArchive(at: url)
-            lookup(nil)
             await refresh()
+            if popup?.id == lookupID { lookup(nil) }
             Task { await suggestTranslationData(for: imported.id, using: source) }
         } catch { self.error = error.localizedDescription }
     }
@@ -501,13 +503,8 @@ final class LibraryModel {
                 popup?.hasMoreDefinitions = page.hasMore
                 popup?.isLoadingMore = false
                 if definitions.isEmpty, initial {
-                    if dictionaries.isEmpty {
-                        popup?.message = String(localized: "Add a dictionary in Settings → Import Dictionary…")
-                    } else if !dictionaries.contains(where: \.enabled) {
-                        popup?.message = String(localized: "Enable a dictionary for this profile in Settings → Dictionary Assignments.")
-                    } else {
-                        popup?.message = String(localized: "No definition found.")
-                    }
+                    popup?.setup = page.setup
+                    if page.setup == nil { popup?.message = String(localized: "No definition found.") }
                 }
             } catch {
                 guard !Task.isCancelled, popup?.id == panel.id else { return }
@@ -549,6 +546,7 @@ private struct RootView: View {
     @State private var section = Section.browser
     @State private var initialized = false
     @State private var showingImporter = false
+    @State private var importProfileID: String?
     private let testSession: UUID?
     #if DEBUG
     private let inflectionTestFixture: InflectionLanguage?
@@ -603,7 +601,8 @@ private struct RootView: View {
         TabView(selection: $section) {
             Tab("Browser", systemImage: "safari", value: .browser) {
                 if let browser = browserSession.browser {
-                    BrowserView(browser: browser, session: browserSession, library: library, isActive: section == .browser)
+                    BrowserView(browser: browser, session: browserSession, library: library,
+                                isActive: section == .browser, importDictionary: openDictionaryImporter)
                         .id(browserSession.selectedID)
                 } else {
                     ProgressView("Opening browser…")
@@ -624,9 +623,8 @@ private struct RootView: View {
             }
             Tab("Settings", systemImage: "gearshape", value: .settings) {
                 NavigationStack {
-                    SettingsView(library: library, dictionaries: installedDictionarySettings) {
-                        showingImporter = true
-                    }
+                    SettingsView(library: library, dictionaries: installedDictionarySettings,
+                                 importDictionary: openDictionaryImporter)
                 }
             }
         }
@@ -649,8 +647,13 @@ private struct RootView: View {
             configureBrowser()
         }
         .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.zip]) { result in
+            let profileID = importProfileID
             switch result {
-            case .success(let url): Task { await library.importDictionary(url) }
+            case .success(let url):
+                Task {
+                    guard library.activeProfile?.id == profileID else { return }
+                    await library.importDictionary(url)
+                }
             case .failure(let error): library.error = error.localizedDescription
             }
         }
@@ -662,6 +665,13 @@ private struct RootView: View {
             Text(library.error ?? "")
         }
     }
+
+    private func openDictionaryImporter() {
+        guard let profileID = library.activeProfile?.id, !library.profileControlsDisabled else { return }
+        importProfileID = profileID
+        showingImporter = true
+    }
+
     private var installedDictionarySettings: some View {
         List {
             if library.importing { ProgressView("Importing dictionary…") }
@@ -690,6 +700,12 @@ private struct RootView: View {
                 }
                 .disabled(library.importing || library.changingProfile || library.activeProfile == nil)
             }
+            if let testSession, ProcessInfo.processInfo.environment["BROWLINGO_TEST_DICTIONARY_PICKER"] == "1",
+               let url = Bundle.main.url(forResource: "TestDictionary", withExtension: "zip"),
+               let data = try? Data(contentsOf: url) {
+                DictionaryPickerFixtureExport(fixture: DictionaryPickerFixture(data: data),
+                                              filename: "FirstDictionary-\(testSession.uuidString.prefix(8))")
+            }
             #endif
         }
         .overlay {
@@ -701,8 +717,8 @@ private struct RootView: View {
         .navigationTitle("Installed Dictionaries")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Import Dictionary…", systemImage: "square.and.arrow.down") { showingImporter = true }
-                    .disabled(library.importing || library.changingProfile || library.updatingDictionaries || library.activeProfile == nil)
+                Button("Import Dictionary…", systemImage: "square.and.arrow.down", action: openDictionaryImporter)
+                    .disabled(library.profileControlsDisabled || library.activeProfile == nil)
             }
         }
     }
@@ -724,6 +740,35 @@ private struct RootView: View {
     }
 }
 
+#if DEBUG
+private struct DictionaryPickerFixture: FileDocument {
+    static let readableContentTypes: [UTType] = [.zip]
+    let data: Data
+
+    init(data: Data) { self.data = data }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+        self.data = data
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
+private struct DictionaryPickerFixtureExport: View {
+    let fixture: DictionaryPickerFixture
+    let filename: String
+    @State private var exporting = false
+
+    var body: some View {
+        Button("Save fixture ZIP to Files") { exporting = true }
+            .fileExporter(isPresented: $exporting, document: fixture, contentType: .zip, defaultFilename: filename) { _ in }
+    }
+}
+#endif
+
 @MainActor
 private struct BrowserView: View {
     private enum PageSheet: String, Identifiable {
@@ -735,11 +780,13 @@ private struct BrowserView: View {
     let session: BrowserSession
     let library: LibraryModel
     let isActive: Bool
+    let importDictionary: () -> Void
     @State private var lookupInput = ""
     @State private var address = ""
     @State private var browserBarHeight: CGFloat = 0
     @State private var sheet: PageSheet?
     @State private var showingLookupDetails = false
+    @State private var showingDictionaryAssignments = false
     @State private var estimate: PageEstimate?
     @State private var estimateFailure: String?
     @State private var estimatePartial = false
@@ -817,8 +864,9 @@ private struct BrowserView: View {
                                 LookupPlacement(anchor: anchor, upperHalf: popup.request.upperHalf,
                                                 insets: browser.webView.scrollView.adjustedContentInset) {
                                     DictionaryPopupView(popup: popup, library: library, close: browser.resetReading,
-                                                        compact: true, showDetails: { showingLookupDetails = true })
-                                        .accessibilityHidden(showingLookupDetails)
+                                                        compact: true, showDetails: { showingLookupDetails = true },
+                                                        performSetup: openDictionarySetup)
+                                        .accessibilityHidden(showingLookupDetails || showingDictionaryAssignments)
                                 }
                             }
                         }
@@ -832,6 +880,16 @@ private struct BrowserView: View {
             .sheet(isPresented: $showingLookupDetails) {
                 DictionaryLookupDetails(library: library, close: { showingLookupDetails = false })
             }
+            .sheet(isPresented: $showingDictionaryAssignments) {
+                NavigationStack {
+                    ProfileDictionarySettings(library: library)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { showingDictionaryAssignments = false }
+                            }
+                        }
+                }
+            }
         }
         .onChange(of: library.popup == nil) { _, closed in
             if closed { showingLookupDetails = false }
@@ -839,6 +897,7 @@ private struct BrowserView: View {
         .onChange(of: library.activeProfile?.id) { _, _ in
             highlightsEnabled = false
             sheet = nil
+            showingDictionaryAssignments = false
         }
         .onChange(of: isActive && sheet == nil ? library.popup?.selection : nil) { _, selection in
             browser.updateDictionarySelection(selection)
@@ -898,6 +957,13 @@ private struct BrowserView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func openDictionarySetup(_ setup: DictionaryLookupSetup) {
+        switch setup {
+        case .importDictionary: importDictionary()
+        case .dictionaryAssignments: showingDictionaryAssignments = true
         }
     }
 
@@ -1186,20 +1252,23 @@ struct DictionaryPopupView: View {
     let close: () -> Void
     let compact: Bool
     let showDetails: (() -> Void)?
+    let performSetup: ((DictionaryLookupSetup) -> Void)?
     @State private var showingDetails = false
 
     init(popup: LookupPanel, library: LibraryModel, close: @escaping () -> Void, compact: Bool = false,
-         showDetails: (() -> Void)? = nil) {
+         showDetails: (() -> Void)? = nil, performSetup: ((DictionaryLookupSetup) -> Void)? = nil) {
         self.popup = popup
         self.library = library
         self.close = close
         self.compact = compact
         self.showDetails = showDetails
+        self.performSetup = performSetup
     }
 
     var body: some View {
         DictionaryLookupContent(popup: popup, library: library, close: close,
-                                expand: compact ? (showDetails ?? { showingDetails = true }) : nil)
+                                expand: compact ? (showDetails ?? { showingDetails = true }) : nil,
+                                performSetup: performSetup)
             .padding(compact ? 10 : 14)
             .frame(maxWidth: 520, alignment: .leading)
             .glassEffect(in: .rect(cornerRadius: compact ? 18 : 24))
@@ -1218,7 +1287,7 @@ struct DictionaryLookupDetails: View {
     var body: some View {
         NavigationStack {
             if let current = library.popup {
-                DictionaryLookupContent(popup: current, library: library, close: close, expand: nil)
+                DictionaryLookupContent(popup: current, library: library, close: close, expand: nil, performSetup: nil)
                     .padding()
                     .navigationTitle("Dictionary lookup")
                     .navigationBarTitleDisplayMode(.inline)
@@ -1241,6 +1310,7 @@ private struct DictionaryLookupContent: View {
     let library: LibraryModel
     let close: () -> Void
     let expand: (() -> Void)?
+    let performSetup: ((DictionaryLookupSetup) -> Void)?
     @State private var pendingSave: PendingSave?
     private var compact: Bool { expand != nil }
 
@@ -1261,6 +1331,8 @@ private struct DictionaryLookupContent: View {
                     }
                     if let message = popup.message {
                         Text(message).font(.subheadline)
+                    } else if let setup = popup.setup {
+                        setupContent(setup)
                     } else if let definitions = popup.definitions {
                         destinationMenu
                         ScrollView {
@@ -1298,6 +1370,8 @@ private struct DictionaryLookupContent: View {
             heading
             if let message = popup.message {
                 Text(message).font(.subheadline)
+            } else if let setup = popup.setup {
+                setupContent(setup)
             } else if let definition = popup.definitions?.first {
                 definitionRow(definition, lines: 3)
                 HStack {
@@ -1315,6 +1389,33 @@ private struct DictionaryLookupContent: View {
                 }
             } else {
                 ProgressView("Looking up…").font(.subheadline)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func setupContent(_ setup: DictionaryLookupSetup) -> some View {
+        switch setup {
+        case .importDictionary:
+            if let performSetup {
+                Text("No dictionaries installed.").font(.subheadline)
+                if library.importing {
+                    ProgressView("Importing dictionary…").font(.subheadline)
+                } else {
+                    Button("Import Dictionary…", systemImage: "square.and.arrow.down") { performSetup(setup) }
+                        .buttonStyle(.bordered)
+                        .disabled(library.profileControlsDisabled)
+                }
+            } else {
+                Text("Add a dictionary in Settings → Import Dictionary…").font(.subheadline)
+            }
+        case .dictionaryAssignments:
+            if let performSetup {
+                Text("No dictionaries enabled for this profile.").font(.subheadline)
+                Button("Dictionary Assignments", systemImage: "books.vertical") { performSetup(setup) }
+                    .buttonStyle(.bordered)
+            } else {
+                Text("Enable a dictionary for this profile in Settings → Dictionary Assignments.").font(.subheadline)
             }
         }
     }

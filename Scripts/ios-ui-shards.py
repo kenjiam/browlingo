@@ -19,6 +19,9 @@ SHARDS = {
         ),
         "testBrowsingFollowsLinkOnSingleTap": ("browsing-link-destination",),
         "testClearedHistoryStaysEmptyWhenRestoringATab": (),
+        "testFirstReadingLookupImportsDictionaryFromFiles": (
+            "reading-first-use-dictionary-import", "reading-definition-after-dictionary-import",
+        ),
         "testPageAnalysisPrivateHighlightsAndReadingList": (
             "reading-vocabulary-highlights", "reading-page-analysis", "reading-list-saved-pages",
             "learning-assign-deck-language",
@@ -28,6 +31,7 @@ SHARDS = {
             "reading-link-destination", "learning-after-relaunch", "learning-review-front",
             "learning-review-back", "learning-decks", "learning-new-language-deck",
         ),
+        "testReadingLookupOpensCurrentProfileDictionaryAssignments": (),
         "testReadingModeShowsAndRestoresInlineTranslationsUsingFixtureEngine": (
             "settings-translation", "browser-selection-translation", "browser-page-translation",
             "browser-page-translation-structure", "browser-page-translation-discussion", "browser-scroll-edges",

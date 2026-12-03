@@ -6,11 +6,13 @@ final class BrowlingoUITests: XCTestCase {
 
     @MainActor
     private func startApp(language: String? = nil, servePacks: Bool = true, wordIndex: Bool = false,
-                          restoredPage: String? = nil, translation: Bool = false, textImport: Bool = false) -> XCUIApplication {
+                          restoredPage: String? = nil, translation: Bool = false, textImport: Bool = false,
+                          dictionaryPicker: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launchEnvironment["BROWLINGO_TEST_LIBRARY"] = libraryID
         if textImport { app.launchEnvironment["BROWLINGO_TEST_TEXT_IMPORT"] = "1" }
+        if dictionaryPicker { app.launchEnvironment["BROWLINGO_TEST_DICTIONARY_PICKER"] = "1" }
         if translation { app.launchEnvironment["BROWLINGO_TEST_TRANSLATE"] = "1" }
         if wordIndex { app.launchEnvironment["BROWLINGO_TEST_WORD_INDEX"] = "1" }
         if restoredPage != nil { app.launchEnvironment["BROWLINGO_TEST_RESTORE_BROWSER"] = "1" }
@@ -319,6 +321,167 @@ final class BrowlingoUITests: XCTestCase {
         }
         chooseProfileOption(in: app, picker: "profile.inflection-language", option: language)
         XCTAssertTrue(profilePicker(in: app, id: "profile.inflection-language", value: language).waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testFirstReadingLookupImportsDictionaryFromFiles() {
+        let app = startApp(translation: true, dictionaryPicker: true)
+        openSettings(.installedDictionaries, in: app)
+        let export = app.buttons["Save fixture ZIP to Files"]
+        guard export.waitForExistence(timeout: 5) else {
+            XCTFail("The dictionary ZIP fixture was unavailable for export.")
+            return
+        }
+        export.tap()
+        let save = app.buttons["Save"].firstMatch
+        guard save.waitForExistence(timeout: 25) else {
+            XCTFail("The Files export picker did not open.")
+            return
+        }
+        if !save.isEnabled {
+            let local = app.staticTexts["On My iPhone"].firstMatch
+            if local.exists && local.isHittable { local.tap() }
+        }
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+
+        app.tabBars.buttons["Browser"].tap()
+        switchBrowserMode(in: app)
+        let page = app.webViews.firstMatch
+        let cedar = page.links["cedar"]
+        XCTAssertTrue(cedar.waitForExistence(timeout: 5))
+        let initialY = cedar.frame.midY
+        let start = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -100)),
+                    withVelocity: .slow, thenHoldForDuration: 0.25)
+        let scrolledY = cedar.frame.midY
+        XCTAssertLessThan(scrolledY, initialY - 20)
+
+        cedar.tap()
+        let popup = lookupCard(in: app)
+        let importer = popup.buttons["Import Dictionary…"]
+        XCTAssertTrue(importer.waitForExistence(timeout: 5))
+        XCTAssertTrue(popup.staticTexts["No dictionaries installed."].exists)
+        attach("reading-first-use-dictionary-import")
+
+        let cancel = app.buttons["Cancel"].firstMatch
+        importer.tap()
+        guard cancel.waitForExistence(timeout: 25) else {
+            XCTFail("The Reading Mode action did not open the dictionary Files picker.")
+            return
+        }
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(importer.isHittable)
+        XCTAssertFalse(app.alerts["Local library"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Browser"].isSelected)
+        XCTAssertEqual(app.buttons["browser.page-tools"].value as? String, "Reading Mode")
+        XCTAssertEqual(cedar.frame.midY, scrolledY, accuracy: 3)
+
+        importer.tap()
+        XCTAssertTrue(cancel.waitForExistence(timeout: 25))
+        let filename = "FirstDictionary-\(libraryID.prefix(8))"
+        let zip = app.staticTexts.matching(NSPredicate(format: "label == %@ OR label == %@", filename, "\(filename).zip"))
+            .firstMatch
+        if !zip.waitForExistence(timeout: 6) {
+            let recents = app.buttons["Recents"].firstMatch
+            if recents.exists && recents.isHittable { recents.tap() }
+        }
+        guard zip.waitForExistence(timeout: 10), zip.isHittable else {
+            XCTFail("The exported dictionary ZIP was not selectable in Files.")
+            return
+        }
+        zip.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 15))
+        XCTAssertFalse(app.alerts["Local library"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Browser"].isSelected)
+        XCTAssertEqual(app.buttons["browser.page-tools"].value as? String, "Reading Mode")
+        XCTAssertEqual(cedar.frame.midY, scrolledY, accuracy: 3)
+
+        cedar.tap()
+        XCTAssertTrue(text(in: popup, containing: "A conifer with aromatic timber.").waitForExistence(timeout: 5))
+        XCTAssertFalse(page.staticTexts["Linked destination"].exists)
+        attach("reading-definition-after-dictionary-import")
+        popup.buttons["lookup.close"].tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+
+        let unmatched = page.staticTexts["Boats will find safe shelter from the wind here."]
+        XCTAssertTrue(unmatched.isHittable)
+        unmatched.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.25)).tap()
+        XCTAssertTrue(popup.staticTexts["No definition found."].waitForExistence(timeout: 5))
+        XCTAssertFalse(popup.buttons["Import Dictionary…"].exists)
+        XCTAssertFalse(popup.buttons["Dictionary Assignments"].exists)
+    }
+
+    @MainActor
+    func testReadingLookupOpensCurrentProfileDictionaryAssignments() {
+        let app = startApp()
+        openSettings(.installedDictionaries, in: app)
+        app.buttons["Import test dictionary"].tap()
+        let title = "Browlingo Test Dictionary"
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
+        createProfile("Reading Study", in: app)
+        app.tabBars.buttons["Browser"].tap()
+        // New profiles start with their own blank tab.
+        enterFixtureAddress("TestDestination.html", in: app)
+        let word = app.webViews.staticTexts["Linked destination"]
+        XCTAssertTrue(word.waitForExistence(timeout: 8))
+        switchBrowserMode(in: app)
+        let wordTap = word.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        wordTap.tap()
+
+        let popup = lookupCard(in: app)
+        let assignments = popup.buttons["Dictionary Assignments"]
+        XCTAssertTrue(assignments.waitForExistence(timeout: 5))
+        XCTAssertFalse(popup.buttons["Import Dictionary…"].exists)
+        assignments.tap()
+        let assignmentBar = app.navigationBars["Dictionary Assignments"]
+        XCTAssertTrue(assignmentBar.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Dictionaries for Reading Study"].exists)
+        let toggle = app.switches["dictionary.use.\(title)"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "0")
+        assignmentBar.buttons["Done"].tap()
+        XCTAssertTrue(assignmentBar.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(assignments.isHittable)
+        XCTAssertEqual(app.buttons["browser.page-tools"].value as? String, "Reading Mode")
+
+        let tools = app.buttons["browser.page-tools"]
+        tools.tap()
+        app.buttons["Tabs"].tap()
+        let newTab = app.buttons["browser.new-tab"]
+        XCTAssertTrue(newTab.waitForExistence(timeout: 5))
+        newTab.tap()
+        XCTAssertTrue(app.staticTexts["Open a website"].waitForExistence(timeout: 5))
+        XCTAssertFalse(popup.exists)
+        tools.tap()
+        app.buttons["Tabs"].tap()
+        let priorTab = app.buttons["Linked destination"]
+        XCTAssertTrue(priorTab.waitForExistence(timeout: 5))
+        priorTab.tap()
+        XCTAssertTrue(word.waitForExistence(timeout: 5))
+        XCTAssertFalse(popup.exists)
+
+        wordTap.tap()
+        XCTAssertTrue(assignments.waitForExistence(timeout: 5))
+        showSettingsHome(in: app)
+        let profile = profilePicker(in: app, id: "profile.active", value: "Reading Study")
+        tapProfileValue(profile)
+        app.buttons["Default"].tap()
+        XCTAssertTrue(profilePicker(in: app, id: "profile.active", value: "Default").waitForExistence(timeout: 5))
+        app.tabBars.buttons["Browser"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Reading fixture"].waitForExistence(timeout: 8))
+        XCTAssertFalse(popup.exists)
+
+        showSettingsHome(in: app)
+        tapProfileValue(profilePicker(in: app, id: "profile.active", value: "Default"))
+        app.buttons["Reading Study"].tap()
+        XCTAssertTrue(profile.waitForExistence(timeout: 5))
+        app.tabBars.buttons["Browser"].tap()
+        XCTAssertTrue(word.waitForExistence(timeout: 8))
+        XCTAssertFalse(popup.exists)
     }
 
     @MainActor

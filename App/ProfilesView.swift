@@ -367,7 +367,7 @@ private struct ProfileWordIndexPicker: View {
 }
 
 @MainActor
-private struct ProfileDictionarySettings: View {
+struct ProfileDictionarySettings: View {
     let library: LibraryModel
 
     var body: some View {

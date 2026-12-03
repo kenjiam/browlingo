@@ -1380,6 +1380,26 @@ final class LibraryTests: XCTestCase {
         }
     }
 
+    func testLookupReportsAssignmentReadFailureWhenThereIsNoMatch() async throws {
+        try await withLibrary { directory, library in
+            _ = try await library.importArchive(at: fixture("TestDictionary"))
+            let database = try Database(url: directory.appending(path: "library.sqlite"))
+            try database.execute("ALTER TABLE profile_dictionaries RENAME COLUMN target_language TO unavailable_language")
+
+            let cedar = LookupRequest(candidates: ["cedar"], upperHalf: true, japanese: nil)
+            let known = try await library.lookupPage(cedar, progress: nil, pageSize: 8)
+            XCTAssertEqual(known.definitions.first?.term, "cedar")
+
+            let unknown = LookupRequest(candidates: ["driftmarker"], upperHalf: true, japanese: nil)
+            do {
+                _ = try await library.lookupPage(unknown, progress: nil, pageSize: 8)
+                XCTFail("Expected the lookup to report that dictionary assignments could not be read.")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, "Browlingo couldn’t access the local library.")
+            }
+        }
+    }
+
     func testNewImportEnablesOnlyImportingProfileAndReimportKeepsChoices() async throws {
         try await withLibrary { directory, library in
             try await library.createProfile("Island study")
@@ -1389,6 +1409,9 @@ final class LibraryTests: XCTestCase {
             } catch ProfileError.duplicateName {}
             let profiles = try await library.profiles()
             let island = LocalLibrary(directory: directory, learningProfile: profiles.active.id)
+            let cedar = LookupRequest(candidates: ["cedar"], upperHalf: true, japanese: nil)
+            let uninstalled = try await island.lookupPage(cedar, progress: nil, pageSize: 8)
+            XCTAssertEqual(uninstalled.setup, .importDictionary)
             let archive = try fixture("TestDictionary")
             let imported = try await island.importArchive(at: archive)
             let enabled = try await island.profileDictionaries()
@@ -1401,8 +1424,15 @@ final class LibraryTests: XCTestCase {
             XCTAssertEqual(unchanged, inactive)
             let noDefinition = try await library.lookup(["cedar"])
             XCTAssertTrue(noDefinition.isEmpty)
-            let definition = try await island.lookup(["cedar"])
-            XCTAssertEqual(definition.first?.term, "cedar")
+            let disabled = try await library.lookupPage(cedar, progress: nil, pageSize: 8)
+            XCTAssertEqual(disabled.setup, .dictionaryAssignments)
+            let matched = try await island.lookupPage(cedar, progress: nil, pageSize: 8)
+            XCTAssertEqual(matched.definitions.first?.term, "cedar")
+            XCTAssertNil(matched.setup)
+            let unknown = LookupRequest(candidates: ["driftmarker"], upperHalf: true, japanese: nil)
+            let noMatch = try await island.lookupPage(unknown, progress: nil, pageSize: 8)
+            XCTAssertTrue(noMatch.definitions.isEmpty)
+            XCTAssertNil(noMatch.setup)
 
             let id = profiles.active.id
             try await library.renameProfile(id, to: "  ISLAND STUDY  ")

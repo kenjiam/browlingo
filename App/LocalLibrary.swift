@@ -412,12 +412,14 @@ actor LocalLibrary {
         try Task.checkCancellation()
         let db = try connection()
         return try db.transaction(writing: false) {
+            // A legacy match can still succeed if loading dictionary assignments fails.
+            let sources = progress == nil ? Result { try profileDictionaries(in: db) } : nil
             var state: DictionaryLookupProgress
             if let progress {
                 state = progress
             } else {
                 var match: IndependentDictionaryMatch?
-                if let input = request.dictionaryInput, let sources = try? profileDictionaries(in: db) {
+                if let input = request.dictionaryInput, let sources = try? sources?.get() {
                     if let rules {
                         match = try? IndependentDictionary(pack: rules).lookup(input, profile: learningProfile,
                                                                                dictionaries: sources, in: db)
@@ -446,8 +448,16 @@ actor LocalLibrary {
             if definitions.count > limit {
                 state.lookahead = definitions.removeLast()
             }
+            var setup: DictionaryLookupSetup?
+            if definitions.isEmpty, let sources = try sources?.get() {
+                if sources.isEmpty {
+                    setup = .importDictionary
+                } else if !sources.contains(where: \.enabled) {
+                    setup = .dictionaryAssignments
+                }
+            }
             return DictionaryLookupPage(definitions: definitions, selection: state.selection,
-                                        hasMore: state.lookahead != nil, progress: state)
+                                        hasMore: state.lookahead != nil, progress: state, setup: setup)
         }
     }
 

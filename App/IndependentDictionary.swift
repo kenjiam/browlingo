@@ -49,6 +49,12 @@ struct DictionaryLookupPage: Sendable {
     let selection: DictionarySelection?
     let hasMore: Bool
     let progress: DictionaryLookupProgress
+    let setup: DictionaryLookupSetup?
+}
+
+enum DictionaryLookupSetup: Equatable, Sendable {
+    case importDictionary
+    case dictionaryAssignments
 }
 
 struct DictionaryLookupProgress: Sendable {
