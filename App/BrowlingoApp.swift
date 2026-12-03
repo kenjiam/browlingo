@@ -916,6 +916,7 @@ private struct BrowserView: View {
         .task(id: translationContext) {
             await translation.synchronize(translationContext, in: browser, library: library)
         }
+        .onChange(of: browser.translationChangedToken) { _, token in translation.pageChanged(token) }
         .sheet(item: $sheet, onDismiss: { browser.resetReading() }) { value in
             NavigationStack {
                 Group {
@@ -1000,6 +1001,10 @@ private struct BrowserView: View {
                     Text(translationStatusLabel(count: count, partial: partial))
                         .font(.footnote)
                         .accessibilityIdentifier("translation.status")
+                case .stale:
+                    Text("Page changed. Refresh translation.")
+                        .font(.footnote)
+                        .accessibilityIdentifier("translation.status")
                 case .message(let message):
                     Text(verbatim: message).font(.footnote).accessibilityIdentifier("translation.message")
                 }
@@ -1028,6 +1033,12 @@ private struct BrowserView: View {
                 sheet = .translation
             }
             .disabled(browser.page == nil)
+            if translation.pagePair != nil {
+                Button("Refresh Translation", systemImage: "arrow.clockwise") {
+                    Task { await translation.refresh(in: browser, library: library) }
+                }
+                .disabled(translation.status == .translating)
+            }
             if translation.hasTranslation {
                 Button("Original and Translation") {
                     Task { await browser.setTranslationStyle(.parallel) }

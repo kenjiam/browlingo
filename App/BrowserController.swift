@@ -121,6 +121,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var hasOpenedPage = false
     private(set) var pageRevision = 0
     private(set) var viewportRevision = 0
+    private(set) var translationChangedToken: String?
     private(set) var pageTitle = ""
     private(set) var error: String?
     var onLookup: ((LookupRequest?) -> Void)?
@@ -187,6 +188,9 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         messages.browser = self
         webView.configuration.userContentController.add(messages, contentWorld: world, name: "browlingo")
         webView.configuration.userContentController.add(messages, contentWorld: pageToolsWorld, name: "browlingoPageViewport")
+        if translationSource != nil {
+            webView.configuration.userContentController.add(messages, contentWorld: translationWorld, name: "browlingoTranslationChanged")
+        }
         updateUserScript()
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -439,8 +443,8 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func captureTranslation(_ scope: WebTranslationScope, token: String,
-                            page: BrowserPage) async throws -> WebTranslationCapture {
-        try await translationOperation("capture", arguments: [scope.rawValue, token], page: page)
+                            page: BrowserPage, refreshing: Bool) async throws -> WebTranslationCapture {
+        try await translationOperation("capture", arguments: [scope.rawValue, token, refreshing], page: page)
     }
 
     func applyTranslation(_ segments: [WebTranslationSegment], token: String, style: InlineTranslationDisplay,
@@ -593,6 +597,13 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     fileprivate func receive(_ message: WKScriptMessage) {
         if message.name == "browlingoPageViewport" {
             if mode == .reading, pageIsCommitted, message.frameInfo.isMainFrame { viewportRevision &+= 1 }
+            return
+        }
+        if message.name == "browlingoTranslationChanged" {
+            if mode == .reading, pageIsCommitted, !Self.isProtectedVideoURL(webView.url), message.frameInfo.isMainFrame,
+               let token = message.body as? String, UUID(uuidString: token) != nil {
+                translationChangedToken = token
+            }
             return
         }
         guard mode == .reading, pageIsCommitted, !Self.isProtectedVideoURL(webView.url), message.frameInfo.isMainFrame,

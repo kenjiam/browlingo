@@ -885,6 +885,62 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
+    func testReadingTranslationOnLiveFixtureThread() {
+        let app = startApp(translation: true)
+        openSettings(.installedDictionaries, in: app)
+        app.buttons["Import test dictionary"].tap()
+        let title = "Browlingo Test Dictionary"
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
+        openSettings(.assignments, in: app)
+        chooseProfileOption(in: app, picker: "dictionary.definition-language.\(title)", option: "Japanese")
+        app.tabBars.buttons["Browser"].tap()
+        switchBrowserMode(in: app)
+        let web = app.webViews.firstMatch
+        let status = app.staticTexts["translation.status"]
+        requestFixtureTranslation("Translate Page", in: app)
+        XCTAssertTrue(status.waitForExistence(timeout: 8))
+        XCTAssertTrue(status.label.hasPrefix("Translated "))
+        let oldPost = web.staticTexts["[Fixture ja] The tide chart makes a big difference today."]
+        let unchangedReply = web.staticTexts["[Fixture ja] The lower trail is still dry."]
+        XCTAssertTrue(oldPost.exists && unchangedReply.exists)
+        let update = web.buttons["Update fixture thread"]
+        revealTranslationContent(update, scrollingDown: true, in: web)
+        XCTAssertTrue(update.isHittable)
+        update.tap()
+        XCTAssertTrue(oldPost.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(unchangedReply.exists)
+        XCTAssertTrue(web.staticTexts["The cedar bridge is open again."].exists)
+        let newReply = web.staticTexts["[Fixture ja] The cedar bridge is open again."]
+        XCTAssertFalse(newReply.exists)
+        let stale = app.staticTexts.matching(identifier: "translation.status")
+            .matching(NSPredicate(format: "label == %@", "Page changed. Refresh translation.")).firstMatch
+        XCTAssertTrue(stale.waitForExistence(timeout: 5))
+        attach("browser-live-translation-stale")
+        let position = update.frame.minY - web.frame.minY
+        translationMenuAction("Refresh Translation", in: app)
+        let editedPost = web.staticTexts["[Fixture ja] The tide chart makes a big difference after tonight's rain."]
+        XCTAssertTrue(editedPost.waitForExistence(timeout: 8))
+        XCTAssertTrue(newReply.exists)
+        XCTAssertTrue(unchangedReply.exists)
+        XCTAssertFalse(oldPost.exists)
+        XCTAssertTrue(stale.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(update.frame.minY - web.frame.minY, position, accuracy: 4)
+        revealTranslationContent(newReply, scrollingDown: true, in: web)
+        XCTAssertTrue(newReply.isHittable)
+        attach("browser-live-translation-refreshed")
+
+        let link = web.links["cedar"]
+        revealTranslationContent(link, scrollingDown: false, in: web)
+        XCTAssertTrue(link.isHittable)
+        link.tap()
+        let lookup = lookupCard(in: app)
+        XCTAssertTrue(text(in: lookup, containing: "A conifer with aromatic timber.").waitForExistence(timeout: 5))
+        link.doubleTap()
+        XCTAssertTrue(web.staticTexts["Linked destination"].waitForExistence(timeout: 10))
+        XCTAssertTrue(status.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
     private func revealTranslationContent(_ element: XCUIElement, scrollingDown: Bool, in web: XCUIElement) {
         for _ in 0..<6 {
             if element.exists, element.isHittable { return }

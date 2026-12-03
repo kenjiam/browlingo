@@ -32,6 +32,8 @@
   let selection;
   let pending;
   let active;
+  let contentRevision = 0;
+  const translationHosts = new WeakSet();
 
   function rememberSelection() {
     const current = window.getSelection();
@@ -168,6 +170,7 @@
       }
 
       function visit(node, branch, level) {
+        if (translationHosts.has(node)) return;
         if (!count(level)) {
           overflow = true;
           return;
@@ -225,10 +228,12 @@
     return { units, sample: sample.trim(), partial };
   }
 
-  function capture(scope, token) {
+  function capture(scope, token, refresh) {
+    processChanges(observer.takeRecords());
     pending = undefined;
     if (!document.body || document.designMode === "on" || (scope !== "page" && scope !== "selection")) return { state: "unavailable" };
-    if (active) return { state: "already-translated" };
+    if (refresh && (scope !== "page" || active?.scope !== "page")) return { state: "unavailable" };
+    if (active && !refresh) return { state: "already-translated" };
     let range;
     if (scope === "selection") {
       rememberSelection();
@@ -237,8 +242,24 @@
       if (range.collapsed || !range.commonAncestorContainer.isConnected) return { state: "no-selection" };
     }
     const captured = collect(document.body, range, false);
-    if (!captured.units.length) return { state: "empty" };
-    pending = { token, scope, units: captured.units, partial: captured.partial };
+    if (refresh) {
+      // Invalidation reveals changed originals. Leave still-current translations in place.
+      const retained = new Set(active.records.map(record => record.unit.anchor));
+      let remainingUnits = maxUnits - active.records.length;
+      let remainingText = maxText - active.records.reduce((length, record) => length + record.unit.text.length, 0);
+      captured.units = captured.units.filter(unit => {
+        if (retained.has(unit.anchor)) return false;
+        if (remainingUnits <= 0 || remainingText < unit.text.length) {
+          captured.partial = true;
+          return false;
+        }
+        remainingUnits -= 1;
+        remainingText -= unit.text.length;
+        return true;
+      });
+    } else if (!captured.units.length) return { state: "empty" };
+    pending = { token, scope, units: captured.units, partial: captured.partial, refresh, revision: contentRevision };
+    if (scope === "page") observe();
     return {
       state: "ready",
       sample: captured.sample,
@@ -342,8 +363,8 @@
   }
 
   function discardChanged(changes) {
-    if (!active || !changes.length) return;
-    observer.disconnect();
+    if (!active) return false;
+    const count = active.records.length;
     active.records = active.records.filter(record => {
       const { owner } = record.unit;
       const invalid = changes.length > maxNodes || !owner.isConnected || owner.parentNode !== record.unit.parent ||
@@ -353,16 +374,36 @@
       if (invalid) remove(record);
       return !invalid;
     });
-    if (!active.records.length) active = undefined;
+    const removed = active.records.length !== count;
+    if (!active.records.length && active.scope === "selection") active = undefined;
+    return removed;
   }
 
-  const observer = new MutationObserver(changes => {
-    discardChanged(changes);
+  function processChanges(changes) {
+    if (!changes.length) return;
+    observer.disconnect();
+    const removed = discardChanged(changes);
+    if (removed || changes.some(change => {
+      if (change.type === "attributes") return true;
+      const owner = change.type === "characterData" ? change.target.parentElement : change.target;
+      if (owner?.closest?.(blocked) || owner?.isContentEditable) return false;
+      if (change.type === "characterData") return hasWords.test(change.target.data);
+      return [...change.addedNodes, ...change.removedNodes].some(node =>
+        node.nodeType === Node.ELEMENT_NODE ? !node.matches(blocked) : hasWords.test(node.data || ""));
+    })) {
+      contentRevision += 1;
+      if (active?.scope === "page" && !active.changed) {
+        active.changed = true;
+        window.webkit?.messageHandlers?.browlingoTranslationChanged?.postMessage(active.token);
+      }
+    }
     observe();
-  });
+  }
+
+  const observer = new MutationObserver(processChanges);
 
   function observe() {
-    if (active) observer.observe(document.body, {
+    if (active || pending?.scope === "page") observer.observe(document.body, {
       childList: true, characterData: true, subtree: true, attributes: true,
       attributeFilter: ["contenteditable", "hidden", "inert", "aria-hidden", "aria-private", "translate", "role"],
     });
@@ -370,30 +411,38 @@
 
   function clear(scope) {
     if (!scope || pending?.scope === scope) pending = undefined;
-    if (!active || (scope && active.scope !== scope)) return;
+    if (active && scope && active.scope !== scope) return;
     observer.disconnect();
-    for (const record of active.records) remove(record);
+    for (const record of active?.records || []) remove(record);
     active = undefined;
+    observe();
   }
 
   function apply(token, values, style, target) {
     if (!pending || pending.token !== token || !Array.isArray(values) || values.length > maxUnits) return { count: 0, partial: true };
+    processChanges(observer.takeRecords());
     const request = pending;
     pending = undefined;
-    const records = [];
+    if (request.refresh && (active?.scope !== "page" || active.target !== target)) return { count: 0, partial: true };
+    const records = request.refresh ? active.records : [];
     const accepted = [];
     const seen = new Set();
-    const only = style === "translationOnly";
+    const only = (request.refresh ? active.style : style) === "translationOnly";
     let partial = request.partial;
+    let changed = request.scope === "page" && request.revision !== contentRevision;
     for (const result of values) {
       if (!Number.isSafeInteger(result?.id) || seen.has(result.id) ||
           typeof result.text !== "string" || !result.text.trim() || result.text.length > 6000) continue;
       seen.add(result.id);
       const unit = request.units[result.id];
-      if (unit && ownsCurrentSource(unit)) accepted.push({ unit, text: result.text });
+      if (!unit) continue;
+      if (ownsCurrentSource(unit)) accepted.push({ unit, text: result.text });
+      else if (request.scope === "page") changed = true;
     }
+    observer.disconnect();
     for (const { unit, text } of accepted) {
       const host = document.createElement("span");
+      translationHosts.add(host);
       host.style.setProperty("display", "block", "important");
       host.style.setProperty("font", "inherit", "important");
       host.style.setProperty("color", "inherit", "important");
@@ -408,22 +457,25 @@
       unit.anchor.after(host);
       const record = { unit, host, display, hidden: [] };
       renderStyle(record, only);
-      partial ||= only && unit.preserveOriginal;
       records.push(record);
     }
     if (records.length) {
-      active = { scope: request.scope, records };
-      observe();
+      active = { scope: request.scope, records, token, target, style: only ? "translationOnly" : "parallel", changed };
+    } else if (request.refresh) {
+      active = { ...active, token, changed: true };
     }
-    return { count: records.length, partial: partial || records.length !== request.units.length };
+    observe();
+    partial ||= only && records.some(record => record.unit.preserveOriginal);
+    return { count: records.length, partial: partial || accepted.length !== request.units.length, ...(changed && records.length ? { changed } : {}) };
   }
 
   function setStyle(scope, style) {
     if (!active || (scope && active.scope !== scope)) return;
-    discardChanged(observer.takeRecords());
+    processChanges(observer.takeRecords());
     if (!active) return;
     observer.disconnect();
     for (const record of active.records) renderStyle(record, style === "translationOnly");
+    active.style = style;
     observe();
   }
 

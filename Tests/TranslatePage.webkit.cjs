@@ -21,6 +21,7 @@ async function open(browser, colorScheme) {
     window.webkit ??= {};
     window.webkit.messageHandlers ??= {};
     window.webkit.messageHandlers.browlingo = { postMessage: message => messages.push(message) };
+    window.webkit.messageHandlers.browlingoTranslationChanged = { postMessage: token => messages.push(token) };
     window.testRoots = new WeakMap();
     const attach = Element.prototype.attachShadow;
     Element.prototype.attachShadow = function (options) {
@@ -193,6 +194,56 @@ async function verifyDynamic(page) {
   assert.deepEqual(result, { stale: { count: 0, partial: true }, hadTranslation: true, leavesNewReply: true, removed: true, remains: true });
 }
 
+async function verifyRefresh(page, style) {
+  const result = await page.evaluate(async style => {
+    const api = browlingoTranslation;
+    const outputs = capture => capture.segments.map(({ id, text }) => ({ id, text: "[Fixture ja] " + text }));
+    const post = document.querySelector("#post");
+    const link = document.querySelector("#post-link");
+    const reply = document.querySelector("#reply-text");
+    const initial = api.capture("page", "initial");
+    api.apply("initial", outputs(initial), style, "ja");
+    const previousReplyHost = reply.lastElementChild;
+    const previousPostHost = post.lastElementChild;
+    document.querySelector("#update-thread").click();
+    await Promise.resolve();
+    document.querySelector("#discussion").scrollIntoView();
+    await new Promise(requestAnimationFrame);
+    const scroll = scrollY;
+    const firstRefresh = api.capture("page", "first-refresh", true);
+    post.querySelector("em").nextSibling.data = " after the evening rain.";
+    await Promise.resolve();
+    const outdated = api.apply("first-refresh", outputs(firstRefresh), style, "ja");
+    const stalePostAbsent = !post.contains(previousPostHost) && !testRoots.has(post.lastElementChild);
+    const nextRefresh = api.capture("page", "next-refresh", true);
+    const update = api.apply("next-refresh", outputs(nextRefresh), style, "ja");
+    const position = scrollY;
+    const translatedPost = testRoots.get(post.lastElementChild).textContent;
+    const newReply = document.querySelector("#message-body article:last-of-type p");
+    const translatedReply = testRoots.get(newReply.lastElementChild).textContent;
+    const retained = reply.lastElementChild === previousReplyHost;
+    const hidden = reply.innerText.trim() === "";
+    const preservedLink = document.querySelector("#post-link") === link && link.getAttribute("href") === "#structure";
+    const notifications = messages.filter(message => typeof message === "string");
+    api.clear();
+    return { first: firstRefresh.segments.map(({text}) => text), next: nextRefresh.segments.map(({text}) => text),
+      initialCount: initial.segments.length, outdated, update, stalePostAbsent, retained, hidden,
+      preservedLink, notifications, scroll, position, translatedPost, translatedReply,
+      cleared: reply.innerText === "The lower trail is still dry." && newReply.innerText === "The cedar bridge is open again." };
+  }, style);
+  assert.deepEqual(result.first, ["The tide chart makes a big difference after tonight's rain.", "The cedar bridge is open again."]);
+  assert.deepEqual(result.next, ["The tide chart makes a big difference after the evening rain."]);
+  assert.equal(result.outdated.changed, true);
+  assert.ok(!result.update.changed && result.stalePostAbsent);
+  assert.equal(result.update.count, result.initialCount + 1);
+  assert.equal(result.translatedPost, "[Fixture ja] The tide chart makes a big difference after the evening rain.");
+  assert.equal(result.translatedReply, "[Fixture ja] The cedar bridge is open again.");
+  assert.deepEqual(result.notifications, ["initial"]);
+  assert.ok(result.retained && result.preservedLink && result.cleared);
+  assert.equal(result.hidden, style === "translationOnly");
+  assert.ok(result.scroll > 0 && Math.abs(result.scroll - result.position) <= 1);
+}
+
 async function verifyContrastFloor(page) {
   const opacity = await page.evaluate(() => {
     const source = document.createElement("p");
@@ -237,6 +288,11 @@ async function captureScreenshots(page, theme, directory) {
     const dynamic = await open(browser, "light");
     await verifyDynamic(dynamic);
     await verifyContrastFloor(dynamic);
+    for (const style of ["parallel", "translationOnly"]) {
+      const page = await open(browser, "light");
+      await verifyRefresh(page, style);
+      await page.close();
+    }
     console.log("Mobile WebKit " + browser.version() + " passed light/dark semantic placement, selection, restoration, gestures and stale-response checks.");
   } finally {
     await browser.close();

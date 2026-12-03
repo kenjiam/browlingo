@@ -71,6 +71,7 @@ struct WebTranslationCapture: Decodable, Sendable {
 struct WebTranslationResult: Decodable, Sendable {
     let count: Int
     let partial: Bool
+    let changed: Bool?
 }
 
 struct TranslationPair: Equatable, Hashable, Sendable {
@@ -122,6 +123,7 @@ enum OnDeviceWebTranslator {
 
     static func translate(_ segments: [WebTranslationSegment], pair: TranslationPair,
                           fixture: Bool) async throws -> [WebTranslationSegment] {
+        guard !segments.isEmpty else { return [] }
         #if DEBUG
         if fixture {
             try await Task.sleep(for: .milliseconds(160))
@@ -149,7 +151,7 @@ enum OnDeviceWebTranslator {
 @Observable
 final class BrowserTranslation {
     enum Status: Equatable {
-        case translating, download(TranslationPair), translated(count: Int, partial: Bool), message(String)
+        case translating, download(TranslationPair), translated(count: Int, partial: Bool), stale, message(String)
     }
 
     struct Context: Equatable {
@@ -172,6 +174,8 @@ final class BrowserTranslation {
 
     private(set) var status: Status?
     private(set) var hasTranslation = false
+    private(set) var pagePair: TranslationPair?
+    private var visibleToken: String?
     private var token: String?
     private var waiting: Job?
     private var context: Context?
@@ -181,6 +185,8 @@ final class BrowserTranslation {
         waiting = nil
         status = nil
         hasTranslation = false
+        pagePair = nil
+        visibleToken = nil
         browser.clearTranslation()
     }
 
@@ -192,7 +198,18 @@ final class BrowserTranslation {
         await start(.page, target: nil, in: browser, library: library)
     }
 
-    func start(_ scope: WebTranslationScope, target: LanguageTag?, in browser: BrowserController, library: LibraryModel) async {
+    func refresh(in browser: BrowserController, library: LibraryModel) async {
+        guard let pagePair, status != .translating else { return }
+        await start(.page, target: pagePair.target, refreshing: pagePair, in: browser, library: library)
+    }
+
+    func pageChanged(_ changedToken: String?) {
+        guard pagePair != nil, visibleToken == changedToken, case .translated? = status else { return }
+        status = .stale
+    }
+
+    func start(_ scope: WebTranslationScope, target: LanguageTag?, refreshing pairToRefresh: TranslationPair? = nil,
+               in browser: BrowserController, library: LibraryModel) async {
         guard browser.mode == .reading, let page = browser.page, let profile = library.activeProfile?.id else { return }
         let request = UUID().uuidString
         token = request
@@ -213,9 +230,9 @@ final class BrowserTranslation {
                 automaticSource = source
                 destination = target
             }
-            let capture = try await browser.captureTranslation(scope, token: request, page: page)
+            let capture = try await browser.captureTranslation(scope, token: request, page: page, refreshing: pairToRefresh != nil)
             guard current(request, page: page, profile: profile, in: browser, library: library) else { return }
-            guard capture.state == "ready", let segments = capture.segments, !segments.isEmpty else {
+            guard capture.state == "ready", let segments = capture.segments, pairToRefresh != nil || !segments.isEmpty else {
                 if target != nil {
                     switch capture.state {
                     case "no-selection": throw WebTranslationIssue.noSelection
@@ -226,7 +243,7 @@ final class BrowserTranslation {
                 }
                 return
             }
-            let recognized = automaticSource
+            let recognized = pairToRefresh?.source ?? automaticSource
                 ?? Self.sourceLanguage(capture: capture, allowMetadata: target != nil, fixture: library.fixtureTranslation)
             guard let source = recognized else {
                 if target != nil { throw WebTranslationIssue.unknownLanguage }
@@ -275,7 +292,10 @@ final class BrowserTranslation {
             guard current(job.token, page: job.page, profile: job.profile, in: browser, library: library) else { return }
             guard applied.count > 0 else { throw WebTranslationIssue.changed }
             hasTranslation = true
-            status = .translated(count: applied.count, partial: applied.partial)
+            pagePair = job.scope == .page ? job.pair : nil
+            visibleToken = job.token
+            status = pagePair != nil && (applied.changed == true || browser.translationChangedToken == job.token) ?
+                .stale : .translated(count: applied.count, partial: applied.partial)
         } catch {
             if current(job.token, page: job.page, profile: job.profile, in: browser, library: library) {
                 status = .message(error.localizedDescription)

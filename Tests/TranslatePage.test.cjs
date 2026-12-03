@@ -56,7 +56,11 @@ function bridge(entries = [], hostname = "example.test") {
   };
   const browser = vm.createContext({
     document, location: {hostname}, performance: {now: () => 1}, Node: {TEXT_NODE: 3, ELEMENT_NODE: 1},
-    MutationObserver: class {},
+    MutationObserver: class {
+      takeRecords() { return []; }
+      observe() {}
+      disconnect() {}
+    },
     window: {getSelection: () => null, matchMedia: () => ({addEventListener() {}})},
     getComputedStyle: node => ({display: node.display, visibility: "visible", opacity: "1"}),
   });
