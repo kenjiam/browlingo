@@ -1480,11 +1480,9 @@ final class BrowlingoUITests: XCTestCase {
     private func openRestoredTabs(in app: XCUIApplication) -> Bool {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let banner = springboard.descendants(matching: .any).matching(identifier: "NotificationShortLookView").firstMatch
-        let tools = app.descendants(matching: .any).matching(identifier: "browser.page-tools").firstMatch
-        let command = app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier == %@ OR (identifier == %@ AND label == %@)",
-            "browser.tabs-command", "square.on.square", "Tabs"
-        )).firstMatch
+        let tools = app.buttons["browser.page-tools"]
+        // The menu identifier can appear on a zero-frame Any node before XCTest resolves the native button.
+        let command = app.buttons["browser.tabs-command"]
         let title = app.navigationBars["Tabs"]
         let done = app.buttons["page-tools.done"]
 
@@ -1493,14 +1491,12 @@ final class BrowlingoUITests: XCTestCase {
             if banner.exists, !banner.waitForNonExistence(timeout: 15) { return false }
             if title.exists && done.exists { return true }
 
-            if !command.isHittable {
+            if !command.exists {
                 guard tools.waitForExistence(timeout: 5), tools.isHittable else { continue }
                 tools.tap()
             }
 
-            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true AND enabled == true"),
-                                                  object: command)
-            if XCTWaiter.wait(for: [ready], timeout: 8) != .completed { continue }
+            guard command.waitForExistence(timeout: 8), command.isEnabled else { continue }
             command.tap()
             if title.waitForExistence(timeout: 10), done.waitForExistence(timeout: 5) { return true }
             // An interrupted tap can leave the same menu open. Resolve its action again before reopening it.
