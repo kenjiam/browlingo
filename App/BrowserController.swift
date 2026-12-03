@@ -23,6 +23,13 @@ struct LookupAnchor: Sendable {
         (left, top, right, bottom) = (edges[0], edges[1], edges[2], edges[3])
         self.viewportRevision = viewportRevision
     }
+
+    func rect(in viewport: CGRect) -> CGRect {
+        CGRect(x: viewport.minX + CGFloat(left) * viewport.width,
+               y: viewport.minY + CGFloat(top) * viewport.height,
+               width: CGFloat(right - left) * viewport.width,
+               height: CGFloat(bottom - top) * viewport.height)
+    }
 }
 
 struct LookupRequest: Sendable {

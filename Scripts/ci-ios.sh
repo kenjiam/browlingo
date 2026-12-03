@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 mode=${1:-all}
 test_args=()
 shard=all
+lookup_test=""
 case "$mode:$#" in
     all:0|all:1) ;;
     build:1) test_args+=("-only-testing:BrowlingoTests") ;;
@@ -18,6 +19,11 @@ case "$mode:$#" in
         exit 2
         ;;
 esac
+if [[ "${LOOKUP_UI_ONLY:-false}" == "true" ]]; then
+    if [[ "$mode:$shard" != "ui:study" ]]; then exit 2; fi
+    lookup_test="testEnglishPackIsDeliberateAndWorksAfterOfflineRelaunch"
+    test_args=("-only-testing:BrowlingoUITests/BrowlingoUITests/$lookup_test")
+fi
 python3 Scripts/ios-ui-shards.py validate
 mkdir -p "$PWD/Artifacts"
 artifacts="$(mktemp -d "$PWD/Artifacts/run.XXXXXX")"
@@ -84,4 +90,8 @@ if (( test_status != 0 )); then
 fi
 (( export_status == 0 )) || exit "$export_status"
 
-python3 Scripts/ios-ui-shards.py export "$shard" "$attachments"
+if [[ -n "$lookup_test" ]]; then
+    python3 Scripts/ios-ui-shards.py export "$shard" "$attachments" --test "$lookup_test"
+else
+    python3 Scripts/ios-ui-shards.py export "$shard" "$attachments"
+fi

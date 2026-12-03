@@ -147,6 +147,7 @@ def main():
     export.add_argument("shard", choices=["all", *SHARDS])
     export.add_argument("attachments", type=Path)
     export.add_argument("--passing-test-log", type=Path)
+    export.add_argument("--test")
     args = cli.parse_args()
 
     verify_coverage()
@@ -156,6 +157,10 @@ def main():
     elif args.command == "export":
         groups = SHARDS.values() if args.shard == "all" else [SHARDS[args.shard]]
         cases = {test: scenes for group in groups for test, scenes in group.items()}
+        if args.test:
+            if args.test not in cases:
+                raise SystemExit(f"{args.test} does not belong to the {args.shard} UI shard.")
+            cases = {args.test: cases[args.test]}
         if args.passing_test_log:
             verified = passing_cases(args.passing_test_log)
             cases = {test: scenes for test, scenes in cases.items() if test in verified}

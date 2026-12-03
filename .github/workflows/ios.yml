@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      lookup_only:
+        description: Run only the English dictionary lookup UI case and its captures
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,6 +19,7 @@ env:
 jobs:
   build_and_unit:
     name: Release and unit tests
+    if: ${{ !inputs.lookup_only }}
     runs-on: macos-26
     timeout-minutes: 40
 
@@ -45,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [browser, study, library]
+        shard: ${{ fromJSON(inputs.lookup_only && '["study"]' || '["browser","study","library"]') }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,6 +62,7 @@ jobs:
         timeout-minutes: 37
         env:
           UI_SHARD: ${{ matrix.shard }}
+          LOOKUP_UI_ONLY: ${{ inputs.lookup_only }}
         run: bash Scripts/ci-ios.sh ui "$UI_SHARD"
 
       - name: Upload UI test results and screenshots
@@ -68,7 +75,7 @@ jobs:
           retention-days: 14
 
   simulator:
-    if: always()
+    if: ${{ always() && !inputs.lookup_only }}
     needs: [build_and_unit, ui]
     runs-on: ubuntu-latest
     timeout-minutes: 2
