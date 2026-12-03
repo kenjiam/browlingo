@@ -27,11 +27,29 @@ struct ReaderLibraryEntry: Identifiable, Codable, Equatable, Sendable {
     var page = 0
     var pagePath: String?
     var epubPosition: EPUBReadingPosition?
+    var pdfPosition: PDFReadingPosition?
     var openedAt = Date()
 
     func position(in pages: [String]) -> Int {
         if pages.indices.contains(page), pages[page] == pagePath { return page }
         return pagePath.flatMap { pages.firstIndex(of: $0) } ?? 0
+    }
+}
+
+struct PDFReadingPosition: Codable, Equatable, Sendable {
+    let digest: Data
+    let x: Double
+    let y: Double
+    let scaleRelativeToFit: Double
+
+    var point: CGPoint { CGPoint(x: x, y: y) }
+
+    func matches(_ digest: Data, in crop: CGRect) -> Bool {
+        guard self.digest == digest, !crop.isEmpty, !crop.isInfinite,
+              x.isFinite, y.isFinite, (0.125...32).contains(scaleRelativeToFit) else { return false }
+        // PDFKit's destination can be just outside the crop when the page is centered.
+        let margin = max(crop.width, crop.height)
+        return crop.insetBy(dx: -margin, dy: -margin).contains(point)
     }
 }
 

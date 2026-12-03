@@ -170,6 +170,43 @@ final class MediaReaderTests: XCTestCase {
     }
 
     @MainActor
+    func testPDFLibraryPositionIsOptionalAndBoundToTheFile() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let resume = folder.appending(path: "Reader.plist")
+        let first = folder.appending(path: "First.pdf")
+        let second = folder.appending(path: "Second.pdf")
+        for url in [first, second] { try Data([0]).write(to: url) }
+        let library = ReaderLibrary(resumeFile: resume)
+        let bookmarked = try PublicationResume.bookmark(for: first)
+        let opened = library.open(.pdf, title: "First", source: bookmarked)
+        let older = library.open(.pdf, title: "Second", source: try PublicationResume.bookmark(for: second))
+        let digest = Data(repeating: 1, count: 32)
+        let position = PDFReadingPosition(digest: digest, x: 25, y: 240, scaleRelativeToFit: 2.2)
+        library.update(opened.id) {
+            $0.page = 2
+            $0.pdfPosition = position
+        }
+        library.update(older.id) { $0.page = 1 }
+        XCTAssertNil(library.issue)
+
+        let reloaded = ReaderLibrary(resumeFile: resume)
+        let restored = reloaded.open(.pdf, title: "First", source: try PublicationResume.bookmark(for: first))
+        XCTAssertEqual(restored.id, opened.id)
+        XCTAssertEqual(restored.page, 2)
+        XCTAssertEqual(restored.pdfPosition, position)
+        let crop = CGRect(x: 0, y: 0, width: 420, height: 520)
+        XCTAssertTrue(position.matches(digest, in: crop))
+        XCTAssertFalse(position.matches(Data(repeating: 2, count: 32), in: crop))
+        XCTAssertFalse(PDFReadingPosition(digest: digest, x: 25, y: .infinity, scaleRelativeToFit: 2.2)
+            .matches(digest, in: crop))
+        let independent = try XCTUnwrap(reloaded.entries.first { $0.id == older.id })
+        XCTAssertEqual(independent.page, 1)
+        XCTAssertNil(independent.pdfPosition)
+    }
+
+    @MainActor
     func testMediaLibraryMigratesAndKeepsIdentityDirectionAndCompanionAcrossReopen() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

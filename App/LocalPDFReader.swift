@@ -1,4 +1,5 @@
 import BrowLingoCore
+import CryptoKit
 import PDFKit
 import QuartzCore
 import SwiftUI
@@ -154,7 +155,9 @@ struct LocalPDFReader: View {
     let testFixtures: Bool
     var initialEntry: ReaderLibraryEntry?
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @State private var file: ReaderFile?
+    @State private var documentDigest: Data?
     @State private var document: PDFDocument?
     @State private var embeddedTextDocument: PDFDocument?
     @State private var dictionaryDocumentID = UUID().uuidString
@@ -186,6 +189,8 @@ struct LocalPDFReader: View {
     var body: some View {
         VStack(spacing: 0) {
             if let document {
+                let entryID = self.entryID
+                let entry = catalog.entries.first { $0.id == entryID }
                 HStack {
                     Button("Previous page", systemImage: direction.previousIcon) { showPage(pageIndex - 1, in: document) }
                         .labelStyle(.iconOnly)
@@ -204,12 +209,20 @@ struct LocalPDFReader: View {
 
                 PDFReaderSurface(document: document, dictionaryDocumentID: dictionaryDocumentID,
                                  pageIndex: pageIndex, direction: direction,
+                                 digest: documentDigest, savedPosition: entry?.page == pageIndex ? entry?.pdfPosition : nil,
+                                 isActive: isActive && scenePhase == .active,
                                  extracted: pageWords, lines: lines, selected: selected, statuses: statuses,
                                  lookupCardFrame: library.popup == nil ? .null : lookupCardFrame,
                                  presentingDetails: sheet == .lookupDetails,
                                  dictionarySelection: isActive ? library.popup?.selection : nil,
                                  lookup: lookup, moveLookupAnchor: { lookupAnchor = $0 },
                                  pageChanged: { index in showPage(index, in: document) },
+                                 positionChanged: { index, position in
+                    guard let entryID else { return }
+                    catalog.update(entryID) {
+                        if $0.page == index { $0.pdfPosition = position }
+                    }
+                },
                                  dismissLookup: { if sheet != .lookupDetails { library.lookup(nil) } },
                                  followExternalLink: { openURL($0) })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -368,15 +381,26 @@ struct LocalPDFReader: View {
             do {
                 let worker = Task.detached(priority: .userInitiated) {
                     let file = try ReaderFile(url)
-                    try file.coordinated { url in
+                    let digest = try file.coordinated { url in
                         let size = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
                         guard size.isRegularFile == true, let bytes = size.fileSize else { throw MediaReaderError.invalidFile }
-                        guard bytes <= 96 * 1_024 * 1_024 else { throw MediaReaderError.fileTooLarge }
-                        try FileHandle(forReadingFrom: url).close()
+                        let limit = 96 * 1_024 * 1_024
+                        guard bytes <= limit else { throw MediaReaderError.fileTooLarge }
+                        let handle = try FileHandle(forReadingFrom: url)
+                        defer { try? handle.close() }
+                        var hash = SHA256()
+                        var total = 0
+                        while let data = try handle.read(upToCount: 1_024 * 1_024), !data.isEmpty {
+                            try Task.checkCancellation()
+                            total += data.count
+                            guard total <= limit else { throw MediaReaderError.fileTooLarge }
+                            hash.update(data: data)
+                        }
+                        return Data(hash.finalize())
                     }
-                    return file
+                    return (file, digest)
                 }
-                let file = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                let (file, digest) = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 try Task.checkCancellation()
                 guard let pdf = PDFDocument(url: file.url), !pdf.isLocked, pdf.pageCount > 0 else {
                     throw MediaReaderError.unreadablePDF
@@ -402,6 +426,7 @@ struct LocalPDFReader: View {
                     }
                 }
                 self.file = file
+                documentDigest = digest
                 embeddedTextDocument = textPDF
                 document = pdf
                 dictionaryDocumentID = UUID().uuidString
@@ -427,7 +452,10 @@ struct LocalPDFReader: View {
         let boundedText = String(decoding: text.utf16.prefix(12_000), as: UTF16.self)
         pageWords = boundedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : boundedText
         if let entryID, catalog.entries.first(where: { $0.id == entryID })?.page != index {
-            catalog.update(entryID) { $0.page = index }
+            catalog.update(entryID) {
+                $0.page = index
+                $0.pdfPosition = nil
+            }
         }
     }
 
@@ -614,6 +642,9 @@ private struct PDFReaderSurface: UIViewRepresentable {
     let dictionaryDocumentID: String
     let pageIndex: Int
     let direction: ReaderDirection
+    let digest: Data?
+    let savedPosition: PDFReadingPosition?
+    let isActive: Bool
     let extracted: String
     let lines: [PDFRecognizedLine]
     let selected: PDFReaderHit?
@@ -624,13 +655,14 @@ private struct PDFReaderSurface: UIViewRepresentable {
     let lookup: (LookupRequest, PDFReaderHit?) -> Void
     let moveLookupAnchor: (LookupAnchor?) -> Void
     let pageChanged: (Int) -> Void
+    let positionChanged: (Int, PDFReadingPosition?) -> Void
     let dismissLookup: () -> Void
     let followExternalLink: (URL) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
+    func makeUIView(context: Context) -> PDFPositionView {
+        let view = PDFPositionView()
         view.displayMode = .singlePage
         view.displayDirection = .horizontal
         view.displaysRTL = direction.reversed
@@ -640,15 +672,19 @@ private struct PDFReaderSurface: UIViewRepresentable {
         view.pageOverlayViewProvider = context.coordinator
         view.delegate = context.coordinator
         context.coordinator.attach(to: view)
+        view.didLayout = { [weak coordinator = context.coordinator, weak view] in
+            if let view { coordinator?.didLayout(view) }
+        }
         return view
     }
 
-    func updateUIView(_ view: PDFView, context: Context) {
+    func updateUIView(_ view: PDFPositionView, context: Context) {
         context.coordinator.update(self, view: view)
     }
 
-    static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
-        coordinator.stopTrackingAnchor()
+    static func dismantleUIView(_ view: PDFPositionView, coordinator: Coordinator) {
+        view.didLayout = nil
+        coordinator.detach(from: view)
     }
 
     @MainActor
@@ -661,6 +697,11 @@ private struct PDFReaderSurface: UIViewRepresentable {
         private var anchorDisplayLink: CADisplayLink?
         private var anchorPosition: (page: PDFPage, pageRect: CGRect, viewRect: CGRect, viewport: CGRect)?
         private var updatingView = false
+        private var pendingPosition: PDFReadingPosition?
+        private var restoreTask: Task<Void, Never>?
+        private var saveTask: Task<Void, Never>?
+        private weak var observedScroll: UIScrollView?
+        private var scrollObservation: NSKeyValueObservation?
 
         init(_ source: PDFReaderSurface) { self.source = source }
 
@@ -678,6 +719,17 @@ private struct PDFReaderSurface: UIViewRepresentable {
             doubleTap = double
             NotificationCenter.default.addObserver(self, selector: #selector(pageDidChange(_:)),
                                                    name: .PDFViewPageChanged, object: view)
+            NotificationCenter.default.addObserver(self, selector: #selector(scaleDidChange(_:)),
+                                                   name: .PDFViewScaleChanged, object: view)
+        }
+
+        func detach(from view: PDFView) {
+            savePosition(in: view)
+            saveTask?.cancel()
+            restoreTask?.cancel()
+            scrollObservation = nil
+            NotificationCenter.default.removeObserver(self, name: nil, object: view)
+            stopTrackingAnchor()
         }
 
         func update(_ source: PDFReaderSurface, view: PDFView) {
@@ -686,6 +738,14 @@ private struct PDFReaderSurface: UIViewRepresentable {
             let directionChanged = view.displaysRTL != source.direction.reversed
             let previousPage = self.source.document.page(at: self.source.pageIndex)
             let vocabularyChanged = pageChanged || self.source.statuses != source.statuses
+            let becameActive = !self.source.isActive && source.isActive
+            if documentChanged || (self.source.isActive && !source.isActive) { savePosition(in: view) }
+            if pageChanged {
+                saveTask?.cancel()
+                restoreTask?.cancel()
+                restoreTask = nil
+                pendingPosition = documentChanged ? source.savedPosition : nil
+            }
             self.source = source
             if pageChanged || directionChanged || source.selected == nil { stopTrackingAnchor() }
             updatingView = true
@@ -698,6 +758,90 @@ private struct PDFReaderSurface: UIViewRepresentable {
                 overlays.object(forKey: page)?.setNeedsDisplay()
             }
             if pageChanged, let previousPage { overlays.object(forKey: previousPage)?.setNeedsDisplay() }
+            if pageChanged || becameActive { view.setNeedsLayout() }
+        }
+
+        func didLayout(_ view: PDFView) {
+            guard view.window != nil, source.isActive, !updatingView else { return }
+            observeScroll(in: view)
+            guard pendingPosition != nil, restoreTask == nil,
+                  view.currentPage === source.document.page(at: source.pageIndex) else { return }
+            restoreTask = Task { [weak self, weak view] in
+                guard !Task.isCancelled, let self, let view else { return }
+                restoreTask = nil
+                restorePosition(in: view)
+            }
+        }
+
+        private func observeScroll(in view: PDFView) {
+            var parent = view.documentView?.superview
+            while let candidate = parent, candidate !== view, !(candidate is UIScrollView) {
+                parent = candidate.superview
+            }
+            let scroll = parent as? UIScrollView
+            guard scroll !== observedScroll else { return }
+            observedScroll = scroll
+            scrollObservation = scroll?.observe(\.contentOffset) { [weak self, weak view] _, _ in
+                Task { @MainActor in
+                    if let view { self?.scheduleSave(in: view) }
+                }
+            }
+        }
+
+        @objc private func scaleDidChange(_ notification: Notification) {
+            if let view = notification.object as? PDFView { scheduleSave(in: view) }
+        }
+
+        private func scheduleSave(in view: PDFView) {
+            guard source.isActive, !updatingView, pendingPosition == nil else { return }
+            saveTask?.cancel()
+            saveTask = Task { [weak self, weak view] in
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled, let self, source.isActive, let view else { return }
+                savePosition(in: view)
+            }
+        }
+
+        private func savePosition(in view: PDFView) {
+            guard !updatingView, pendingPosition == nil, !source.presentingDetails,
+                  let digest = source.digest, let page = view.currentPage, view.document === source.document,
+                  page === source.document.page(at: source.pageIndex), !view.bounds.isEmpty else { return }
+            let crop = page.bounds(for: view.displayBox)
+            let rendered = view.convert(crop, from: page)
+            let position: PDFReadingPosition?
+            if rendered.width <= view.bounds.width + 2, rendered.height <= view.bounds.height + 2 {
+                position = nil
+            } else {
+                guard let destination = view.currentDestination, destination.page === page else { return }
+                let candidate = PDFReadingPosition(digest: digest, x: Double(destination.point.x),
+                                                   y: Double(destination.point.y),
+                                                   scaleRelativeToFit: Double(view.scaleFactor / view.scaleFactorForSizeToFit))
+                guard candidate.matches(digest, in: crop) else { return }
+                position = candidate
+            }
+            let index = source.pageIndex
+            let callback = source.positionChanged
+            Task { callback(index, position) }
+        }
+
+        private func restorePosition(in view: PDFView) {
+            guard let position = pendingPosition, source.isActive, view.window != nil, !view.bounds.isEmpty,
+                  let page = view.currentPage, page === source.document.page(at: source.pageIndex) else { return }
+            let fit = view.scaleFactorForSizeToFit
+            guard fit.isFinite, fit > 0 else { return }
+            pendingPosition = nil
+            guard let digest = source.digest, position.matches(digest, in: page.bounds(for: view.displayBox)),
+                  observedScroll?.isTracking != true, observedScroll?.isDecelerating != true,
+                  observedScroll?.isZooming != true else { return }
+            let scale = min(view.maxScaleFactor, max(view.minScaleFactor, fit * CGFloat(position.scaleRelativeToFit)))
+            guard scale.isFinite, scale > 0 else { return }
+            updatingView = true
+            defer { updatingView = false }
+            view.scaleFactor = scale
+            view.layoutIfNeeded()
+            let destination = PDFDestination(page: page, at: position.point)
+            destination.zoom = scale
+            view.go(to: destination)
         }
 
         private func recognizedSelectionBounds() -> [CGRect]? {
@@ -932,6 +1076,16 @@ private struct PDFReaderSurface: UIViewRepresentable {
             overlays.setObject(overlay, forKey: page)
             return overlay
         }
+    }
+}
+
+@MainActor
+private final class PDFPositionView: PDFView {
+    var didLayout: (() -> Void)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        didLayout?()
     }
 }
 
