@@ -59,7 +59,7 @@ SHARDS = {
     "library": {
         "testLibraryReadsStandaloneTranscriptWithoutPlayback": ("reader-standalone-transcript",),
         "testPDFReaderLooksUpSelectableTextAndRecognizesImagePage": (
-            "reader-pdf-direction", "reader-pdf-word-hit", "reader-pdf-text", "reader-pdf-ocr",
+            "reader-pdf-direction", "reader-pdf-word-hit", "reader-pdf-text", "reader-pdf-ocr", "reader-pdf-ocr-resumed",
         ),
         "testPDFReaderResumesVisibleAreaAfterClosingAndRelaunching": ("reader-pdf-resumed-position",),
         "testReaderOpensEPUBInSpineOrderAndSavesWordToReview": ("reader-epub-dictionary", "reader-epub-highlights"),

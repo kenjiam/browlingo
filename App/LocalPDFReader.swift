@@ -165,7 +165,7 @@ struct LocalPDFReader: View {
     @State private var direction = ReaderDirection.appDefault
     @State private var pageIndex = 0
     @State private var pageWords = ""
-    @State private var lines: [PDFRecognizedLine] = []
+    @State private var recognizedPage: (index: Int, lines: [PDFRecognizedLine])?
     @State private var selected: PDFReaderHit?
     @State private var lookupAnchor: LookupAnchor?
     @State private var lookupCardFrame = CGRect.null
@@ -185,6 +185,7 @@ struct LocalPDFReader: View {
     @State private var error: String?
 
     private var extractedText: Bool { !pageWords.isEmpty }
+    private var lines: [PDFRecognizedLine] { recognizedPage?.index == pageIndex ? recognizedPage?.lines ?? [] : [] }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -430,6 +431,7 @@ struct LocalPDFReader: View {
                 embeddedTextDocument = textPDF
                 document = pdf
                 dictionaryDocumentID = UUID().uuidString
+                recognizedPage = nil
                 entryID = opened?.id
                 direction = opened?.direction ?? .appDefault
                 showPage(min(opened?.page ?? 0, pdf.pageCount - 1), in: pdf)
@@ -447,7 +449,6 @@ struct LocalPDFReader: View {
         library.lookup(nil)
         pageIndex = index
         selected = nil
-        lines = []
         let text = embeddedTextDocument?.page(at: index)?.string ?? ""
         let boundedText = String(decoding: text.utf16.prefix(12_000), as: UTF16.self)
         pageWords = boundedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : boundedText
@@ -481,7 +482,7 @@ struct LocalPDFReader: View {
                     }.value
                 } onCancel: { engine.cancel() }
                 guard !Task.isCancelled, recognitionID == id else { return }
-                lines = recognized
+                recognizedPage = (page, recognized)
             } catch {
                 guard !Task.isCancelled, recognitionID == id else { return }
                 self.error = error.localizedDescription

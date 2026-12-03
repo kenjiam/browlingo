@@ -1106,7 +1106,7 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
-    func testPDFReaderLooksUpSelectableTextAndRecognizesImagePage() {
+    func testPDFReaderLooksUpSelectableTextAndRecognizesImagePage() throws {
         let app = startMediaReader("readers.pdf")
         showSettingsHome(in: app)
         chooseProfileOption(in: app, picker: "settings.reader-direction", option: "Right to left")
@@ -1169,6 +1169,13 @@ final class BrowlingoUITests: XCTestCase {
         let source = app.staticTexts["pdf.text-source"]
         XCTAssertTrue(source.waitForExistence(timeout: 35))
         XCTAssertEqual(source.label, "Recognized on this device")
+        app.buttons["Previous page"].tap()
+        assertPDFPage(1, in: app)
+        XCTAssertEqual(source.label, "PDF text")
+        app.buttons["Next page"].tap()
+        assertPDFPage(2, in: app)
+        XCTAssertEqual(source.label, "Recognized on this device",
+                       "Returning to the last scanned page should keep its completed OCR.")
         canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(text(in: popup, containing: "A protected stretch of water where vessels can moor.").waitForExistence(timeout: 8))
         assertLookupNearPDFWord(popup, canvas: canvas)
@@ -1188,11 +1195,56 @@ final class BrowlingoUITests: XCTestCase {
         accessibleWord.tap()
         XCTAssertTrue(text(in: popup, containing: "A protected stretch of water where vessels can moor.").waitForExistence(timeout: 8))
 
+        let definition = "A protected stretch of water where vessels can moor."
+        dismissMediaLookup(in: app, definition: definition)
+        let fitted = try pdfCanvasSample(canvas)
+        canvas.pinch(withScale: 2.0, velocity: 1.0)
+        let reading = try pdfCanvasSample(canvas)
+        let fitDifference = pdfCanvasDifference(fitted, reading)
+        XCTAssertGreaterThan(fitDifference, 0.02)
+
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 5))
         app.terminate()
         let relaunched = startApp()
         openReader("library.local.pdf", in: relaunched)
         assertPDFPage(2, in: relaunched)
         XCTAssertLessThan(relaunched.buttons["Previous page"].frame.midX, relaunched.buttons["Next page"].frame.midX)
+
+        let recognizeAgain = relaunched.buttons["pdf.recognize"]
+        XCTAssertTrue(recognizeAgain.waitForExistence(timeout: 5))
+        recognizeAgain.tap()
+        let restoredSource = relaunched.staticTexts["pdf.text-source"]
+        XCTAssertTrue(restoredSource.waitForExistence(timeout: 35))
+        XCTAssertEqual(restoredSource.label, "Recognized on this device")
+        let restoredCanvas = relaunched.descendants(matching: .any).matching(identifier: "pdf.canvas").firstMatch
+        XCTAssertLessThan(pdfCanvasDifference(reading, try pdfCanvasSample(restoredCanvas)), fitDifference * 0.65)
+        let beforeSelection = try pdfCenterBluePixels(restoredCanvas)
+        restoredCanvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let restoredPopup = lookupCard(in: relaunched)
+        XCTAssertTrue(text(in: restoredPopup, containing: definition).waitForExistence(timeout: 8))
+        assertLookupNearPDFWord(restoredPopup, canvas: restoredCanvas)
+        XCTAssertGreaterThan(try pdfCenterBluePixels(restoredCanvas), beforeSelection + 8,
+                             "The active highlight should cover the scanned word at the tap.")
+        attach("reader-pdf-ocr-resumed")
+    }
+
+    @MainActor
+    private func pdfCenterBluePixels(_ canvas: XCUIElement) throws -> Int {
+        let image = try XCTUnwrap(canvas.screenshot().image.cgImage)
+        let area = CGRect(x: Double(image.width) * 0.44, y: Double(image.height) * 0.47,
+                          width: Double(image.width) * 0.12, height: Double(image.height) * 0.06)
+        let center = try XCTUnwrap(image.cropping(to: area.integral))
+        let size = 24
+        let context = try XCTUnwrap(CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
+                                              bytesPerRow: size * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue |
+                                                CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(center, in: CGRect(x: 0, y: 0, width: size, height: size))
+        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        return stride(from: 0, to: size * size * 4, by: 4).count {
+            Int(bytes[$0 + 2]) - Int(bytes[$0]) > 28
+        }
     }
 
     @MainActor
