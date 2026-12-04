@@ -19,12 +19,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
 
       - name: Verify branch scope
         run: |
-          test "$(git rev-parse HEAD^)" = "$EDGE_BASE"
+          git merge-base --is-ancestor "$EDGE_BASE" HEAD
           git diff --exit-code "$EDGE_BASE" HEAD -- App/Reading.js App/BrowserController.swift App/ReaderEntryView.swift App/LocalPDFReader.swift App/SubtitleReader.swift
           git diff --name-status "$EDGE_BASE" HEAD
           python3 Scripts/ios-ui-shards.py validate

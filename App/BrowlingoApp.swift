@@ -2052,7 +2052,7 @@ private final class BrowserEdgeEvidence: NSObject, WKScriptMessageHandler {
         if let previous {
             webView.callAsyncJavaScript(
                 "if (globalThis.browlingoBrowserEdges?.token === token) globalThis.browlingoBrowserEdges.stop()",
-                arguments: ["token": previous], in: nil, contentWorld: Self.world, completionHandler: nil)
+                arguments: ["token": previous], in: nil, in: Self.world, completionHandler: nil)
         }
     }
 
@@ -2074,7 +2074,7 @@ private final class BrowserEdgeEvidence: NSObject, WKScriptMessageHandler {
             let next = UUID().uuidString
             token = next
             webView.callAsyncJavaScript(source, arguments: ["token": next], in: nil,
-                                        contentWorld: Self.world, completionHandler: nil)
+                                        in: Self.world, completionHandler: nil)
         }
     }
 }
