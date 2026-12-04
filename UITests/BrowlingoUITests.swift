@@ -205,7 +205,9 @@ final class BrowlingoUITests: XCTestCase {
         let controls = app.buttons["reader.overlay-fixture-controls"]
         controls.tap()
         app.buttons["Load fixture font"].tap()
-        let reflow = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in word.frame.minX > original.maxX + 8 })
+        let reflow = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in word.frame.minX > original.maxX + 8 }, object: nil
+        )
         XCTAssertEqual(XCTWaiter.wait(for: [reflow], timeout: 5), .completed)
         let reflowed = word.frame
         XCTAssertEqual(reflowed.minY, original.minY, accuracy: 3)
@@ -221,7 +223,9 @@ final class BrowlingoUITests: XCTestCase {
 
         controls.tap()
         app.buttons["Zoom fixture page"].tap()
-        let zoom = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in word.frame.height > scrolled.height * 1.12 })
+        let zoom = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in word.frame.height > scrolled.height * 1.12 }, object: nil
+        )
         XCTAssertEqual(XCTWaiter.wait(for: [zoom], timeout: 5), .completed)
         let zoomed = word.frame
         try assertEPUBLookupPaint(in: app, at: zoomed, visible: true)
