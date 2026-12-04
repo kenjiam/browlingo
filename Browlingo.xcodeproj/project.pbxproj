@@ -428,6 +428,18 @@
 			path = PageAnalysis.js;
 			sourceTree = "<group>";
 		};
+		7B31384AB9734876AFE17001 /* BrowserWebViewport.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = BrowserWebViewport.swift;
+			sourceTree = "<group>";
+		};
+		7B31384AB9734876AFE17002 /* BrowserChrome.js */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.javascript;
+			path = BrowserChrome.js;
+			sourceTree = "<group>";
+		};
 		000000000000000000000045 /* ProfilesView.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -517,6 +529,8 @@
 				000000000000000000000101,
 				000000000000000000000102,
 				000000000000000000000049,
+				7B31384AB9734876AFE17001,
+				7B31384AB9734876AFE17002,
 				00000000000000000000004C,
 				000000000000000000000055,
 				000000000000000000000056,
@@ -723,6 +737,14 @@
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000004;
 		};
+		7B31384AB9734876AFE17003 /* BrowserWebViewport.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 7B31384AB9734876AFE17001;
+		};
+		7B31384AB9734876AFE17004 /* BrowserChrome.js in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 7B31384AB9734876AFE17002;
+		};
 		00000000000000000000001E /* BrowserController.swift in Sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000005;
@@ -793,6 +815,7 @@
 				E97BB170FD3AE2F2B48B0886,
 				E97BB170FD3AE2F2B48B0887,
 				00000000000000000000001D,
+				7B31384AB9734876AFE17003,
 				000000000000000000000081,
 				000000000000000000000083,
 				000000000000000000000085,
@@ -871,6 +894,7 @@
 				000000000000000000000024,
 				000000000000000000000104,
 				00000000000000000000004B,
+				7B31384AB9734876AFE17004,
 				000000000000000000000106,
 				000000000000000000000025,
 				00000000000000000000008B,

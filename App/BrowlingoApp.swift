@@ -837,7 +837,7 @@ private struct BrowserView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var lookupInput = ""
     @State private var address = ""
-    @State private var browserBarHeight: CGFloat = 0
+    @State private var browserBarFrame = CGRect.zero
     @State private var sheet: PageSheet?
     @State private var showingLookupDetails = false
     @State private var lookupDetailsAtReadingHeight = false
@@ -858,7 +858,7 @@ private struct BrowserView: View {
     private var browserTopOverlap: CGFloat {
         guard isActive, sheet == nil, !editingAddress, browser.page != nil, !browser.isProtectedVideoPage,
               translation.status == nil, browser.error == nil, session.error == nil else { return 0 }
-        return browserBarHeight
+        return browserBarFrame.height
     }
 
     private var isPageSaved: Bool {
@@ -876,7 +876,7 @@ private struct BrowserView: View {
                                 .allowsHitTesting(false)
                         }
                     }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { browserBarHeight = $0 }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { browserBarFrame = $0 }
                     .zIndex(1)
                 translationNotice
 
@@ -898,37 +898,13 @@ private struct BrowserView: View {
                 PageWordHighlights(browser: browser, library: library,
                                    enabled: browser.mode == .reading && highlightsEnabled && !browser.isProtectedVideoPage,
                                    isActive: isActive && sheet == nil && !editingAddress) { marks in
-                    BrowserWebViewport(webView: browser.webView, topOverlap: browserTopOverlap)
-                        .overlay {
-                            if !marks.isEmpty {
-                                PageHighlightOverlay(marks: marks)
-                            }
-                        }
-                        .overlay {
-                            if !browser.hasOpenedPage {
-                                ContentUnavailableView("Open a website", systemImage: "safari",
-                                                       description: Text("Enter an address or search to start reading."))
-                            }
-                        }
-                        .overlay {
-                            if isActive, !browser.isProtectedVideoPage, sheet == nil, let popup = library.popup {
-                                // The keyboard or a scroll can move the source rectangle while a lookup sheet is open.
-                                // Fall back to the viewport edge and keep the lookup and its presentation alive.
-                                let anchor = popup.request.anchor.flatMap {
-                                    $0.viewportRevision == browser.viewportRevision ? $0 : nil
-                                }
-                                LookupPlacement(anchor: anchor, upperHalf: popup.request.upperHalf,
-                                                insets: browser.webView.scrollView.adjustedContentInset) {
-                                    DictionaryPopupView(popup: popup, library: library, close: browser.resetReading,
-                                                        compact: true, detailsPresented: showingLookupDetails,
-                                                        showDetails: {
-                                                            openLookupDetails(for: popup, anchor: anchor)
-                                                        },
-                                                        performSetup: openDictionarySetup)
-                                        .accessibilityHidden(showingDictionaryAssignments)
-                                }
-                            }
-                        }
+                    GeometryReader { nominal in
+                        let tabBarTop = nominal.frame(in: .global).maxY
+                        let chrome = browserTopOverlap > 0 && tabBarTop > browserBarFrame.maxY
+                            ? BrowserChromeBounds(toolbarBottom: browserBarFrame.maxY, tabBarTop: tabBarTop) : nil
+                        pageViewport(marks, chrome: chrome)
+                            .ignoresSafeArea(.container, edges: chrome == nil ? [] : .vertical)
+                    }
                 }
                 .padding(.top, -browserTopOverlap)
             }
@@ -1109,6 +1085,41 @@ private struct BrowserView: View {
             }
         }
         .menuOrder(.fixed)
+    }
+
+    private func pageViewport(_ marks: [PageHighlightMark], chrome: BrowserChromeBounds?) -> some View {
+        BrowserWebViewport(webView: browser.webView, topOverlap: browserTopOverlap, chrome: chrome,
+                           documentRevision: browser.pageRevision)
+            .overlay {
+                if !marks.isEmpty {
+                    PageHighlightOverlay(marks: marks)
+                }
+            }
+            .overlay {
+                if !browser.hasOpenedPage {
+                    ContentUnavailableView("Open a website", systemImage: "safari",
+                                           description: Text("Enter an address or search to start reading."))
+                }
+            }
+            .overlay {
+                if isActive, !browser.isProtectedVideoPage, sheet == nil, let popup = library.popup {
+                    // The keyboard or a scroll can move the source rectangle while a lookup sheet is open.
+                    // Fall back to the viewport edge and keep the lookup and its presentation alive.
+                    let anchor = popup.request.anchor.flatMap {
+                        $0.viewportRevision == browser.viewportRevision ? $0 : nil
+                    }
+                    LookupPlacement(anchor: anchor, upperHalf: popup.request.upperHalf,
+                                    insets: browser.webView.scrollView.adjustedContentInset) {
+                        DictionaryPopupView(popup: popup, library: library, close: browser.resetReading,
+                                            compact: true, detailsPresented: showingLookupDetails,
+                                            showDetails: {
+                                                openLookupDetails(for: popup, anchor: anchor)
+                                            },
+                                            performSetup: openDictionarySetup)
+                            .accessibilityHidden(showingDictionaryAssignments)
+                    }
+                }
+            }
     }
 
     private var browserBar: some View {
@@ -1859,72 +1870,6 @@ private struct BrowserTopEdgeHost: UIViewRepresentable {
     }
 
     func updateUIView(_ host: UIView, context: Context) {}
-}
-
-@MainActor
-private struct BrowserWebViewport: UIViewControllerRepresentable {
-    let webView: WKWebView
-    let topOverlap: CGFloat
-
-    func makeUIViewController(context: Context) -> Container {
-        let container = Container(webView: webView)
-        container.applyTopOverlap(topOverlap)
-        return container
-    }
-
-    func updateUIViewController(_ container: Container, context: Context) {
-        container.applyTopOverlap(topOverlap)
-    }
-
-    static func dismantleUIViewController(_ container: Container, coordinator: ()) {
-        guard container.webView.superview === container.view else { return }
-        container.applyTopOverlap(0)
-        container.webView.removeFromSuperview()
-    }
-
-    final class Container: UIViewController {
-        let webView: WKWebView
-        private let viewport = ViewportView()
-
-        init(webView: WKWebView) {
-            self.webView = webView
-            super.init(nibName: nil, bundle: nil)
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { fatalError("Use init(webView:)") }
-
-        override func loadView() {
-            view = viewport
-            webView.translatesAutoresizingMaskIntoConstraints = false
-            viewport.addSubview(webView)
-            NSLayoutConstraint.activate([
-                webView.topAnchor.constraint(equalTo: viewport.topAnchor),
-                webView.leadingAnchor.constraint(equalTo: viewport.leadingAnchor),
-                webView.trailingAnchor.constraint(equalTo: viewport.trailingAnchor),
-                webView.bottomAnchor.constraint(equalTo: viewport.bottomAnchor)
-            ])
-        }
-
-        func applyTopOverlap(_ overlap: CGFloat) {
-            viewport.coveredTop = overlap
-            // Give WebKit a top safe area for the controls while retaining its own scroll insets.
-            if additionalSafeAreaInsets.top != overlap {
-                additionalSafeAreaInsets.top = overlap
-            }
-            let effect = webView.scrollView.topEdgeEffect
-            if effect.style != .soft { effect.style = .soft }
-            if effect.isHidden != (overlap == 0) { effect.isHidden = overlap == 0 }
-        }
-    }
-
-    private final class ViewportView: UIView {
-        var coveredTop: CGFloat = 0
-
-        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-            point.y >= bounds.minY + coveredTop && super.point(inside: point, with: event)
-        }
-    }
 }
 
 @MainActor
