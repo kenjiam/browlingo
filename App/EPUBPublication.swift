@@ -17,6 +17,7 @@ enum EPUBPublication {
 
     private static let raster = Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
     private static let fontLimit = 4 * 1_024 * 1_024
+    private static let fontExtensions = Set(["woff", "woff2", "ttf", "otf"])
     private static let opfNamespace = "http://www.idpf.org/2007/opf"
 
     static func open(_ url: URL) throws -> LocalPublication {
@@ -31,7 +32,8 @@ enum EPUBPublication {
 
     static func open(_ data: Data, fallbackTitle: String) throws -> LocalPublication {
         guard data.count <= PublicationBytes.archiveLimit else { throw PublicationError.tooLarge }
-        let zip = try BoundedZIP(bytes: data, expandedLimit: PublicationBytes.archiveLimit, entryLimit: 5_000) { raw in
+        let zip = try BoundedZIP(bytes: data, expandedLimit: PublicationBytes.archiveLimit, entryLimit: 5_000,
+                                 retainOversizeMember: { fontExtensions.contains(($0 as NSString).pathExtension.lowercased()) }) { raw in
             let name = raw.hasSuffix("/") ? String(raw.dropLast()) : raw
             guard PublicationPath.isSafe(name) else { throw PublicationError.unsafePath }
             guard name == raw else { return nil }
@@ -39,7 +41,7 @@ enum EPUBPublication {
             case "jpg", "jpeg", "png", "gif", "webp": return PublicationBytes.imageLimit
             case "opf", "xhtml", "html", "htm": return 2 * 1_024 * 1_024
             case "xml", "css": return 512 * 1_024
-            case "woff", "woff2", "ttf", "otf": return fontLimit
+            case let ext where fontExtensions.contains(ext): return fontLimit
             default: return name == "mimetype" ? 32 : nil
             }
         }
@@ -264,14 +266,19 @@ enum EPUBPublication {
                       (12 + 16 * field(12, 2)...fontLimit).contains(field(16)) else { return false }
                 let directoryEnd = headerSize + recordSize * field(12, 2)
                 guard directoryEnd < data.count else { return false }
+                // The WOFF2 header is only a size hint. WebKit decodes and validates the font.
                 if self == .woff2 { return (1...(data.count - directoryEnd)).contains(field(20)) }
+                var sfntSize = 12 + 16 * field(12, 2)
                 for record in stride(from: headerSize, to: directoryEnd, by: recordSize) {
                     let offset = field(record + 4)
                     let length = field(record + 8)
+                    let originalLength = field(record + 12)
                     guard offset >= directoryEnd, offset.isMultiple(of: 4), offset <= data.count,
-                          length <= data.count - offset, length <= field(record + 12) else { return false }
+                          length <= data.count - offset, length <= originalLength else { return false }
+                    sfntSize += (originalLength + 3) & ~3
+                    guard sfntSize <= fontLimit else { return false }
                 }
-                return true
+                return sfntSize == field(16)
             case .ttf, .otf:
                 guard signature == trueType || (self == .otf && signature == openType) else { return false }
                 let directoryEnd = 12 + 16 * field(4, 2)

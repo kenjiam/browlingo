@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import UIKit
 import WebKit
 import XCTest
 @testable import Browlingo
@@ -138,7 +139,8 @@ final class LibraryTests: XCTestCase {
         for (ext, mime) in [("woff", "font/woff"), ("woff2", "font/woff2"), ("ttf", "font/ttf"), ("otf", "font/otf")] {
             XCTAssertEqual(book.assets["EPUB/Fonts/Clear.\(ext)"]?.mimeType, mime)
         }
-        for name in ["Declared Unsupported.woff", "Mismatched.woff2", "Truncated.ttf", "WrongMedia.otf", "Unlisted.woff"] {
+        for name in ["Declared Unsupported.woff", "Mismatched.woff2", "Truncated.ttf", "WrongMedia.otf",
+                     "WrongDecodedSize.woff", "Unlisted.woff"] {
             XCTAssertNil(book.assets["EPUB/Fonts/\(name)"], name)
         }
         let markup = try textAsset(book, path: path)
@@ -147,17 +149,43 @@ final class LibraryTests: XCTestCase {
         }
         XCTAssertTrue(markup.contains("font-src browlingo-reader:; script-src 'none'; connect-src 'none'"))
 
+        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first)
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 400, height: 700))
+        window.addSubview(host)
+        defer { host.removeFromSuperview() }
+        let saved = try await checkTypographyAndClose(book, at: path, in: host)
+        let reopened = try await openTypographyChapter(EPUBPublication.open(fixture), at: path, in: host, restoring: saved)
+        let restored = try await captureTypographyPosition(in: reopened, at: path)
+        XCTAssertEqual(restored.text.nodePath, saved.text.nodePath)
+        XCTAssertEqual(restored.text.offset, saved.text.offset)
+        XCTAssertLessThanOrEqual(abs(restored.text.lineTop - saved.text.lineTop), 1)
+    }
+
+    @MainActor
+    private func openTypographyChapter(_ book: LocalPublication, at path: String, in host: UIView,
+                                       restoring position: EPUBReadingPosition? = nil) async throws -> BrowserController {
         let browser = BrowserController(publication: PublicationSchemeHandler(book))
-        let webView = browser.webView
-        webView.frame = CGRect(x: 0, y: 0, width: 400, height: 700)
+        browser.webView.frame = host.bounds
+        host.addSubview(browser.webView)
         try await browser.preparePublication()
-        browser.openPublicationPage(path)
+        browser.openPublicationPage(path, restoring: position)
         for _ in 0..<100 {
             if browser.page != nil { break }
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertEqual(browser.page?.url, PublicationPath.url(path))
-        let result = try await webView.callAsyncJavaScript(
+        return browser
+    }
+
+    @MainActor
+    private func checkTypographyAndClose(_ book: LocalPublication, at path: String, in host: UIView) async throws -> EPUBReadingPosition {
+        let browser = try await openTypographyChapter(book, at: path, in: host)
+        defer {
+            browser.stopForClosedTab()
+            browser.webView.removeFromSuperview()
+        }
+        let world = WKContentWorld.world(name: "BrowLingoEPUBTypographyTest")
+        let result = try await browser.webView.callAsyncJavaScript(
             """
             await document.fonts.ready;
             const fonts = ["Fixture Wide", "Fixture WOFF", "Fixture TTF", "Fixture OTF"];
@@ -173,11 +201,11 @@ final class LibraryTests: XCTestCase {
                 return range.getBoundingClientRect().width;
             };
             return { family: style.fontFamily, size: style.fontSize, whiteSpace: style.whiteSpace, loads, blocked,
-                wide: width("wide"), fallback: width("fallback"), text: sample.textContent,
+                wide: width("wide"), fallback: width("fallback"), declared: width("declared"), text: sample.textContent,
                 language: document.documentElement.lang, italic: getComputedStyle(sample.querySelector("em")).fontStyle,
                 bold: getComputedStyle(sample.querySelector("strong")).fontWeight };
             """,
-            arguments: [:], in: nil, contentWorld: .world(name: "BrowLingoEPUBTypographyTest")
+            arguments: [:], in: nil, contentWorld: world
         )
         let metrics = try XCTUnwrap(result as? [String: Any])
         XCTAssertTrue((metrics["family"] as? String)?.contains("Fixture Wide") == true)
@@ -193,12 +221,43 @@ final class LibraryTests: XCTestCase {
         let fallback = try XCTUnwrap(metrics["fallback"] as? Double)
         XCTAssertEqual(wide, 201.6, accuracy: 1)
         XCTAssertGreaterThan(wide, fallback * 1.5)
+        XCTAssertEqual(try XCTUnwrap(metrics["declared"] as? Double), fallback, accuracy: 0.5)
+
+        _ = try await browser.webView.callAsyncJavaScript(
+            """
+            const range = document.createRange();
+            range.selectNodeContents(document.getElementById("late"));
+            window.scrollTo({top: scrollY + range.getBoundingClientRect().top - 24, behavior: "instant"});
+            """, arguments: [:], in: nil, contentWorld: world
+        )
+        let saved = try await captureTypographyPosition(in: browser, at: path)
+        let element = try await browser.webView.callAsyncJavaScript(
+            "return nodePath.reduce((parent, index) => parent.childNodes[index], document.body).parentElement.id;",
+            arguments: ["nodePath": saved.text.nodePath], in: nil, contentWorld: world
+        )
+        XCTAssertEqual(element as? String, "late")
+        return saved
+    }
+
+    @MainActor
+    private func captureTypographyPosition(in browser: BrowserController, at path: String) async throws -> EPUBReadingPosition {
+        var captured: EPUBReadingPosition?
+        browser.onEPUBPosition = { currentPath, position in
+            if path == currentPath, let position { captured = position }
+        }
+        defer { browser.onEPUBPosition = nil }
+        for _ in 0..<20 {
+            browser.saveEPUBPosition(immediately: true)
+            try await Task.sleep(for: .milliseconds(500))
+            if let captured { return captured }
+        }
+        return try XCTUnwrap(captured, "The reader did not capture a glyph position after EPUB layout settled.")
     }
 
     func testEPUBProtectionManifestRejectsAmbiguousOrUnsupportedDeclarations() throws {
         let fixture = try XCTUnwrap(Bundle(for: LibraryTests.self).url(forResource: "TestEPUBProtectionCases", withExtension: "zip"))
         let cases = try BoundedZIP(bytes: Data(contentsOf: fixture), expandedLimit: 2_000_000, entryLimit: 64) { _ in 150_000 }
-        XCTAssertEqual(cases.names.count, 34)
+        XCTAssertEqual(cases.names.count, 35)
         for name in cases.names.sorted() {
             let data = try cases.read(name)
             if name == "valid-legacy-adobe.epub" {
@@ -206,9 +265,25 @@ final class LibraryTests: XCTestCase {
                 XCTAssertNotNil(book.assets["EPUB/Fonts/Clear.woff2"])
                 XCTAssertNil(book.assets["EPUB/Fonts/Declared Unsupported.woff"])
             } else if name == "oversize-clear-font.epub" {
-                XCTAssertThrowsError(try EPUBPublication.open(data, fallbackTitle: name), name) {
+                let book = try EPUBPublication.open(data, fallbackTitle: name)
+                let chapter = try XCTUnwrap(book.pages.first)
+                XCTAssertTrue(try textAsset(book, path: chapter).contains("End of the typography fixture."))
+                XCTAssertNotNil(book.assets["EPUB/Fonts/Clear.woff2"])
+                XCTAssertNil(book.assets["EPUB/Fonts/Large.ttf"])
+                XCTAssertNil(book.assets["EPUB/Fonts/Large.otf"])
+                let cap = 4 * 1_024 * 1_024
+                let zip = try BoundedZIP(bytes: data, expandedLimit: cap * 3, entryLimit: 64,
+                                         retainOversizeMember: { _ in true }) { _ in cap }
+                XCTAssertTrue(zip.contains("EPUB/Fonts/Large.ttf"))
+                XCTAssertThrowsError(try zip.read("EPUB/Fonts/Large.ttf")) {
                     guard case DictionaryImportError.limitsExceeded = $0 else {
-                        return XCTFail("Expected a font size limit, got \($0)")
+                        return XCTFail("Expected the retained font to be unreadable, got \($0)")
+                    }
+                }
+                XCTAssertThrowsError(try BoundedZIP(bytes: data, expandedLimit: cap * 2, entryLimit: 64,
+                                                    retainOversizeMember: { _ in true }) { _ in cap }) {
+                    guard case DictionaryImportError.limitsExceeded = $0 else {
+                        return XCTFail("Expected the retained fonts to count toward the archive limit, got \($0)")
                     }
                 }
             } else {

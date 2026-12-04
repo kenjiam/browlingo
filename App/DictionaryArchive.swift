@@ -61,6 +61,7 @@ struct BoundedZIP {
         let compressed: Int
         let expanded: Int
         let offset: Int
+        let exceedsReadLimit: Bool
     }
 
     private let bytes: Data
@@ -72,6 +73,7 @@ struct BoundedZIP {
     func expandedSize(of name: String) -> Int? { entries[name]?.expanded }
 
     init(bytes input: Data, expandedLimit: Int, entryLimit: Int,
+         retainOversizeMember: (String) -> Bool = { _ in false },
          limitForMember: (String) throws -> Int?) throws {
         guard input.count <= 256 * 1_024 * 1_024 else { throw DictionaryImportError.limitsExceeded }
         let bytes = input.startIndex == 0 ? input : input.subdata(in: input.startIndex..<input.endIndex)
@@ -108,10 +110,14 @@ struct BoundedZIP {
 
             let name = String(bytes: bytes[nameStart..<nameEnd], encoding: .utf8)
             if let name, let limit = try limitForMember(name) {
+                let compressed = Int(bytes.u32(cursor + 20))
+                let expanded = Int(bytes.u32(cursor + 24))
+                let optional = retainOversizeMember(name)
                 let entry = Entry(
                     flags: bytes.u16(cursor + 8), method: bytes.u16(cursor + 10),
-                    crc: bytes.u32(cursor + 16), compressed: Int(bytes.u32(cursor + 20)),
-                    expanded: Int(bytes.u32(cursor + 24)), offset: Int(bytes.u32(cursor + 42))
+                    crc: bytes.u32(cursor + 16), compressed: compressed,
+                    expanded: expanded, offset: Int(bytes.u32(cursor + 42)),
+                    exceedsReadLimit: expanded > limit || (optional && compressed > limit)
                 )
                 // Allow DEFLATE option bits, data descriptors and UTF-8 names.
                 guard bytes.u16(cursor + 34) == 0, entry.flags & ~0x080e == 0,
@@ -123,7 +129,8 @@ struct BoundedZIP {
                     throw DictionaryImportError.invalidArchive
                 }
                 total += entry.expanded
-                guard entry.expanded <= limit, total <= expandedLimit, entries.count < entryLimit else {
+                // Optional entries still count toward the archive limits and can be identified without reading them.
+                guard (!entry.exceedsReadLimit || optional), total <= expandedLimit, entries.count < entryLimit else {
                     throw DictionaryImportError.limitsExceeded
                 }
                 entries[name] = entry
@@ -139,7 +146,7 @@ struct BoundedZIP {
 
     func read(_ name: String, limit: Int = Int.max) throws -> Data {
         guard let entry = entries[name] else { throw DictionaryImportError.missingFiles }
-        guard entry.expanded <= limit else { throw DictionaryImportError.limitsExceeded }
+        guard !entry.exceedsReadLimit, entry.expanded <= limit else { throw DictionaryImportError.limitsExceeded }
         let offset = entry.offset
         guard offset + 30 <= directoryOffset, bytes.u32(offset) == 0x04034b50,
               bytes.u16(offset + 6) == entry.flags, bytes.u16(offset + 8) == entry.method else {

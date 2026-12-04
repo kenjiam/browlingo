@@ -99,6 +99,7 @@ def generate():
         "mismatch": ("Fonts/Mismatched.woff2", "font/woff2"),
         "truncated": ("Fonts/Truncated.ttf", "font/ttf"),
         "wrong-media": ("Fonts/WrongMedia.otf", "application/octet-stream"),
+        "woff-size-mismatch": ("Fonts/WrongDecodedSize.woff", "font/woff"),
     }
     woff = make_font("woff")
     woff2 = make_font("woff2")
@@ -111,7 +112,9 @@ def generate():
           @font-face { font-family: Fixture Declared; src: url(../Fonts/Declared%20Unsupported.woff); }
           html { font-family: Fixture Wide, serif; }
           html.book body.prose .sample { font-size: var(--sample-size); white-space: pre-wrap; }
-          .fallback { font-family: serif; }
+          /* Give the serif control an unavailable primary family as well. */
+          .fallback { font-family: Fixture Missing, serif; }
+          .declared { font-family: Fixture Declared, serif; }
         ]]></style>
         <style type="text/css" media="not all">html.book body.prose .sample {font-size:99px}</style>
         <style><![CDATA[/* <literal-markup> */ .discard-literal {font-size:99px}]]></style>
@@ -122,6 +125,7 @@ def generate():
         <p class="sample" id="sample">H  H
 <em>H</em> <strong>H</strong></p>
         <p class="sample"><span id="wide">HHHH</span> <span class="fallback" id="fallback">HHHH</span></p>
+        <p class="sample"><span class="declared" id="declared">HHHH</span></p>
         <p class="sample" id="late" style="margin-top:900px">HHHH</p>
         <p style="margin-top:900px">End of the typography fixture.</p>
         <script>Discarded script text.</script>
@@ -149,6 +153,7 @@ def generate():
         "EPUB/Fonts/Mismatched.woff2": woff,
         "EPUB/Fonts/Truncated.ttf": ttf[:12],
         "EPUB/Fonts/WrongMedia.otf": otf,
+        "EPUB/Fonts/WrongDecodedSize.woff": woff[:16] + (int.from_bytes(woff[16:20], "big") + 4).to_bytes(4, "big") + woff[20:],
         "EPUB/Fonts/Unlisted.woff": woff,
     }
     fixtures = Path(__file__).resolve().parent.parent
@@ -203,7 +208,18 @@ def generate():
     })
     cases = {f"{name}.epub": archive({**entries, **updates}) for name, updates in variants.items()}
     cases["valid-legacy-adobe.epub"] = archive({**entries, encryption_path: protection(declaration(algorithm=LEGACY_ALGORITHM))})
-    cases["oversize-clear-font.epub"] = archive({**entries, "EPUB/Fonts/Clear.ttf": ttf.ljust(4 * 1024 * 1024 + 1, b"\0")})
+    oversized = {
+        **entries,
+        "EPUB/package.opf": manifest({
+            **items, "large-ttf": ("Fonts/Large.ttf", "font/ttf"), "large-otf": ("Fonts/Large.otf", "font/otf"),
+        }),
+        "EPUB/Fonts/Large.ttf": ttf.ljust(4 * 1024 * 1024 + 1, b"\0"),
+        "EPUB/Fonts/Large.otf": otf.ljust(4 * 1024 * 1024 + 1, b"\0"),
+    }
+    cases["oversize-clear-font.epub"] = archive(oversized)
+    cases["oversize-with-unknown-protection.epub"] = archive({
+        **oversized, encryption_path: protection(declaration("EPUB/Fonts/Large.ttf", "urn:fixture:unsupported")),
+    })
     (fixtures / "TestEPUBProtectionCases.zip").write_bytes(archive(cases))
 
 
