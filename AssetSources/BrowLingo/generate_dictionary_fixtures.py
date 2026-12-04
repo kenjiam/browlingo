@@ -117,7 +117,21 @@ def english_archive():
     # Store the numbered senses out of rank order. Offset 8 must follow score, not row position.
     order = [7, 0, 9, 3, 5, 8, 2, 6, 1, 4]
     ranked = [row("multipage", f"Practice meaning {i:02}.", score=100 - i) for i in order]
-    return archive("Browlingo English Fixture", "synthetic-en-1", [(15, ranked), (3, core)],
+    pos_examples = [
+        row("bruise", "An untagged injury with discoloration.", score=0),
+        row("bruise", "A noun-only mark from impact.", tags="noun", score=0),
+        row("bruise", "To injure tissue by impact.", tags="v.", score=0),
+        row("bruising", "Relentless and exhausting in effect.", tags="adj.", score=0),
+        row("bruising", "Discoloration left by an impact.", tags="n", score=0),
+        row("lawmaker", "A person who helps make laws.", score=0),
+        row("lawmaker", "A legislator in a second synthetic entry.", tags="n. v.", score=0),
+        row("lawmaker", "An incompatible adjective entry.", tags="adjective", score=0),
+        row("lawmaker", "An entry with an unsupported rule label.", tags="unexpected", score=0),
+        row("lawmaker", "An entry with mixed uncertain coverage.", tags="adjective other-class", score=0),
+    ]
+    pos_examples[6][2] = "verb"
+    pos_examples[8][2] = "noun"
+    return archive("Browlingo English Fixture", "synthetic-en-1", [(15, ranked), (3, core), (16, pos_examples)],
                    sourceLanguage="en", targetLanguage="en")
 
 

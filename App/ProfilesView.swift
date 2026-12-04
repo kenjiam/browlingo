@@ -148,6 +148,9 @@ struct SettingsView<InstalledDictionaries: View>: View {
             if case .missing = library.inflectedLookupStatus {
                 NavigationLink("Download language rules") { LanguagePacksView(library: library) }
             }
+            if case .unavailable = library.inflectedLookupStatus {
+                Button("Prepare Index Again") { library.retryInflectionIndex() }
+            }
         }
     }
 

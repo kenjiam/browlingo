@@ -20,7 +20,14 @@
 "Dictionary Assignments" = "使用する辞書";
 "Inflected lookup" = "活用形の検索";
 "Exact matches only" = "完全一致のみ";
-"Exact lookup is available while this language’s rules are missing." = "この言語の規則をダウンロードするまでは、完全一致検索が使えます。";
+"This profile uses exact matches only. To use installed rules, choose a language under Settings → Inflected lookup." = "このプロファイルでは完全一致のみ検索します。インストール済みのルールを使うには、「設定」→「活用形の検索」で言語を選んでください。";
+"%@ rules are missing. Exact lookup is available." = "%@のルールがインストールされていません。完全一致で検索できます。";
+"This profile has no enabled %@ dictionary." = "このプロファイルで有効な%@の辞書がありません。";
+"Preparing %@ inflected lookup. Exact lookup is available." = "%@の活用形検索を準備しています。完全一致で検索できます。";
+"%@ inflected lookup is unavailable. Exact lookup is available. You can prepare the index again in Settings." = "%@の活用形検索を利用できません。完全一致で検索できます。設定で索引を作り直せます。";
+"%@ inflected lookup is ready." = "%@の活用形検索を利用できます。";
+"Prepare Index Again" = "索引を作り直す";
+"Try Again" = "もう一度試す";
 "Download language rules" = "言語規則をダウンロード";
 "%@ (pack missing)" = "%@（パック未インストール）";
 "Web search" = "ウェブ検索";

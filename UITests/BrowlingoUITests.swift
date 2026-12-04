@@ -7,9 +7,11 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     private func startApp(language: String? = nil, servePacks: Bool = true, wordIndex: Bool = false,
                           restoredPage: String? = nil, translation: Bool = false, textImport: Bool = false,
-                          dictionaryPicker: Bool = false, legacyEPUB: Bool = false) -> XCUIApplication {
+                          dictionaryPicker: Bool = false, legacyEPUB: Bool = false,
+                          appLanguage: String = "en") -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["--ui-testing", "-AppleLanguages", "(\(appLanguage))",
+                               "-AppleLocale", appLanguage == "ja" ? "ja_JP" : "en_US"]
         app.launchEnvironment["BROWLINGO_TEST_LIBRARY"] = libraryID
         if textImport { app.launchEnvironment["BROWLINGO_TEST_TEXT_IMPORT"] = "1" }
         if dictionaryPicker { app.launchEnvironment["BROWLINGO_TEST_DICTIONARY_PICKER"] = "1" }
@@ -473,7 +475,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Browlingo English Fixture"].waitForExistence(timeout: 10))
         installPack(in: app, code: "en", language: "English", activate: false)
 
-        let installed = "This profile uses exact matches only. Select an installed language under Inflected lookup to use its rules."
+        let installed = "This profile uses exact matches only. To use installed rules, choose a language under Settings → Inflected lookup."
         XCTAssertTrue(app.staticTexts[installed].waitForExistence(timeout: 5))
         app.tabBars.buttons["Browser"].tap()
         submitManualLookup("lawmakers", in: app)
@@ -516,6 +518,7 @@ final class BrowlingoUITests: XCTestCase {
         bruising.tap()
         XCTAssertTrue(text(in: popup, containing: "Relentless and exhausting in effect.").waitForExistence(timeout: 5))
         XCTAssertFalse(text(in: popup, containing: "To injure tissue by impact.").exists)
+        attach("reading-inflection-compact")
         popup.buttons["lookup.expand"].tap()
         let details = app.navigationBars["Dictionary lookup"]
         XCTAssertTrue(details.waitForExistence(timeout: 5))
@@ -529,6 +532,7 @@ final class BrowlingoUITests: XCTestCase {
             XCTAssertTrue(visible.exists)
         }
         XCTAssertFalse(text(in: popup, containing: "A noun-only mark from impact.").exists)
+        attach("reading-inflection-expanded")
         popup.buttons["lookup.close"].tap()
         XCTAssertTrue(details.waitForNonExistence(timeout: 5))
         popup.buttons["lookup.close"].tap()
@@ -539,6 +543,14 @@ final class BrowlingoUITests: XCTestCase {
         lawmakers.tap()
         XCTAssertTrue(popup.staticTexts["lawmaker"].waitForExistence(timeout: 5))
         XCTAssertTrue(text(in: popup, containing: "A legislator in a second synthetic entry.").exists)
+
+        app.terminate()
+        let japanese = startApp(language: "en", servePacks: false, appLanguage: "ja")
+        japanese.tabBars.buttons["設定"].tap()
+        let japaneseStatus = japanese.staticTexts["英語の活用形検索を利用できます。"]
+        revealSettingsRow(japaneseStatus, scrollingDown: true, in: japanese)
+        XCTAssertTrue(japaneseStatus.isHittable)
+        attach("settings-inflection-readiness-japanese")
     }
 
     @MainActor

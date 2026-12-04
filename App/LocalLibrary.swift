@@ -268,7 +268,7 @@ actor LocalLibrary {
             }
             if version < 13 {
                 try db.execute("""
-                    ALTER TABLE definitions ADD COLUMN structured_pos TEXT NOT NULL DEFAULT '';
+                    ALTER TABLE definitions ADD COLUMN structured_pos TEXT;
                     PRAGMA user_version = 13;
                     """)
             }

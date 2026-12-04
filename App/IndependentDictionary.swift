@@ -369,7 +369,8 @@ private final class SQLiteDictionaryIndex: LookupIndex, @unchecked Sendable {
             )
             SELECT h.ordinal, h.dictionary_id, h.title, h.position, h.rank,
                    d.id, d.term, d.reading, CASE WHEN h.rank < ?4 THEN d.text ELSE '' END, h.alias,
-                   CASE WHEN h.rank < ?4 THEN d.structured_pos ELSE '' END
+                   CASE WHEN h.rank < ?4 THEN d.structured_pos ELSE '' END,
+                   CASE WHEN h.rank < ?4 AND d.structured_pos IS NULL THEN d.inflection_tags ELSE '' END
             FROM hits h JOIN definitions d ON d.id = h.definition_id
             WHERE h.rank <= ?4 ORDER BY h.ordinal, h.rank
             """) { statement in
@@ -389,6 +390,7 @@ private final class SQLiteDictionaryIndex: LookupIndex, @unchecked Sendable {
                 try Task.checkCancellation()
                 let key = keys[Int(sqlite3_column_int64(statement, 0))]
                 let size = Int(sqlite3_column_bytes(statement, 8)) + Int(sqlite3_column_bytes(statement, 10))
+                    + Int(sqlite3_column_bytes(statement, 11))
                 if Int(sqlite3_column_int(statement, 4)) > limit || count >= 8_192 || size > 8_388_608 - bytes {
                     saturated.insert(key)
                 } else {
@@ -403,7 +405,9 @@ private final class SQLiteDictionaryIndex: LookupIndex, @unchecked Sendable {
                         dictionaryID: Self.sortableID(sqlite3_column_int64(statement, 1)),
                         title: Database.text(statement, 2), priority: Int(sqlite3_column_int64(statement, 3)),
                         kind: kind, entry: entry,
-                        structuredPartOfSpeech: Self.parts(Database.text(statement, 10), language: key.language)
+                        structuredPartOfSpeech: sqlite3_column_type(statement, 10) == SQLITE_NULL
+                            ? Self.legacyPart(Database.text(statement, 11), language: key.language)
+                            : Self.parts(Database.text(statement, 10), language: key.language)
                     ))
                     count += 1
                     bytes += size
@@ -430,6 +434,23 @@ private final class SQLiteDictionaryIndex: LookupIndex, @unchecked Sendable {
         }
         guard !parts.isEmpty else { return nil }
         return StructuredPartOfSpeech(parts: parts, hasUnrecognizedLabels: hasUnrecognizedLabels)
+    }
+
+    private static func legacyPart(_ labels: String, language: String) -> StructuredPartOfSpeech? {
+        guard language == "en", labels.utf8.count <= 1_024 else { return nil }
+        let tokens = Set(labels.split(whereSeparator: \.isWhitespace))
+        // Old rows may have come from either rules or display tags. Only a full,
+        // unambiguous POS label says enough about the sense without that provenance.
+        guard tokens.count == 1, let token = tokens.first else { return nil }
+        let part: PartOfSpeech
+        switch token {
+        case "verb": part = .verb
+        case "noun": part = .noun
+        case "adjective": part = .adjective
+        case "adverb": part = .adverb
+        default: return nil
+        }
+        return StructuredPartOfSpeech(parts: [part], hasUnrecognizedLabels: false)
     }
 
     private static func sortableID(_ id: Int64) -> String {

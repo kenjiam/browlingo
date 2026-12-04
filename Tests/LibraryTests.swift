@@ -919,8 +919,19 @@ final class LibraryTests: XCTestCase {
                                         dictionaryInput: .field("bruising"))
             let match = try await reopened.lookupPage(request, rules: rules, progress: nil, pageSize: 8)
             XCTAssertEqual(match.inflectionIndexReady, true)
-            XCTAssertTrue(match.definitions.contains { $0.text == "A noun-only mark from impact." },
-                          "Legacy tags alone cannot prove the structured POS of this entry.")
+            XCTAssertFalse(match.definitions.contains { $0.text == "A noun-only mark from impact." })
+            XCTAssertTrue(match.definitions.contains { $0.text == "An untagged injury with discoloration." })
+            XCTAssertTrue(match.definitions.contains { $0.text == "To injure tissue by impact." },
+                          "A discarded legacy verb label leaves the entry usable as unknown.")
+            let base = LookupRequest(candidates: ["bruise"], upperHalf: true, japanese: nil,
+                                     dictionaryInput: .field("bruise"))
+            let exact = try await reopened.lookupPage(base, rules: rules, progress: nil, pageSize: 8)
+            XCTAssertTrue(exact.definitions.contains { $0.text == "A noun-only mark from impact." })
+            let lawmakers = LookupRequest(candidates: ["lawmakers"], upperHalf: true, japanese: nil,
+                                           dictionaryInput: .field("lawmakers"))
+            let plural = try await reopened.lookupPage(lawmakers, rules: rules, progress: nil, pageSize: 8)
+            XCTAssertFalse(plural.definitions.contains { $0.text == "An incompatible adjective entry." })
+            XCTAssertTrue(plural.definitions.contains { $0.text == "An entry with mixed uncertain coverage." })
             overview = try await reopened.learningOverview(now: now)
             XCTAssertEqual(overview.selectedDeckID, deck)
             let reviewed = try await reopened.nextReview(in: deck, now: next)

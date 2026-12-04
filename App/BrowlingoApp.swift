@@ -34,11 +34,11 @@ enum InflectedLookupStatus {
     var label: LocalizedStringKey? {
         switch self {
         case .exactOnly: nil
-        case .installedNotSelected: "This profile uses exact matches only. Select an installed language under Inflected lookup to use its rules."
+        case .installedNotSelected: "This profile uses exact matches only. To use installed rules, choose a language under Settings → Inflected lookup."
         case .missing(let language): "\(language.title) rules are missing. Exact lookup is available."
         case .noDictionary(let language): "This profile has no enabled \(language.title) dictionary."
         case .preparing(let language): "Preparing \(language.title) inflected lookup. Exact lookup is available."
-        case .unavailable(let language): "\(language.title) inflected lookup is unavailable. Exact lookup is available."
+        case .unavailable(let language): "\(language.title) inflected lookup is unavailable. Exact lookup is available. You can prepare the index again in Settings."
         case .ready(let language): "\(language.title) inflected lookup is ready."
         }
     }
@@ -326,6 +326,11 @@ final class LibraryModel {
                 if !Task.isCancelled, let pack { inflectionIndexState = .unavailable(pack.release) }
             }
         }
+    }
+
+    func retryInflectionIndex() {
+        guard case .unavailable = inflectedLookupStatus else { return }
+        prepareDictionaryIndex()
     }
 
     func refreshReadingList() async {
