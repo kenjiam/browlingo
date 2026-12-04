@@ -37,6 +37,7 @@
   let usesNativeDoubleTap = false;
   let usesNativePublicationTap = false;
   let allowsStudyContext = false;
+  let invalidatesEPUBLookupPaint = false;
   let lastPublicationTap = null;
   let deferredLookup;
   let lastLinkActivation = null;
@@ -49,7 +50,7 @@
   }
 
   globalThis.browlingoSetReading = (enabled, nextRevision, hasNativeDoubleTap = false,
-    hasNativePublicationTap = false, capturesStudyContext = false) => {
+    hasNativePublicationTap = false, capturesStudyContext = false, isEPUB = false) => {
     if (nextRevision < revision) return;
     reading = enabled;
     revision = nextRevision;
@@ -58,6 +59,7 @@
     usesNativeDoubleTap = hasNativeDoubleTap;
     usesNativePublicationTap = hasNativePublicationTap;
     allowsStudyContext = enabled && capturesStudyContext;
+    invalidatesEPUBLookupPaint = isEPUB;
     lastPublicationTap = null;
     pendingLinkTap = null;
     lastLinkActivation = null;
@@ -191,6 +193,11 @@
     dictionaryObserver?.disconnect();
     dictionaryObserver = undefined;
     globalThis.CSS?.highlights?.delete(dictionaryHighlight);
+    if (invalidatesEPUBLookupPaint && dictionaryStyles) {
+      // WebKit can retain the painted range after deleting the registry entry.
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== dictionaryStyles);
+      dictionaryStyles = undefined;
+    }
   }
 
   globalThis.browlingoShowDictionarySelection = (unit, expectedRevision, segments, visible) => {

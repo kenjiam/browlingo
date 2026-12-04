@@ -568,7 +568,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private var readingSetup: String {
-        "globalThis.browlingoSetReading?.(\(mode == .reading), \(revision), true, \(publicationWordTap != nil), \(allowsStudyContext));"
+        "globalThis.browlingoSetReading?.(\(mode == .reading), \(revision), true, \(publicationWordTap != nil), \(allowsStudyContext), \(publication?.containsOCRText == false));"
     }
 
     private func updateUserScript() {
@@ -660,9 +660,12 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    func updateDictionarySelection(_ selection: DictionarySelection?) {
-        let source = selection?.input.source
+    func updateDictionarySelection(_ selection: DictionarySelection?, replacing previous: DictionarySelection? = nil) {
+        let isEPUB = publication?.containsOCRText == false
+        let source = (selection ?? (isEPUB ? previous : nil))?.input.source
         let current = source?.documentID == dictionaryDocumentID && source?.revision == UInt64(revision)
+        // A delayed dismissal in EPUB belongs to its old tap, even if a new one has arrived.
+        if isEPUB && !current { return }
         let segments = current ? selection?.segments.map { [$0.location, NSMaxRange($0)] } ?? [] : []
         webView.callAsyncJavaScript(
             "globalThis.browlingoShowDictionarySelection?.(unit, revision, segments, visible);",

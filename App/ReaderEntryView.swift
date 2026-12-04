@@ -382,8 +382,8 @@ private struct LocalPublicationView: View {
             updatePosition(current.url)
             positionChanged(page)
         }
-        .onChange(of: isActive ? library.popup?.selection : nil) { _, selection in
-            browser.updateDictionarySelection(selection)
+        .onChange(of: isActive ? library.popup?.selection : nil) { previous, selection in
+            browser.updateDictionarySelection(selection, replacing: previous)
         }
         .onChange(of: browser.viewportRevision) { _, _ in
             // A scroll, zoom, or the deck editor's keyboard can invalidate the WebView rectangle.
