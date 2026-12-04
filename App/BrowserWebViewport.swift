@@ -2,6 +2,18 @@ import SwiftUI
 import UIKit
 import WebKit
 
+#if DEBUG
+enum BrowserChromeFixture {
+    static var enabled: Bool {
+        ProcessInfo.processInfo.environment["BROWLINGO_TEST_BROWSER_CHROME"] == "1"
+    }
+
+    static var nativeOnly: Bool {
+        enabled && ProcessInfo.processInfo.environment["BROWLINGO_TEST_BROWSER_CHROME_NATIVE"] == "1"
+    }
+}
+#endif
+
 struct BrowserChromeBounds {
     let toolbarBottom: CGFloat
     let tabBarTop: CGFloat
@@ -59,6 +71,9 @@ struct BrowserWebViewport: UIViewControllerRepresentable {
         private let originalAdjustment: UIScrollView.ContentInsetAdjustmentBehavior
         private let originalBottomStyle: UIScrollEdgeEffect.Style
         private let originalBottomHidden: Bool
+        #if DEBUG
+        private let diagnostic = UILabel()
+        #endif
 
         init(webView: WKWebView) {
             self.webView = webView
@@ -90,6 +105,23 @@ struct BrowserWebViewport: UIViewControllerRepresentable {
                 webView.trailingAnchor.constraint(equalTo: viewport.trailingAnchor),
                 webView.bottomAnchor.constraint(equalTo: viewport.bottomAnchor)
             ])
+            #if DEBUG
+            if BrowserChromeFixture.enabled {
+                diagnostic.accessibilityIdentifier = "browser.chrome-diagnostic"
+                diagnostic.isAccessibilityElement = true
+                diagnostic.isUserInteractionEnabled = false
+                diagnostic.font = .systemFont(ofSize: 6)
+                diagnostic.textColor = .clear
+                diagnostic.translatesAutoresizingMaskIntoConstraints = false
+                viewport.addSubview(diagnostic)
+                NSLayoutConstraint.activate([
+                    diagnostic.leadingAnchor.constraint(equalTo: viewport.leadingAnchor, constant: 5),
+                    diagnostic.centerYAnchor.constraint(equalTo: viewport.centerYAnchor),
+                    diagnostic.widthAnchor.constraint(equalToConstant: 28),
+                    diagnostic.heightAnchor.constraint(equalToConstant: 10)
+                ])
+            }
+            #endif
             registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Container, _) in
                 self.updateAppearance()
             }
@@ -176,6 +208,12 @@ struct BrowserWebViewport: UIViewControllerRepresentable {
                            surface: evidence?.top)
             let bottom = Edge(covered: viewport.covered.bottom, nativeHidden: scroll.bottomEdgeEffect.isHidden,
                               surface: evidence?.bottom)
+            #if DEBUG
+            if BrowserChromeFixture.nativeOnly {
+                updateDiagnostic(top: top, bottom: bottom, status: .default)
+                return
+            }
+            #endif
             viewport.top.isHidden = top != .cover
             viewport.bottom.isHidden = bottom != .cover
 
@@ -197,7 +235,26 @@ struct BrowserWebViewport: UIViewControllerRepresentable {
                 statusStyle = next
                 setNeedsStatusBarAppearanceUpdate()
             }
+            #if DEBUG
+            updateDiagnostic(top: top, bottom: bottom, status: next)
+            #endif
         }
+
+        #if DEBUG
+        private func updateDiagnostic(top: Edge, bottom: Edge, status: UIStatusBarStyle) {
+            guard BrowserChromeFixture.enabled else { return }
+            let frame = viewport.convert(viewport.bounds, to: viewport.window)
+            let offset = webView.scrollView.contentOffset
+            let covers = "\(viewport.top.isHidden ? 0 : Int(viewport.top.frame.height))/" +
+                "\(viewport.bottom.isHidden ? 0 : Int(viewport.bottom.frame.height))"
+            let value = "top=\(top) bottom=\(bottom) status=\(status.rawValue) seq=\(evidence?.sequence ?? 0) "
+                + "frame=\(frame) inset=\(webView.scrollView.adjustedContentInset) cover=\(covers) offset=\(offset)"
+            if diagnostic.text != value {
+                diagnostic.text = value
+                diagnostic.accessibilityLabel = value
+            }
+        }
+        #endif
     }
 
     private final class Viewport: UIView {

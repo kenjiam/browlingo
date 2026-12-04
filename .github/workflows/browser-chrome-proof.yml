@@ -1,0 +1,67 @@
+name: iOS Browser chrome comparison
+
+on:
+  push:
+    branches: [review/browser-chrome-proof]
+
+permissions:
+  contents: read
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+  BROWSER_BASE: 327db9698750c89a5970db6baf7994a001024706
+
+jobs:
+  comparison:
+    name: Browser edge comparison on iPhone 17
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify Browser-only scope
+        run: |
+          git merge-base --is-ancestor "$BROWSER_BASE" HEAD
+          git diff --exit-code "$BROWSER_BASE" HEAD -- App/Reading.js App/BrowserController.swift App/ReaderEntryView.swift App/LocalPDFReader.swift App/SubtitleReader.swift
+          git diff --name-status "$BROWSER_BASE" HEAD
+          node --test Tests/*.test.cjs
+          python3 Scripts/ios-ui-shards.py validate
+      - name: Compare native-only and guarded Browser chrome
+        shell: bash
+        run: |
+          mkdir -p Artifacts
+          udid="$(xcrun simctl list devices available --json | python3 -c '
+          import json,sys
+          devices = json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-26-5"]
+          device, = (device for device in devices if device["name"] == "iPhone 17")
+          print(device["udid"])
+          ')"
+          if ! xcrun simctl list devices booted | grep -Fq "$udid"; then
+            xcrun simctl boot "$udid"
+          fi
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl ui "$udid" appearance light
+          xcrun simctl status_bar "$udid" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState unplugged --batteryLevel 100 || true
+          status=0
+          xcodebuild -project Browlingo.xcodeproj -scheme Browlingo -destination "platform=iOS Simulator,id=$udid" \
+            -derivedDataPath "$PWD/DerivedData" -resultBundlePath "$PWD/Comparison.xcresult" CODE_SIGNING_ALLOWED=NO \
+            -parallel-testing-enabled NO -only-testing:BrowlingoUITests/BrowserChromeUITests/testChromeContrastAndStaleEdgeCover \
+            test | tee Artifacts/test.log || status=1
+          if [[ -d Comparison.xcresult ]]; then
+            xcrun xcresulttool export attachments --path Comparison.xcresult --output-path Artifacts/attachments
+          fi
+          exit "$status"
+      - name: Upload comparison screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-chrome-comparison
+          path: |
+            Artifacts/test.log
+            Artifacts/attachments/**/*.png
+            Artifacts/attachments/**/*.jpg
+            Artifacts/attachments/manifest.json
+          if-no-files-found: warn
+          retention-days: 14

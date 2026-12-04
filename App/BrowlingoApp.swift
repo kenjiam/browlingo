@@ -783,7 +783,8 @@ private struct RootView: View {
         default: "TestPage"
         }
         let fixture = testSession == nil ? nil :
-            (library.fixtureTranslation ? "TestTranslationPage" : (wordIndexFixture ? "TestStudyIndexPage" : name))
+            (BrowserChromeFixture.enabled ? "TestBrowserChrome" :
+                (library.fixtureTranslation ? "TestTranslationPage" : (wordIndexFixture ? "TestStudyIndexPage" : name)))
         browserSession.configure(profile: id, file: file, testFixture: fixture, restoreFixture: restoreBrowserFixture)
         #else
         browserSession.configure(profile: id, file: file, testFixture: nil, restoreFixture: false)

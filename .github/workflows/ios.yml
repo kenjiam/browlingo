@@ -2,6 +2,7 @@ name: iOS
 
 on:
   push:
+    branches-ignore: [review/browser-chrome-proof, review/browser-edge-chrome]
   pull_request:
   workflow_dispatch:
 

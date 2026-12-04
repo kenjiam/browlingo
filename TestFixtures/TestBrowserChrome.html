@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser chrome fixture</title>
+<style>
+  :root { color-scheme: light dark; --paper: #f1e9d8; --ink: #23211e; --band: #b3d7d5; }
+  @media (prefers-color-scheme: dark) { :root { --paper: #332c28; --ink: #f6f0e2; --band: #27404a; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 18px system-ui; }
+  h1, p { margin: 0; padding: 12px; }
+  h1 { background: var(--band); }
+  button { min-height: 42px; font: inherit; }
+  .commands { padding: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .edge { display: none; width: 100%; min-height: 60px; padding: 8px 12px; color: white; }
+  #top { position: fixed; top: 0; z-index: 3; background: #26487d; }
+  #bottom { position: fixed; bottom: 0; z-index: 3; background: #823a26; }
+  .blue, .light, .both, .topmixed, .bottommixed { padding-top: 68px; }
+  .bottom, .both, .topmixed, .bottommixed { padding-bottom: 80px; }
+  .blue #top, .light #top, .both #top, .topmixed #top, .bottommixed #top,
+  .bottom #bottom, .both #bottom, .topmixed #bottom, .bottommixed #bottom { display: block; }
+  .light #top { background: #eacd6f; }
+  .topmixed #top { background: linear-gradient(90deg, #1a394f, #703629); }
+  .bottommixed #bottom { background: linear-gradient(90deg, #413050, #244d53); }
+  #before { min-height: 320px; }
+  #zone { min-height: 590px; background: var(--band); }
+  #sticky { display: none; position: sticky; top: 0; z-index: 2; background: #6d426d; }
+  .sticky #sticky { display: block; }
+  #after { min-height: 940px; padding: 14px; }
+</style>
+<h1>Browser chrome fixture</h1>
+<nav class="commands" aria-label="Fixture modes">
+  <button data-mode="plain">Plain page</button>
+  <button data-mode="blue">Dark header</button>
+  <button data-mode="light">Light header</button>
+  <button data-mode="both">Both fixed</button>
+  <button data-mode="topmixed">Mixed header</button>
+  <button data-mode="bottommixed">Mixed footer</button>
+  <button data-mode="sticky">Sticky header</button>
+</nav>
+<p><button id="first">First content button</button> cedar</p>
+<section id="before"><p>Ordinary scrolling band</p></section>
+<section id="zone">
+  <div id="sticky" class="edge"><button>Sticky control</button></div>
+  <p>Sticky region</p>
+</section>
+<section id="after">After the sticky region</section>
+<p><button id="last">Last content button</button></p>
+<div id="top" class="edge"><button>Top fixed control</button></div>
+<div id="bottom" class="edge"><button>Bottom fixed control</button></div>
+<script>
+  document.addEventListener("click", ({ target }) => {
+    if (!(target instanceof HTMLButtonElement)) return;
+    if (target.dataset.mode) document.body.className = target.dataset.mode;
+    else target.textContent += " tapped";
+  });
+</script>
+</html>

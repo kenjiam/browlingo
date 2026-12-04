@@ -559,10 +559,17 @@
 			path = "BrowlingoUITests.swift";
 			sourceTree = "<group>";
 		};
+		7B31384AB9734876AFE17007 /* BrowserChromeUITests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = BrowserChromeUITests.swift;
+			sourceTree = "<group>";
+		};
 		000000000000000000000010 /* UITests */ = {
 			isa = PBXGroup;
 			children = (
 				00000000000000000000000F,
+				7B31384AB9734876AFE17007,
 			);
 			path = UITests;
 			sourceTree = "<group>";
@@ -577,6 +584,12 @@
 			isa = PBXFileReference;
 			lastKnownFileType = text.html;
 			path = "TestPage.html";
+			sourceTree = "<group>";
+		};
+		7B31384AB9734876AFE17005 /* TestBrowserChrome.html */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.html;
+			path = TestBrowserChrome.html;
 			sourceTree = "<group>";
 		};
 		000000000000000000000012 /* TestDestination.html */ = {
@@ -641,6 +654,7 @@
 				E97BB170FD3AE2F2B48B088A,
 				000000000000000000000105,
 				000000000000000000000011,
+				7B31384AB9734876AFE17005,
 				00000000000000000000008A,
 				00000000000000000000008C,
 				A8EB90C058954C1E8D94A006,
@@ -708,6 +722,7 @@
 				TestReaderOverlay.epub,
 				TestMokuro,
 				TestPage.html,
+				TestBrowserChrome.html,
 				TestTranslationPage.html,
 				TestReader.pdf,
 				TestSubtitleVideo.mp4,
@@ -859,6 +874,10 @@
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000011;
 		};
+		7B31384AB9734876AFE17006 /* TestBrowserChrome.html in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 7B31384AB9734876AFE17005;
+		};
 		000000000000000000000026 /* TestDestination.html in Resources */ = {
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000012;
@@ -897,6 +916,7 @@
 				7B31384AB9734876AFE17004,
 				000000000000000000000106,
 				000000000000000000000025,
+				7B31384AB9734876AFE17006,
 				00000000000000000000008B,
 				00000000000000000000008D,
 				A8EB90C058954C1E8D94A007,
@@ -1147,11 +1167,16 @@
 			isa = PBXBuildFile;
 			fileRef = 00000000000000000000000F;
 		};
+		7B31384AB9734876AFE17008 /* BrowserChromeUITests.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 7B31384AB9734876AFE17007;
+		};
 		00000000000000000000003A /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				000000000000000000000039,
+				7B31384AB9734876AFE17008,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
