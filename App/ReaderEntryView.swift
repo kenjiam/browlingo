@@ -1,3 +1,4 @@
+import BrowLingoCore
 import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -320,6 +321,13 @@ private struct LocalPublicationView: View {
                                                      anchor: lookupAnchor,
                                                      insets: browser.webView.scrollView.adjustedContentInset,
                                                      close: browser.resetReading))
+                    #if DEBUG
+                        .overlay(alignment: .topTrailing) {
+                            if ProcessInfo.processInfo.environment["BROWLINGO_TEST_EPUB_REGISTRY"] == "1" {
+                                EPUBLookupRegistryProbe(browser: browser, library: library)
+                            }
+                        }
+                    #endif
                 }
             }
             HStack(spacing: 12) {
@@ -531,3 +539,44 @@ private final class PublicationPageSwipe: NSObject, UIGestureRecognizerDelegate 
         otherGestureRecognizer === webView?.scrollView.panGestureRecognizer
     }
 }
+
+#if DEBUG
+@MainActor
+private struct EPUBLookupRegistryProbe: View {
+    let browser: BrowserController
+    let library: LibraryModel
+    @State private var state = "wait"
+
+    var body: some View {
+        Text(state)
+            .font(.system(size: 9))
+            .frame(width: 70, height: 12)
+            .background(.background)
+            .accessibilityIdentifier("reader.lookup-registry-probe")
+            .allowsHitTesting(false)
+            .task {
+                // Readiness is the actual exact-index output, not a fixed sleep.
+                let request = LookupRequest(candidates: ["cedar"], upperHalf: true, japanese: nil,
+                                            dictionaryInput: .field("cedar"))
+                var ready = false
+                while !Task.isCancelled {
+                    if !ready {
+                        if library.dictionaries.contains(where: {
+                            $0.dictionary.title == "Browlingo Test Dictionary" && $0.enabled && $0.termLanguage?.primary == "en"
+                        }), let result = try? await library.storage.lookupPage(request, progress: nil, pageSize: 8),
+                            result.selection?.text == "cedar" {
+                            ready = true
+                        } else {
+                            if state != "waiting/English exact index" { state = "waiting/English exact index" }
+                            try? await Task.sleep(for: .milliseconds(250))
+                            continue
+                        }
+                    }
+                    let value = "ready/" + (await browser.epubLookupRegistryProbe())
+                    if value != state { state = value }
+                    try? await Task.sleep(for: .milliseconds(125))
+                }
+            }
+    }
+}
+#endif
