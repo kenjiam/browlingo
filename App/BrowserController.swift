@@ -660,6 +660,24 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    #if DEBUG
+    // Temporary read-only verification probe in the same content world as the lookup range.
+    func epubLookupRegistryProbe() async -> String {
+        guard publication != nil, pageIsCommitted, !webView.isLoading else { return "wait" }
+        let script = """
+            const values = CSS.highlights.get('browlingo-dictionary-selection');
+            const mark = values && values.size ? [...values].map(range => range.toString()).join('|') : 'blank';
+            const selection = window.getSelection();
+            return mark + '/' + (selection && !selection.isCollapsed ? 'native-range' : 'native-none');
+            """
+        do {
+            return try await webView.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: world) as? String ?? "invalid"
+        } catch {
+            return "probe-error"
+        }
+    }
+    #endif
+
     func updateDictionarySelection(_ selection: DictionarySelection?, replacing previous: DictionarySelection? = nil) {
         let isEPUB = publication?.containsOCRText == false
         let source = (selection ?? (isEPUB ? previous : nil))?.input.source
