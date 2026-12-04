@@ -1,0 +1,71 @@
+name: iOS Browser edge experiment
+
+on:
+  push:
+    branches: [review/browser-edge-preflight]
+
+permissions:
+  contents: read
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+  EDGE_BASE: ffddac30ddacf4c42227844dd84fe1ccf3c105e7
+
+jobs:
+  experiment:
+    name: Browser edge geometry on iPhone 17
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify branch scope
+        run: |
+          test "$(git rev-parse HEAD^)" = "$EDGE_BASE"
+          git diff --exit-code "$EDGE_BASE" HEAD -- App/Reading.js App/ReaderEntryView.swift App/LocalPDFReader.swift App/SubtitleReader.swift
+          git diff --name-status "$EDGE_BASE" HEAD
+          python3 Scripts/ios-ui-shards.py validate
+
+      - name: Capture light and dark Browser edge fixtures
+        shell: bash
+        run: |
+          mkdir -p Artifacts
+          xcodebuild -version
+          udid="$(xcrun simctl list devices available --json | python3 -c '
+          import json
+          import sys
+          devices = json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-26-5"]
+          device, = [device for device in devices if device["name"] == "iPhone 17"]
+          print(device["udid"])
+          ')"
+          if ! xcrun simctl list devices booted | grep -Fq "$udid"; then
+            xcrun simctl boot "$udid"
+          fi
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl status_bar "$udid" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState unplugged --batteryLevel 100 || true
+          test_args=(-project Browlingo.xcodeproj -scheme Browlingo -destination "platform=iOS Simulator,id=$udid"
+            -derivedDataPath "$PWD/DerivedData" CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO
+            -only-testing:BrowlingoUITests/BrowlingoUITests/testBrowserPublicEdgeExperiment)
+          status=0
+          for appearance in light dark; do
+            xcrun simctl ui "$udid" appearance "$appearance"
+            output="$PWD/Artifacts/$appearance"
+            mkdir -p "$output"
+            xcodebuild "${test_args[@]}" -resultBundlePath "$output/Browlingo.xcresult" test | tee "$output/test.log" || status=1
+            if [[ -d "$output/Browlingo.xcresult" ]]; then
+              xcrun xcresulttool export attachments --path "$output/Browlingo.xcresult" --output-path "$output/attachments"
+            fi
+          done
+          exit "$status"
+
+      - name: Upload geometry logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browlingo-browser-edge-experiment
+          path: Artifacts/
+          if-no-files-found: warn
+          retention-days: 14

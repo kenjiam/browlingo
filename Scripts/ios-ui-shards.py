@@ -18,6 +18,7 @@ SHARDS = {
             "library-home", "settings-home",
         ),
         "testBrowsingFollowsLinkOnSingleTap": ("browsing-link-destination",),
+        "testBrowserPublicEdgeExperiment": ("edge-probe-keyboard",),
         "testClearedHistoryStaysEmptyWhenRestoringATab": (),
         "testFirstReadingLookupImportsDictionaryFromFiles": (
             "reading-first-use-dictionary-import", "reading-definition-after-dictionary-import",

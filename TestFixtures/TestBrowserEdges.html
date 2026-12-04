@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#742e61">
+<title>Browser edge fixture</title>
+<style>
+  :root { color-scheme: light dark; --paper: #f4ead6; --band: #b3d7d5; --title: #dfac53; --ink: #222; }
+  @media (prefers-color-scheme: dark) {
+    :root { --paper: #332c27; --band: #263f49; --title: #735929; --ink: #f7f2e6; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 19px system-ui; }
+  h1, p { margin: 0; padding: 16px; }
+  h1 { background: var(--title); }
+  button, input { font: inherit; }
+  section { min-height: 270px; padding: 16px; }
+  section:nth-of-type(odd) { background: var(--band); }
+  .surface { display: none; width: 100%; min-height: 54px; padding: 9px 16px; color: white; }
+  #top { position: fixed; top: 0; background: #2f5489; z-index: 4; }
+  #bottom { position: fixed; bottom: 0; background: #843b26; z-index: 4; }
+  body.top #top, body.both #top, body.changed #top, body.mixed #top,
+  body.bottom #bottom, body.both #bottom { display: block; }
+  body.changed #top { background: #526c35; }
+  body.mixed #top { background: linear-gradient(90deg, #223745, #70332c); }
+  #sticky { position: sticky; top: 0; background: #6d426d; z-index: 2; }
+  body.sticky #sticky { display: block; }
+  #sticky-zone { min-height: 890px; padding: 0; }
+  form { padding: 0 16px; }
+  #bottom form { padding: 0; display: flex; gap: 8px; }
+  #footer-field { min-width: 0; width: 100%; }
+</style>
+<h1>Browser edge fixture</h1>
+<p><button id="first">First content button</button> <span>cedar</span></p>
+<form><input aria-label="Fixture text field" placeholder="Fixture text field"></form>
+<section>First scrolling color band</section>
+<section id="sticky-zone">
+  <div id="sticky" class="surface"><button>Sticky edge control</button></div>
+  <p>Sticky boundary region</p>
+</section>
+<section>Last scrolling color band</section>
+<p><button id="last">Last content button</button></p>
+<div id="top" class="surface"><button>Top fixed control</button></div>
+<div id="bottom" class="surface">
+  <form>
+    <button type="button">Bottom fixed control</button>
+    <input id="footer-field" aria-label="Fixed footer field" placeholder="Fixed footer field" enterkeyhint="done">
+  </form>
+</div>
+<script>
+  document.querySelectorAll("form").forEach(form => form.addEventListener("submit", event => {
+    event.preventDefault();
+    if (form.contains(document.activeElement)) document.activeElement.blur();
+  }));
+  document.addEventListener("click", event => {
+    if (event.target instanceof HTMLButtonElement) event.target.setAttribute("data-pressed", "yes");
+  });
+</script>
+</html>

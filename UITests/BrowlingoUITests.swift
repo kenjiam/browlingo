@@ -7,7 +7,7 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     private func startApp(language: String? = nil, servePacks: Bool = true, wordIndex: Bool = false,
                           restoredPage: String? = nil, translation: Bool = false, textImport: Bool = false,
-                          dictionaryPicker: Bool = false, legacyEPUB: Bool = false,
+                          dictionaryPicker: Bool = false, legacyEPUB: Bool = false, browserEdges: Bool = false,
                           appLanguage: String = "en") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "-AppleLanguages", "(\(appLanguage))",
@@ -16,6 +16,7 @@ final class BrowlingoUITests: XCTestCase {
         if textImport { app.launchEnvironment["BROWLINGO_TEST_TEXT_IMPORT"] = "1" }
         if dictionaryPicker { app.launchEnvironment["BROWLINGO_TEST_DICTIONARY_PICKER"] = "1" }
         if legacyEPUB { app.launchEnvironment["BROWLINGO_TEST_LEGACY_EPUB"] = "1" }
+        if browserEdges { app.launchEnvironment["BROWLINGO_TEST_BROWSER_EDGES"] = "1" }
         if translation { app.launchEnvironment["BROWLINGO_TEST_TRANSLATE"] = "1" }
         if wordIndex { app.launchEnvironment["BROWLINGO_TEST_WORD_INDEX"] = "1" }
         if restoredPage != nil { app.launchEnvironment["BROWLINGO_TEST_RESTORE_BROWSER"] = "1" }
@@ -46,11 +47,160 @@ final class BrowlingoUITests: XCTestCase {
         case "en": "English inflection fixture"
         default: "Reading fixture"
         }
-        let fixtureTitle = translation ? "Translation fixture" : wordIndex ? "Study word fixture" : title
+        let fixtureTitle = browserEdges ? "Browser edge fixture" :
+            (translation ? "Translation fixture" : wordIndex ? "Study word fixture" : title)
         let expectedTitle = restoredPage ?? fixtureTitle
         XCTAssertTrue(app.webViews.staticTexts[expectedTitle].waitForExistence(timeout: 35),
                       "Browser did not display \(expectedTitle) after launch.")
         return app
+    }
+
+    @MainActor
+    func testBrowserPublicEdgeExperiment() throws {
+        let app = startApp(browserEdges: true)
+        let tools = app.buttons["browser.page-tools"]
+        let web = app.webViews.firstMatch
+        let metrics = app.staticTexts["browser.edge-metrics"]
+
+        func command(_ label: String, surface: Bool = false) {
+            tools.tap()
+            let experiment = app.buttons["Browser edge experiment"]
+            XCTAssertTrue(experiment.waitForExistence(timeout: 5))
+            experiment.tap()
+            if surface { app.buttons["Fixture surface"].tap() }
+            app.buttons[label].tap()
+        }
+
+        @discardableResult
+        func sample(_ name: String) throws -> String {
+            let previous = metrics.exists ? metrics.label : ""
+            command("Measure edge fixture")
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                metrics.exists && metrics.label.hasPrefix("mode=") && metrics.label != previous
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+            let value = metrics.label
+            XCTAssertTrue(value.contains("\"viewport\":"), name)
+            let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+            print("BROWSER EDGE \(name) \(value) tabBar=\(app.tabBars.firstMatch.frame) "
+                  + "pixels=\(try edgePixelSamples(image))")
+            attach(["edge", "probe", name].joined(separator: "-"))
+            return value
+        }
+
+        try sample("baseline-plain")
+        command("Fixture both", surface: true)
+        try sample("baseline-pinned")
+
+        command("Obscured viewport")
+        command("Fixture plain", surface: true)
+        try sample("obscured-plain")
+        web.swipeUp(velocity: .slow)
+        try sample("obscured-plain-scroll")
+        command("Fixture top", surface: true)
+        try sample("obscured-top")
+        command("Fixture bottom", surface: true)
+        try sample("obscured-bottom")
+
+        command("Paired viewport")
+        command("Fixture plain", surface: true)
+        let first = web.buttons["First content button"]
+        print("BROWSER EDGE first content frame=\(first.frame) hittable=\(first.isHittable)")
+        if first.isHittable { first.tap() }
+        try sample("paired-plain")
+        command("Fixture top", surface: true)
+        try sample("paired-top")
+        command("Fixture bottom", surface: true)
+        try sample("paired-bottom")
+        command("Fixture both", surface: true)
+        for title in ["Top fixed control", "Bottom fixed control"] {
+            let control = web.buttons[title]
+            guard control.waitForExistence(timeout: 4) else {
+                print("BROWSER EDGE paired fixed control \(title) absent from accessibility")
+                continue
+            }
+            print("BROWSER EDGE paired fixed control \(title) frame=\(control.frame) hittable=\(control.isHittable)")
+            if control.isHittable, control.frame.minY > tools.frame.maxY,
+               control.frame.maxY < app.tabBars.firstMatch.frame.minY { control.tap() }
+        }
+        try sample("paired-both")
+        command("Request light status")
+        try sample("paired-request-light-status")
+        command("Request dark status")
+        try sample("paired-request-dark-status")
+        command("Default status")
+        command("Fixture changed", surface: true)
+        try sample("paired-changed")
+        command("Fixture mixed", surface: true)
+        try sample("paired-mixed")
+
+        command("Fixture sticky", surface: true)
+        try sample("paired-sticky-before")
+        let drag = web.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.82))
+        drag.press(forDuration: 0.08, thenDragTo: drag.withOffset(CGVector(dx: 0, dy: -440)),
+                   withVelocity: .slow, thenHoldForDuration: 0.15)
+        try sample("paired-sticky-scrolled")
+        web.swipeUp(velocity: .fast)
+        web.swipeUp(velocity: .fast)
+        let last = web.buttons["Last content button"]
+        print("BROWSER EDGE last content exists=\(last.exists) hittable=\(last.isHittable)")
+        if last.isHittable { last.tap() }
+        try sample("paired-sticky-release")
+
+        command("Fixture bottom", surface: true)
+        try sample("paired-footer-before-keyboard")
+        let footer = web.textFields["Fixed footer field"]
+        if footer.isHittable {
+            let originalFrame = footer.frame
+            footer.tap()
+            let keyboard = app.keyboards.firstMatch
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            func sampleKeyboard(_ event: String) {
+                let expected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    metrics.exists && metrics.label.contains("trigger=keyboard-" + event)
+                }, object: nil)
+                XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 5), .completed)
+                print("BROWSER EDGE paired-footer-keyboard-\(event) \(metrics.label)")
+                attach(["edge", "probe", "paired-footer-keyboard", event].joined(separator: "-"))
+            }
+            sampleKeyboard("open")
+            let done = keyboard.buttons["Done"]
+            if done.exists { done.tap() } else { app.typeText("\n") }
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+            sampleKeyboard("closed")
+            XCTAssertTrue(footer.isHittable, "The fixed footer field stayed trapped after the keyboard closed.")
+            XCTAssertEqual(footer.frame.minY, originalFrame.minY, accuracy: 4)
+        } else {
+            print("BROWSER EDGE paired fixed footer field was inaccessible before keyboard presentation")
+        }
+
+        command("Fixture plain", surface: true)
+        let field = web.textFields["Fixture text field"]
+        if field.isHittable {
+            field.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+            attach(["edge", "probe", "web-keyboard"].joined(separator: "-"))
+        }
+        let address = app.textFields["browser.address"]
+        address.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        attach("edge-probe-keyboard")
+    }
+
+    @MainActor
+    private func edgePixelSamples(_ image: CGImage) throws -> [[Int]] {
+        let fractions: [(CGFloat, CGFloat)] = [(0.10, 0.024), (0.85, 0.024), (0.11, 0.047), (0.86, 0.047),
+                                               (0.10, 0.965), (0.85, 0.965), (0.10, 0.985), (0.85, 0.985)]
+        return try fractions.map { x, y in
+            let sample = CGRect(x: x * CGFloat(image.width), y: y * CGFloat(image.height), width: 4, height: 4).integral
+            let crop = try XCTUnwrap(image.cropping(to: sample))
+            let buffer = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
+            buffer.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let bytes = try XCTUnwrap(buffer.data).assumingMemoryBound(to: UInt8.self)
+            return [Int(bytes[0]), Int(bytes[1]), Int(bytes[2])]
+        }
     }
 
     @MainActor

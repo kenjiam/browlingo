@@ -559,6 +559,12 @@
 			path = TestTranslationPage.html;
 			sourceTree = "<group>";
 		};
+		8E824571E07145879D8E7501 /* TestBrowserEdges.html */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.html;
+			path = TestBrowserEdges.html;
+			sourceTree = "<group>";
+		};
 		000000000000000000000011 /* TestPage.html */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = text.html;
@@ -626,6 +632,7 @@
 				472F1A160000000000000005,
 				E97BB170FD3AE2F2B48B088A,
 				000000000000000000000105,
+				8E824571E07145879D8E7501,
 				000000000000000000000011,
 				00000000000000000000008A,
 				00000000000000000000008C,
@@ -695,6 +702,7 @@
 				TestMokuro,
 				TestPage.html,
 				TestTranslationPage.html,
+				TestBrowserEdges.html,
 				TestReader.pdf,
 				TestSubtitleVideo.mp4,
 				TestSubtitleTrack.vtt,
@@ -832,6 +840,10 @@
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000105;
 		};
+		8E824571E07145879D8E7502 /* TestBrowserEdges.html in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 8E824571E07145879D8E7501;
+		};
 		000000000000000000000025 /* TestPage.html in Resources */ = {
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000011;
@@ -872,6 +884,7 @@
 				000000000000000000000104,
 				00000000000000000000004B,
 				000000000000000000000106,
+				8E824571E07145879D8E7502,
 				000000000000000000000025,
 				00000000000000000000008B,
 				00000000000000000000008D,

@@ -1,3 +1,4 @@
+import Combine
 import Observation
 import QuartzCore
 import SwiftUI
@@ -783,7 +784,8 @@ private struct RootView: View {
         default: "TestPage"
         }
         let fixture = testSession == nil ? nil :
-            (library.fixtureTranslation ? "TestTranslationPage" : (wordIndexFixture ? "TestStudyIndexPage" : name))
+            (BrowserEdgeExperiment.enabled ? "TestBrowserEdges" :
+                (library.fixtureTranslation ? "TestTranslationPage" : (wordIndexFixture ? "TestStudyIndexPage" : name)))
         browserSession.configure(profile: id, file: file, testFixture: fixture, restoreFixture: restoreBrowserFixture)
         #else
         browserSession.configure(profile: id, file: file, testFixture: nil, restoreFixture: false)
@@ -838,6 +840,10 @@ private struct BrowserView: View {
     @State private var lookupInput = ""
     @State private var address = ""
     @State private var browserBarHeight: CGFloat = 0
+    @State private var experimentBarFrame = CGRect.zero
+    @State private var experimentMode = BrowserEdgeExperiment.Mode.baseline
+    @State private var experimentStatusStyle = UIStatusBarStyle.default
+    @State private var experimentMetrics = ""
     @State private var sheet: PageSheet?
     @State private var showingLookupDetails = false
     @State private var lookupDetailsAtReadingHeight = false
@@ -877,6 +883,9 @@ private struct BrowserView: View {
                         }
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { browserBarHeight = $0 }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                        if BrowserEdgeExperiment.enabled { experimentBarFrame = frame }
+                    }
                     .zIndex(1)
                 translationNotice
 
@@ -898,39 +907,32 @@ private struct BrowserView: View {
                 PageWordHighlights(browser: browser, library: library,
                                    enabled: browser.mode == .reading && highlightsEnabled && !browser.isProtectedVideoPage,
                                    isActive: isActive && sheet == nil && !editingAddress) { marks in
-                    BrowserWebViewport(webView: browser.webView, topOverlap: browserTopOverlap)
-                        .overlay {
-                            if !marks.isEmpty {
-                                PageHighlightOverlay(marks: marks)
-                            }
+                    if BrowserEdgeExperiment.enabled {
+                        GeometryReader { nominal in
+                            let experiment = BrowserEdgeExperiment(
+                                mode: browserTopOverlap > 0 ? experimentMode : .baseline,
+                                toolbarBottom: experimentBarFrame.maxY,
+                                nominalBottom: nominal.frame(in: .global).maxY,
+                                statusStyle: isActive && sheet == nil ? experimentStatusStyle : .default)
+                            pageViewport(marks, experiment: experiment)
+                                .ignoresSafeArea(.container, edges: experiment.mode == .baseline ? [] : .vertical)
                         }
-                        .overlay {
-                            if !browser.hasOpenedPage {
-                                ContentUnavailableView("Open a website", systemImage: "safari",
-                                                       description: Text("Enter an address or search to start reading."))
-                            }
-                        }
-                        .overlay {
-                            if isActive, !browser.isProtectedVideoPage, sheet == nil, let popup = library.popup {
-                                // The keyboard or a scroll can move the source rectangle while a lookup sheet is open.
-                                // Fall back to the viewport edge and keep the lookup and its presentation alive.
-                                let anchor = popup.request.anchor.flatMap {
-                                    $0.viewportRevision == browser.viewportRevision ? $0 : nil
-                                }
-                                LookupPlacement(anchor: anchor, upperHalf: popup.request.upperHalf,
-                                                insets: browser.webView.scrollView.adjustedContentInset) {
-                                    DictionaryPopupView(popup: popup, library: library, close: browser.resetReading,
-                                                        compact: true, detailsPresented: showingLookupDetails,
-                                                        showDetails: {
-                                                            openLookupDetails(for: popup, anchor: anchor)
-                                                        },
-                                                        performSetup: openDictionarySetup)
-                                        .accessibilityHidden(showingDictionaryAssignments)
-                                }
-                            }
-                        }
+                    } else {
+                        pageViewport(marks)
+                    }
                 }
                 .padding(.top, -browserTopOverlap)
+            }
+            .overlay(alignment: .leading) {
+                if BrowserEdgeExperiment.enabled && !experimentMetrics.isEmpty {
+                    Text(verbatim: experimentMetrics)
+                        .font(.system(size: 7))
+                        .lineLimit(1)
+                        .frame(width: 68, height: 12)
+                        .accessibilityLabel(Text(verbatim: experimentMetrics))
+                        .accessibilityIdentifier("browser.edge-metrics")
+                        .allowsHitTesting(false)
+                }
             }
             .toolbar(.hidden, for: .navigationBar)
             .onAppear(perform: updateAddress)
@@ -955,6 +957,14 @@ private struct BrowserView: View {
         .onChange(of: library.popup == nil) { _, closed in
             if closed { showingLookupDetails = false }
         }
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+            if edgeFixtureIsActive { Task { await measureEdgeFixture(trigger: "keyboard-open") } }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            if edgeFixtureIsActive { Task { await measureEdgeFixture(trigger: "keyboard-closed") } }
+        }
+        #endif
         .onChange(of: library.activeProfile?.id) { _, _ in
             highlightsEnabled = false
             sheet = nil
@@ -1111,6 +1121,35 @@ private struct BrowserView: View {
         .menuOrder(.fixed)
     }
 
+    private func pageViewport(_ marks: [PageHighlightMark], experiment: BrowserEdgeExperiment? = nil) -> some View {
+        BrowserWebViewport(webView: browser.webView, topOverlap: browserTopOverlap, experiment: experiment)
+            .overlay {
+                if !marks.isEmpty { PageHighlightOverlay(marks: marks) }
+            }
+            .overlay {
+                if !browser.hasOpenedPage {
+                    ContentUnavailableView("Open a website", systemImage: "safari",
+                                           description: Text("Enter an address or search to start reading."))
+                }
+            }
+            .overlay {
+                if isActive, !browser.isProtectedVideoPage, sheet == nil, let popup = library.popup {
+                    // The keyboard or a scroll can move the source while a lookup sheet is open.
+                    let anchor = popup.request.anchor.flatMap {
+                        $0.viewportRevision == browser.viewportRevision ? $0 : nil
+                    }
+                    LookupPlacement(anchor: anchor, upperHalf: popup.request.upperHalf,
+                                    insets: browser.webView.scrollView.adjustedContentInset) {
+                        DictionaryPopupView(popup: popup, library: library, close: browser.resetReading,
+                                            compact: true, detailsPresented: showingLookupDetails,
+                                            showDetails: { openLookupDetails(for: popup, anchor: anchor) },
+                                            performSetup: openDictionarySetup)
+                            .accessibilityHidden(showingDictionaryAssignments)
+                    }
+                }
+            }
+    }
+
     private var browserBar: some View {
         GlassEffectContainer(spacing: 0) {
             HStack(spacing: 8) {
@@ -1183,6 +1222,11 @@ private struct BrowserView: View {
 
     private var browserMenu: some View {
         Menu {
+            #if DEBUG
+            if edgeFixtureIsActive {
+                edgeExperimentMenu
+            }
+            #endif
             Button("Tabs", systemImage: "square.on.square", action: openTabs)
                 .accessibilityIdentifier("browser.tabs-command")
             Button("Bookmarks", systemImage: "bookmarks") { sheet = .bookmarks }
@@ -1244,6 +1288,69 @@ private struct BrowserView: View {
         .accessibilityValue(browser.isProtectedVideoPage ? BrowserMode.browsing.rawValue : browser.mode.rawValue)
         .accessibilityIdentifier("browser.page-tools")
     }
+
+    #if DEBUG
+    private var edgeFixtureIsActive: Bool {
+        BrowserEdgeExperiment.enabled && isActive && browser.webView.url?.lastPathComponent == "TestBrowserEdges.html"
+    }
+
+    private var edgeExperimentMenu: some View {
+        Menu("Browser edge experiment") {
+            Button("Baseline viewport") { experimentMode = .baseline }
+            Button("Obscured viewport") { experimentMode = .obscured }
+            Button("Paired viewport") { experimentMode = .paired }
+            Button("Request light status") { experimentStatusStyle = .lightContent }
+            Button("Request dark status") { experimentStatusStyle = .darkContent }
+            Button("Default status") { experimentStatusStyle = .default }
+            Menu("Fixture surface") {
+                ForEach(["plain", "top", "bottom", "both", "changed", "mixed", "sticky"], id: \.self) { name in
+                    Button("Fixture \(name)") {
+                        Task {
+                            _ = try? await browser.webView.callAsyncJavaScript(
+                                "document.body.className = name; window.scrollTo(0, 0);",
+                                arguments: ["name": name], in: nil, contentWorld: .world(name: "EdgeFixture")
+                            )
+                        }
+                    }
+                }
+            }
+            Button("Measure edge fixture") { Task { await measureEdgeFixture() } }
+        }
+    }
+
+    private func measureEdgeFixture(trigger: String = "manual") async {
+        experimentMetrics = "Measuring"
+        let web = browser.webView
+        let script = """
+            const measure = id => {
+              const e = document.getElementById(id);
+              const r = e.getBoundingClientRect();
+              return [r.left,r.top,r.right,r.bottom,getComputedStyle(e).position,getComputedStyle(e).backgroundColor,
+                      getComputedStyle(e).display,Boolean(e.querySelector("[data-pressed]") || e.hasAttribute("data-pressed"))];
+            };
+            const v = window.visualViewport;
+            return JSON.stringify({mode:document.body.className, dark:matchMedia("(prefers-color-scheme: dark)").matches,
+              scroll:[scrollX,scrollY], viewport:[innerWidth,innerHeight,v.width,v.height,v.offsetTop,v.pageTop,v.scale],
+              documentHeight:document.scrollingElement.scrollHeight, focus:document.activeElement.id,
+              top:measure("top"),bottom:measure("bottom"),sticky:measure("sticky"),
+              zone:measure("sticky-zone"),first:measure("first"),last:measure("last")});
+            """
+        let result = try? await web.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .world(name: "EdgeFixture"))
+        let scroll = web.scrollView
+        let window = web.window
+        let color = web.underPageBackgroundColor?.resolvedColor(with: web.traitCollection)
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        color?.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        experimentMetrics = "mode=\(experimentMode) trigger=\(trigger) measurement=\(UUID()) window=\(String(describing: window?.bounds)) "
+            + "web=\(web.convert(web.bounds, to: window)) chrome=\(experimentBarFrame) "
+            + "obscured=\(web.obscuredContentInsets) safe=\(web.safeAreaInsets) adjusted=\(scroll.adjustedContentInset) "
+            + "content=\(scroll.contentInset) offset=\(scroll.contentOffset) contentSize=\(scroll.contentSize) "
+            + "topHidden=\(scroll.topEdgeEffect.isHidden) bottomHidden=\(scroll.bottomEdgeEffect.isHidden) "
+            + "underPage=[\(red),\(green),\(blue),\(alpha)] statusRequested=\(experimentStatusStyle.rawValue) "
+            + "statusActual=\(window?.windowScene?.statusBarManager?.statusBarStyle.rawValue ?? -1) "
+            + "JS=\(result as? String ?? "unavailable")"
+    }
+    #endif
 
     private var currentEntry: BrowserEntry? {
         guard let page = browser.page, let url = browser.savedAddress(for: page) else { return nil }
@@ -1862,32 +1969,63 @@ private struct BrowserTopEdgeHost: UIViewRepresentable {
 }
 
 @MainActor
+private struct BrowserEdgeExperiment {
+    enum Mode: Equatable { case baseline, obscured, paired }
+
+    static var enabled: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["BROWLINGO_TEST_LIBRARY"] != nil &&
+            ProcessInfo.processInfo.environment["BROWLINGO_TEST_BROWSER_EDGES"] == "1"
+        #else
+        false
+        #endif
+    }
+
+    let mode: Mode
+    let toolbarBottom: CGFloat
+    let nominalBottom: CGFloat
+    let statusStyle: UIStatusBarStyle
+}
+
+@MainActor
 private struct BrowserWebViewport: UIViewControllerRepresentable {
     let webView: WKWebView
     let topOverlap: CGFloat
+    var experiment: BrowserEdgeExperiment? = nil
 
     func makeUIViewController(context: Context) -> Container {
         let container = Container(webView: webView)
-        container.applyTopOverlap(topOverlap)
+        container.apply(topOverlap: topOverlap, experiment: experiment)
         return container
     }
 
     func updateUIViewController(_ container: Container, context: Context) {
-        container.applyTopOverlap(topOverlap)
+        container.apply(topOverlap: topOverlap, experiment: experiment)
     }
 
     static func dismantleUIViewController(_ container: Container, coordinator: ()) {
         guard container.webView.superview === container.view else { return }
-        container.applyTopOverlap(0)
+        container.apply(topOverlap: 0, experiment: nil)
         container.webView.removeFromSuperview()
     }
 
     final class Container: UIViewController {
         let webView: WKWebView
         private let viewport = ViewportView()
+        private var experiment: BrowserEdgeExperiment?
+        private var legacyOverlap: CGFloat = 0
+        private var statusStyle: UIStatusBarStyle = .default
+        private var edgeTrialActive = false
+        private let initialAdjustment: UIScrollView.ContentInsetAdjustmentBehavior
+        private let initialContentInset: UIEdgeInsets
+        private let initialBottomEffect: (style: UIScrollEdgeEffect.Style, hidden: Bool)
 
         init(webView: WKWebView) {
             self.webView = webView
+            let scroll = webView.scrollView
+            initialAdjustment = scroll.contentInsetAdjustmentBehavior
+            initialContentInset = scroll.contentInset
+            initialBottomEffect = (scroll.bottomEdgeEffect.style, scroll.bottomEdgeEffect.isHidden)
             super.init(nibName: nil, bundle: nil)
         }
 
@@ -1906,23 +2044,88 @@ private struct BrowserWebViewport: UIViewControllerRepresentable {
             ])
         }
 
-        func applyTopOverlap(_ overlap: CGFloat) {
-            viewport.coveredTop = overlap
-            // Give WebKit a top safe area for the controls while retaining its own scroll insets.
-            if additionalSafeAreaInsets.top != overlap {
-                additionalSafeAreaInsets.top = overlap
+        override var preferredStatusBarStyle: UIStatusBarStyle { statusStyle }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            if let experiment, experiment.mode != .baseline {
+                updateInsets()
             }
+        }
+
+        func apply(topOverlap: CGFloat, experiment: BrowserEdgeExperiment?) {
+            self.experiment = experiment
+            legacyOverlap = topOverlap
+            let requested = experiment?.statusStyle ?? .default
+            if statusStyle != requested {
+                statusStyle = requested
+                setNeedsStatusBarAppearanceUpdate()
+            }
+            updateInsets()
+        }
+
+        private func updateInsets() {
+            let scroll = webView.scrollView
+            if let experiment, experiment.mode != .baseline, let window = viewport.window {
+                let frame = viewport.convert(viewport.bounds, to: window)
+                guard experiment.toolbarBottom > 0, experiment.nominalBottom > experiment.toolbarBottom,
+                      frame.width > 0, frame.height > 0 else { return }
+                let covered = UIEdgeInsets(top: max(0, experiment.toolbarBottom - frame.minY), left: 0,
+                                           bottom: max(0, frame.maxY - experiment.nominalBottom), right: 0)
+                guard covered.top + covered.bottom < frame.height else { return }
+                viewport.coveredTop = covered.top
+                viewport.coveredBottom = covered.bottom
+                if additionalSafeAreaInsets != .zero { additionalSafeAreaInsets = .zero }
+                let paired = experiment.mode == .paired
+                let adjustment: UIScrollView.ContentInsetAdjustmentBehavior = paired ? .never : initialAdjustment
+                let padding = paired ? covered : initialContentInset
+                if scroll.contentInsetAdjustmentBehavior != adjustment { scroll.contentInsetAdjustmentBehavior = adjustment }
+                if scroll.contentInset != padding { scroll.contentInset = padding }
+                if webView.obscuredContentInsets != covered { webView.obscuredContentInsets = covered }
+                if !edgeTrialActive {
+                    edgeTrialActive = true
+                    setContentScrollView(scroll, for: .bottom)
+                }
+                if scroll.bottomEdgeEffect.style != .soft { scroll.bottomEdgeEffect.style = .soft }
+                if scroll.bottomEdgeEffect.isHidden != (covered.bottom == 0) {
+                    scroll.bottomEdgeEffect.isHidden = covered.bottom == 0
+                }
+                setTopEffect(hidden: covered.top == 0)
+                return
+            }
+
+            if edgeTrialActive {
+                edgeTrialActive = false
+                setContentScrollView(nil, for: .bottom)
+                webView.obscuredContentInsets = .zero
+                scroll.contentInsetAdjustmentBehavior = initialAdjustment
+                scroll.contentInset = initialContentInset
+                scroll.bottomEdgeEffect.style = initialBottomEffect.style
+                scroll.bottomEdgeEffect.isHidden = initialBottomEffect.hidden
+            }
+            viewport.coveredTop = legacyOverlap
+            viewport.coveredBottom = 0
+            // Give WebKit a top safe area for the controls while retaining its own scroll insets.
+            if additionalSafeAreaInsets.top != legacyOverlap {
+                additionalSafeAreaInsets.top = legacyOverlap
+            }
+            setTopEffect(hidden: legacyOverlap == 0)
+        }
+
+        private func setTopEffect(hidden: Bool) {
             let effect = webView.scrollView.topEdgeEffect
             if effect.style != .soft { effect.style = .soft }
-            if effect.isHidden != (overlap == 0) { effect.isHidden = overlap == 0 }
+            if effect.isHidden != hidden { effect.isHidden = hidden }
         }
     }
 
     private final class ViewportView: UIView {
         var coveredTop: CGFloat = 0
+        var coveredBottom: CGFloat = 0
 
         override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-            point.y >= bounds.minY + coveredTop && super.point(inside: point, with: event)
+            point.y >= bounds.minY + coveredTop && point.y <= bounds.maxY - coveredBottom &&
+                super.point(inside: point, with: event)
         }
     }
 }
