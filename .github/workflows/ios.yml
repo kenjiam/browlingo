@@ -1,82 +1,100 @@
-name: iOS
+name: iOS PDF same-word verification
 
 on:
   push:
-  pull_request:
-  workflow_dispatch:
+    branches: [codex/verify-pdf-cedar-main]
 
 permissions:
   contents: read
 
 env:
   DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+  PDF_MAIN: 1fa5d6e7265c937f9c1e9ad935206f4e1abb385c
 
 jobs:
-  build_and_unit:
-    name: Release and unit tests
+  picker:
+    name: PDF same-word verification on iPhone 17
     runs-on: macos-26
-    timeout-minutes: 40
-
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
 
-      - name: Test page scripts
-        run: node --test Tests/Reading.test.cjs Tests/PageAnalysis.test.cjs Tests/TranslatePage.test.cjs
-
-      - name: Build Release and test Swift on iPhone 17
-        timeout-minutes: 37
-        run: bash Scripts/ci-ios.sh build
-
-      - name: Upload build and unit test results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: browlingo-ios-build
-          path: Artifacts/
-          if-no-files-found: error
-          retention-days: 14
-
-  ui:
-    name: iPhone UI (${{ matrix.shard }})
-    runs-on: macos-26
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [browser, study, library]
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Run UI tests and export screenshots on iPhone 17
-        timeout-minutes: 37
-        env:
-          UI_SHARD: ${{ matrix.shard }}
-        run: bash Scripts/ci-ios.sh ui "$UI_SHARD"
-
-      - name: Upload UI test results and screenshots
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: browlingo-ios-ui-${{ matrix.shard }}
-          path: Artifacts/
-          if-no-files-found: error
-          retention-days: 14
-
-  simulator:
-    if: always()
-    needs: [build_and_unit, ui]
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Check iOS acceptance results
-        env:
-          BUILD_RESULT: ${{ needs.build_and_unit.result }}
-          UI_RESULT: ${{ needs.ui.result }}
+      - name: Verify candidate source
+        shell: bash
         run: |
-          printf 'Release and unit tests: %s\nUI shards: %s\n' "$BUILD_RESULT" "$UI_RESULT"
-          test "$BUILD_RESULT" = success && test "$UI_RESULT" = success
+          printf 'Workflow head %s\n' "$(git rev-parse HEAD)"
+          git diff --exit-code "$PDF_MAIN" HEAD -- . ':(exclude).github/workflows/ios.yml' ':(exclude)UITests/BrowlingoUITests.swift'
+          git diff --name-status "$PDF_MAIN" HEAD
+          printf 'Verified app and fixture base %s\n' "$PDF_MAIN"
+
+      - name: Capture destinations and run one PDF test
+        shell: bash
+        run: |
+          mkdir -p Artifacts
+          exec > >(tee Artifacts/runner.log) 2>&1
+          xcodebuild -version
+
+          device="$(xcrun simctl list devices available --json | python3 -c '
+          import json
+          import sys
+
+          devices = json.load(sys.stdin)["devices"]
+          runtime = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
+          matches = [device for device in devices.get(runtime, []) if device["name"] == "iPhone 17"]
+          if len(matches) != 1:
+              sys.exit("Expected exactly one iPhone 17 simulator running iOS 26.5.")
+          print(matches[0]["udid"], matches[0]["state"])
+          ')"
+          read -r udid state <<< "$device"
+          if [[ "$state" == "Shutdown" ]]; then
+            xcrun simctl boot "$udid"
+          fi
+          xcrun simctl bootstatus "$udid" -b
+
+          xcrun simctl list devices available | tee Artifacts/simctl-after-boot.log
+          xcodebuild -project Browlingo.xcodeproj -scheme Browlingo -showdestinations \
+            | tee Artifacts/xcode-destinations.log
+          if ! grep -Fq "$udid" Artifacts/simctl-after-boot.log ||
+             ! grep -Fq "$udid" Artifacts/xcode-destinations.log; then
+            echo "The selected simulator $udid was not listed by both tools after boot." >&2
+            exit 70
+          fi
+
+          xcodebuild -project Browlingo.xcodeproj -scheme Browlingo \
+            -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO \
+            -resultBundlePath "$PWD/Artifacts/Browlingo.xcresult" \
+            -only-testing:BrowlingoUITests/BrowlingoUITests/testPDFOccurrenceIsolationOnMain \
+            test | tee Artifacts/test.log
+          mkdir -p Artifacts/attachments
+          xcrun xcresulttool export attachments --path Artifacts/Browlingo.xcresult --output-path Artifacts/attachments
+          python3 - <<'PY'
+          import json
+          import shutil
+          from pathlib import Path
+          root = Path("Artifacts/attachments")
+          out = Path("Artifacts/screenshots")
+          out.mkdir(exist_ok=True)
+          expected = {"pdf-cedar-linked-only", "pdf-cedar-plain-only"}
+          for group in json.loads((root / "manifest.json").read_text()):
+              for attachment in group["attachments"]:
+                  suggested = attachment["suggestedHumanReadableName"]
+                  for name in tuple(expected):
+                      if suggested.startswith(name + "_"):
+                          shutil.copyfile(root / attachment["exportedFileName"], out / (name + ".png"))
+                          expected.remove(name)
+          if expected:
+              raise SystemExit(f"Missing captures: {sorted(expected)}")
+          PY
+
+      - name: Upload diagnostic and test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browlingo-pdf-cedar-verification
+          path: Artifacts/
+          if-no-files-found: warn
+          retention-days: 14

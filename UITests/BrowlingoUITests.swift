@@ -1265,6 +1265,102 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(profilePicker(in: relaunched, id: definition, value: "English").exists)
     }
 
+
+    @MainActor
+    func testPDFOccurrenceIsolationOnMain() throws {
+        let app = startMediaReader("readers.pdf")
+        app.buttons["pdf.test-open"].tap()
+        assertPDFPage(1, in: app)
+        let canvas = app.descendants(matching: .any).matching(identifier: "pdf.canvas").firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+        canvas.pinch(withScale: 1.8, velocity: 1.0)
+
+        let image = try XCTUnwrap(canvas.screenshot().image.cgImage)
+        let width = 240
+        let height = 360
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                              bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                              bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.setFillColor(UIColor.white.cgColor)
+        let sampleBounds = CGRect(x: 0, y: 0, width: width, height: height)
+        context.fill(sampleBounds)
+        context.draw(image, in: sampleBounds)
+        let sample = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        let rows = (0..<height).map { y in (0..<width).filter { sample[y * width + $0] < 95 } }
+        var runs: [Range<Int>] = []
+        var start: Int?
+        for (index, row) in (rows + [[]]).enumerated() {
+            if row.count >= 5 {
+                if start == nil { start = index }
+            } else if let first = start {
+                runs.append(first..<index)
+                start = nil
+            }
+        }
+        let big = try XCTUnwrap(runs.max { $0.count < $1.count })
+        XCTAssertGreaterThan(big.count, 25)
+        let darkColumns = big.flatMap { rows[$0] }
+        let left = try XCTUnwrap(darkColumns.min())
+        let right = try XCTUnwrap(darkColumns.max())
+        let bigX = Double(left + right) / (2 * Double(width))
+        let bigY = Double(big.lowerBound + big.upperBound) / (2 * Double(height))
+        // The fixture's uppercase-free Helvetica cedar ink occupies about 123 PDF points.
+        let scaleX = Double(right - left) / Double(width) / 123
+        let scaleY = scaleX * canvas.frame.width / canvas.frame.height
+        let linked = CGPoint(x: bigX, y: bigY)
+        let plain = CGPoint(x: bigX - 53 * scaleX, y: bigY + 143 * scaleY)
+        print("PDF probe linked: \(linked); plain: \(plain)")
+        XCTAssertTrue((0.05...0.95).contains(plain.y))
+
+        func blue(_ frame: CGImage, at point: CGPoint) throws -> Int {
+            let patch = CGRect(x: (point.x - 0.018) * CGFloat(frame.width),
+                               y: (point.y - 0.012) * CGFloat(frame.height),
+                               width: 0.036 * CGFloat(frame.width), height: 0.024 * CGFloat(frame.height))
+            let crop = try XCTUnwrap(frame.cropping(to: patch.integral))
+            let size = 24
+            let colors = try XCTUnwrap(CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
+                bytesPerRow: size * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
+            colors.draw(crop, in: CGRect(x: 0, y: 0, width: size, height: size))
+            let bytes = try XCTUnwrap(colors.data).assumingMemoryBound(to: UInt8.self)
+            return stride(from: 0, to: size * size * 4, by: 4).count {
+                Int(bytes[$0 + 2]) - Int(bytes[$0]) > 28
+            }
+        }
+
+        let linkedTap = canvas.coordinate(withNormalizedOffset: CGVector(dx: linked.x, dy: linked.y))
+        let plainTap = canvas.coordinate(withNormalizedOffset: CGVector(dx: plain.x, dy: plain.y))
+        let definition = "A conifer with aromatic timber."
+        let baselineLinked = try blue(image, at: linked)
+        let baselinePlain = try blue(image, at: plain)
+        linkedTap.tap()
+        XCTAssertTrue(text(in: lookupCard(in: app), containing: definition).waitForExistence(timeout: 8))
+        assertPDFPage(1, in: app)
+        let linkedFrame = try XCTUnwrap(canvas.screenshot().image.cgImage)
+        let linkedMark = try blue(linkedFrame, at: linked)
+        let plainWhileLinked = try blue(linkedFrame, at: plain)
+        print("PDF probe baseline linked/plain \(baselineLinked)/\(baselinePlain); linked tap \(linkedMark)/\(plainWhileLinked)")
+        XCTAssertGreaterThan(linkedMark, baselineLinked + 40)
+        XCTAssertLessThanOrEqual(plainWhileLinked, baselinePlain + 20)
+        attach("pdf-cedar-linked-only")
+        dismissMediaLookup(in: app, definition: definition)
+
+        plainTap.tap()
+        XCTAssertTrue(text(in: lookupCard(in: app), containing: definition).waitForExistence(timeout: 8))
+        assertPDFPage(1, in: app)
+        let plainFrame = try XCTUnwrap(canvas.screenshot().image.cgImage)
+        let linkedWhilePlain = try blue(plainFrame, at: linked)
+        let plainMark = try blue(plainFrame, at: plain)
+        print("PDF probe plain tap \(linkedWhilePlain)/\(plainMark)")
+        XCTAssertLessThanOrEqual(linkedWhilePlain, baselineLinked + 20)
+        XCTAssertGreaterThan(plainMark, baselinePlain + 40)
+        attach("pdf-cedar-plain-only")
+        dismissMediaLookup(in: app, definition: definition)
+
+        linkedTap.doubleTap()
+        assertPDFPage(2, in: app)
+    }
+
     @MainActor
     func testPDFReaderLooksUpSelectableTextAndRecognizesImagePage() throws {
         let app = startMediaReader("readers.pdf")
