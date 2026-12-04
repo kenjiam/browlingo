@@ -156,6 +156,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     @ObservationIgnored private var committedVisitRevision = 0
     @ObservationIgnored private var reportedVisit: (revision: Int, url: URL)?
     @ObservationIgnored private var epubRestore: (navigation: WKNavigation, text: EPUBReadingPosition.TextLocation)?
+    @ObservationIgnored private var epubLookupUnit: String?
     @ObservationIgnored private var epubReadyRevision: Int?
     @ObservationIgnored private var epubCaptureTask: Task<Void, Never>?
     #if DEBUG
@@ -529,6 +530,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func resetReading() {
+        epubLookupUnit = nil
         onLookup?(nil)
         revision += 1
         updateUserScript()
@@ -608,7 +610,12 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         guard mode == .reading, pageIsCommitted, !Self.isProtectedVideoURL(webView.url), message.frameInfo.isMainFrame,
               let payload = message.body as? [String: Any], payload["revision"] as? Int == revision else { return }
-        if payload["kind"] as? String == "dismiss" {
+        if payload["kind"] as? String == "epubLookupFontLayout" {
+            if publication?.containsOCRText == false, let unit = epubLookupUnit, payload["unit"] as? String == unit {
+                viewportRevision &+= 1
+            }
+        } else if payload["kind"] as? String == "dismiss" {
+            epubLookupUnit = nil
             onLookup?(nil)
         } else if payload["kind"] as? String == "lookup", let raw = payload["candidates"] as? [String],
                   let upper = payload["upperHalf"] as? Bool {
@@ -644,6 +651,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
             } else {
                 input = nil
             }
+            if publication?.containsOCRText == false { epubLookupUnit = input?.source.unitID }
             let studyContext: StudyContext?
             if allowsStudyContext, let context = payload["studyContext"] as? [String: Any],
                let text = context["text"] as? String, text.utf16.count <= 360,
@@ -669,12 +677,15 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func epubLookupAnchors(_ selection: DictionarySelection) async -> [LookupAnchor] {
-        guard publication?.containsOCRText == false,
+        let unit = selection.input.source.unitID
+        let expectedRevision = revision
+        guard publication?.containsOCRText == false, epubLookupUnit == unit,
               let arguments = dictionarySelectionArguments(selection) else { return [] }
         let value = try? await webView.callAsyncJavaScript(
             "return globalThis.browlingoShowDictionarySelection?.(unit, revision, segments, visible) ?? [];",
             arguments: arguments, in: nil, contentWorld: world
         )
+        guard !Task.isCancelled, revision == expectedRevision, epubLookupUnit == unit else { return [] }
         return (value as? [[Double]] ?? []).compactMap { LookupAnchor($0) }
     }
 

@@ -8,6 +8,9 @@ const source = fs.readFileSync(path.join(__dirname, "..", "App", "Reading.js"), 
 
 function reader() {
   const listeners = new Map();
+  const fontListeners = new Map();
+  let resolveFont;
+  let rangeShift = 0;
   let clock = 0;
   let timerID = 0;
   const timers = new Map();
@@ -47,6 +50,15 @@ function reader() {
   }
   const document = {
     adoptedStyleSheets: [],
+    fonts: {
+      status: "loaded",
+      ready: Promise.resolve(),
+      addEventListener(type, callback) {
+        if (!fontListeners.has(type)) fontListeners.set(type, new Set());
+        fontListeners.get(type).add(callback);
+      },
+      removeEventListener(type, callback) { fontListeners.get(type)?.delete(callback); },
+    },
     elementFromPoint(x, y) { return hitTest(x, y); },
     caretRangeFromPoint() { return { startContainer: currentText, startOffset: currentOffset }; },
     createRange() {
@@ -55,7 +67,8 @@ function reader() {
         setStart(_node, index) { start = index; this.start = index; },
         setEnd(_node, index) { this.end = index; },
         getClientRects() {
-          return [{ left: start * 10, right: (start + 1) * 10, top: 0, bottom: 20, width: 10, height: 20 }];
+          return [{ left: start * 10 + rangeShift, right: (start + 1) * 10 + rangeShift,
+            top: 0, bottom: 20, width: 10, height: 20 }];
         },
       };
     },
@@ -132,6 +145,20 @@ function reader() {
     followDoubleTap: context.browlingoFollowDoubleTap, lookUpPublicationTap: context.browlingoLookUpPublicationTap,
     setMode: context.browlingoSetReading,
     showDictionarySelection: context.browlingoShowDictionarySelection,
+    beginFont(isTrusted = true, announce = true) {
+      document.fonts.status = "loading";
+      document.fonts.ready = new Promise(resolve => { resolveFont = resolve; });
+      if (announce) {
+        for (const callback of fontListeners.get("loading") ?? []) callback({ isTrusted });
+      }
+    },
+    settleFont() {
+      document.fonts.status = "loaded";
+      resolveFont();
+      return document.fonts.ready;
+    },
+    moveRangeBy(x) { rangeShift = x; },
+    disableCSSHighlights() { context.CSS = context.Highlight = undefined; },
     replaceCurrentText: text => {
       currentText.data = text;
       mutationObserver?.callback();
@@ -194,37 +221,63 @@ test("Dictionary ranges paint only the captured occurrence in the current text n
   assert.equal(browser.highlights.size, 0);
 });
 
-test("EPUB returns range geometry without installing a paint rule and rejects a late clear after a retap", () => {
+test("EPUB font layout refreshes only the live native range without registering book CSS paint", async () => {
   const browser = reader();
   const pageSheet = {};
   browser.document.adoptedStyleSheets.push(pageSheet);
   browser.setMode(true, 1, true, true, false, true);
 
-  function lookUpCedar(revision) {
+  function lookUpCedar() {
     browser.click(null, "cedar", 2);
-    const { unit } = browser.messages.at(-1).dictionaryContext;
-    const boxes = browser.showDictionarySelection(unit, revision, [[0, 5]], "cedar");
-    assert.equal(JSON.stringify(boxes), JSON.stringify([[0, 0, 0.02, 0.04]]));
-    assert.equal(browser.highlights.size, 1);
-    assert.equal(browser.document.adoptedStyleSheets.length, 2);
-    return unit;
+    return browser.messages.at(-1).dictionaryContext.unit;
   }
+  const boxes = (unit, revision) => JSON.stringify(browser.showDictionarySelection(unit, revision, [[0, 5]], "cedar"));
 
-  const first = lookUpCedar(1);
-  browser.setMode(true, 2, true, true, false, true);
+  const first = lookUpCedar();
+  assert.equal(boxes(first, 1), "[[0,0,0.02,0.04]]");
   assert.equal(browser.highlights.size, 0);
   assert.equal(browser.document.adoptedStyleSheets.length, 2);
   assert.equal(browser.document.adoptedStyleSheets[0], pageSheet);
+  browser.disableCSSHighlights();
+  browser.moveRangeBy(50);
+  const before = browser.messages.length;
+  browser.beginFont(false);
+  await browser.settleFont();
+  assert.equal(browser.messages.length, before);
+  browser.beginFont();
+  assert.equal(boxes(first, 1), "[[0.1,0,0.12,0.04]]");
+  assert.equal(browser.messages.length, before);
+  await browser.settleFont();
+  assert.deepEqual(browser.messages.slice(before), [{ kind: "epubLookupFontLayout", revision: 1, unit: first }]);
+  assert.equal(boxes(first, 1), "[[0.1,0,0.12,0.04]]");
 
-  const second = lookUpCedar(2);
+  browser.beginFont();
+  browser.moveRangeBy(0);
+  const second = lookUpCedar();
+  const afterRetap = browser.messages.length;
+  assert.equal(boxes(second, 1), "[[0,0,0.02,0.04]]");
   browser.showDictionarySelection(first, 1, [], "");
-  browser.showDictionarySelection(first, 2, [], "");
-  assert.equal(browser.highlights.size, 1);
-  assert.equal(browser.document.adoptedStyleSheets.length, 2);
-  browser.showDictionarySelection(second, 2, [], "");
-  assert.equal(browser.highlights.size, 0);
-  assert.equal(browser.document.adoptedStyleSheets.length, 2);
-  assert.equal(browser.document.adoptedStyleSheets[0], pageSheet);
+  await browser.settleFont();
+  assert.deepEqual(browser.messages.slice(afterRetap), [{ kind: "epubLookupFontLayout", revision: 1, unit: second }]);
+
+  const after = browser.messages.length;
+  browser.beginFont();
+  browser.showDictionarySelection(second, 1, [], "");
+  await browser.settleFont();
+  assert.equal(browser.messages.length, after);
+
+  browser.beginFont(true, false);
+  boxes(second, 1);
+  browser.setMode(true, 2, true, true, false, true);
+  assert.equal(boxes(second, 1), undefined);
+  const third = lookUpCedar();
+  assert.equal(boxes(third, 2), "[[0,0,0.02,0.04]]");
+  browser.showDictionarySelection(second, 1, [], "");
+  await browser.settleFont();
+  assert.deepEqual(browser.messages.slice(after).map(({ revision, kind, unit }) => ({ revision, kind, unit })), [
+    { revision: 2, kind: "lookup", unit: undefined },
+    { revision: 2, kind: "epubLookupFontLayout", unit: third },
+  ]);
 });
 
 test("Only enabled study taps carry nearby rendered text, including inline siblings", () => {

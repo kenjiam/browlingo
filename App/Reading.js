@@ -29,6 +29,7 @@
   let dictionaryStyles;
   let dictionaryTarget;
   let dictionaryObserver;
+  let stopEPUBLookupFontRefresh;
   let dictionarySerial = 0;
   const japaneseRun = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3099\u309a\u30fc\u3005\u303b\ufe00-\ufe0f\u{e0100}-\u{e01ef}]+/gu;
   let reading = false;
@@ -190,15 +191,43 @@
   };
 
   function clearDictionarySelection() {
+    stopEPUBLookupFontRefresh?.();
+    stopEPUBLookupFontRefresh = undefined;
     dictionaryObserver?.disconnect();
     dictionaryObserver = undefined;
-    globalThis.CSS?.highlights?.delete(dictionaryHighlight);
+    if (!usesEPUBLookupOverlay) globalThis.CSS?.highlights?.delete(dictionaryHighlight);
+  }
+
+  function watchEPUBLookupFonts(target, expectedRevision) {
+    const fonts = document.fonts;
+    if (!fonts) return;
+    let active = true;
+    let pending;
+    const refreshWhenReady = () => {
+      const ready = fonts.ready;
+      if (ready === pending) return;
+      pending = ready;
+      // Font readiness waits for layout, including when a face fails to load.
+      ready.then(() => {
+        if (active && pending === ready && revision === expectedRevision && dictionaryTarget === target &&
+            target.node.isConnected && target.node.data === target.original) {
+          send({ kind: "epubLookupFontLayout", unit: target.unit });
+        }
+      });
+    };
+    const loading = event => { if (event.isTrusted) refreshWhenReady(); };
+    fonts.addEventListener("loading", loading);
+    if (fonts.status === "loading") refreshWhenReady();
+    stopEPUBLookupFontRefresh = () => {
+      active = false;
+      fonts.removeEventListener("loading", loading);
+    };
   }
 
   globalThis.browlingoShowDictionarySelection = (unit, expectedRevision, segments, visible) => {
     if (revision !== expectedRevision || (unit && dictionaryTarget?.unit !== unit)) return;
-    clearDictionarySelection();
-    if (!reading || !unit || !globalThis.CSS?.highlights || !globalThis.Highlight) return;
+    if (!usesEPUBLookupOverlay || !unit || segments?.length === 0) clearDictionarySelection();
+    if (!reading || !unit || (!usesEPUBLookupOverlay && (!globalThis.CSS?.highlights || !globalThis.Highlight))) return;
     const { node, original, from, to } = dictionaryTarget;
     if (!node.isConnected || node.data !== original || !Array.isArray(segments) || !segments.length) return;
     const ranges = [];
@@ -214,8 +243,13 @@
       end = next;
     }
     if (actual !== visible) return;
-    // EPUB uses a native overlay because WebKit can keep painting deleted custom highlights.
-    if (!usesEPUBLookupOverlay && !dictionaryStyles) {
+    if (usesEPUBLookupOverlay) {
+      // Keep these ranges out of the book's CSS highlight registry.
+      const anchors = ranges.flatMap(range => Array.from(range.getClientRects(), lookupAnchor)).filter(Boolean).slice(0, 64);
+      if (!stopEPUBLookupFontRefresh) watchEPUBLookupFonts(dictionaryTarget, expectedRevision);
+      return anchors;
+    }
+    if (!dictionaryStyles) {
       dictionaryStyles = new CSSStyleSheet();
       dictionaryStyles.replaceSync("::highlight(browlingo-dictionary-selection) { background-color: rgba(38, 132, 255, .3); }");
       document.adoptedStyleSheets = [...document.adoptedStyleSheets, dictionaryStyles];
@@ -225,9 +259,6 @@
       dictionaryObserver = new MutationObserver(clearDictionarySelection);
       dictionaryObserver.observe(node, { characterData: true });
       if (node.parentNode) dictionaryObserver.observe(node.parentNode, { childList: true });
-    }
-    if (usesEPUBLookupOverlay) {
-      return ranges.flatMap(range => Array.from(range.getClientRects(), lookupAnchor)).filter(Boolean).slice(0, 64);
     }
   };
 

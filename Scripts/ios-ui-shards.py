@@ -64,6 +64,7 @@ SHARDS = {
         ),
     },
     "library": {
+        "testEPUBLookupOverlayFollowsFontReflowScrollAndZoomAndClears": (),
         "testLibraryReadsStandaloneTranscriptWithoutPlayback": ("reader-standalone-transcript",),
         "testPDFReaderLooksUpSelectableTextAndRecognizesImagePage": (
             "reader-pdf-direction", "reader-pdf-word-hit", "reader-pdf-text", "reader-pdf-ocr", "reader-pdf-ocr-resumed",

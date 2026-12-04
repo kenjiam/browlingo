@@ -182,6 +182,88 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
+    func testEPUBLookupOverlayFollowsFontReflowScrollAndZoomAndClears() throws {
+        let app = startApp()
+        openSettings(.installedDictionaries, in: app)
+        app.buttons["Import test dictionary"].tap()
+        XCTAssertTrue(app.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 10))
+        openSettings(.assignments, in: app)
+        chooseProfileOption(in: app, picker: "dictionary.language.Browlingo Test Dictionary", option: "English")
+
+        openReader("readers.publications", in: app)
+        app.buttons["Open test overlay EPUB"].tap()
+        let web = app.webViews.firstMatch
+        let word = web.staticTexts["cedar"]
+        XCTAssertTrue(word.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons["reader.highlights"].label, "Turn Word Highlights On")
+        word.tap()
+        let popup = lookupCard(in: app)
+        XCTAssertTrue(text(in: popup, containing: "A conifer with aromatic timber.").waitForExistence(timeout: 5))
+        let original = word.frame
+        try assertEPUBLookupPaint(in: app, at: original, visible: true)
+
+        let controls = app.buttons["reader.overlay-fixture-controls"]
+        controls.tap()
+        app.buttons["Load fixture font"].tap()
+        let reflow = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in word.frame.minX > original.maxX + 8 })
+        XCTAssertEqual(XCTWaiter.wait(for: [reflow], timeout: 5), .completed)
+        let reflowed = word.frame
+        XCTAssertEqual(reflowed.minY, original.minY, accuracy: 3)
+        try assertEPUBLookupPaint(in: app, at: reflowed, visible: true)
+        try assertEPUBLookupPaint(in: app, at: original, visible: false)
+
+        let start = web.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.8))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -72)),
+                    withVelocity: .slow, thenHoldForDuration: 0.25)
+        let scrolled = word.frame
+        XCTAssertLessThan(scrolled.minY, reflowed.minY - 30)
+        try assertEPUBLookupPaint(in: app, at: scrolled, visible: true)
+
+        controls.tap()
+        app.buttons["Zoom fixture page"].tap()
+        let zoom = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in word.frame.height > scrolled.height * 1.12 })
+        XCTAssertEqual(XCTWaiter.wait(for: [zoom], timeout: 5), .completed)
+        let zoomed = word.frame
+        try assertEPUBLookupPaint(in: app, at: zoomed, visible: true)
+
+        popup.buttons["Close definition"].tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+        try assertEPUBLookupPaint(in: app, at: zoomed, visible: false)
+    }
+
+    @MainActor
+    private func assertEPUBLookupPaint(in app: XCUIApplication, at glyphs: CGRect, visible: Bool,
+                                       file: StaticString = #filePath, line: UInt = #line) throws {
+        let deadline = Date().addingTimeInterval(4)
+        var native = 0
+        var authored = 0
+        repeat {
+            let screen = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage, file: file, line: line)
+            let scale = CGFloat(screen.width) / app.frame.width
+            let rect = glyphs.insetBy(dx: 2, dy: 1).applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+            let pixels = try XCTUnwrap(screen.cropping(to: rect), "Fixture word is outside the screen.", file: file, line: line)
+            let rgba = try XCTUnwrap(CGContext(data: nil, width: pixels.width, height: pixels.height,
+                                              bitsPerComponent: 8, bytesPerRow: pixels.width * 4,
+                                              space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                     file: file, line: line)
+            rgba.draw(pixels, in: CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height))
+            let bytes = try XCTUnwrap(rgba.data, file: file, line: line).assumingMemoryBound(to: UInt8.self)
+            native = 0
+            authored = 0
+            for offset in stride(from: 0, to: rgba.bytesPerRow * pixels.height, by: 4) {
+                let red = Int(bytes[offset]), green = Int(bytes[offset + 1]), blue = Int(bytes[offset + 2])
+                if blue > red + 30, blue > green + 15, red > 95, green > 130 { native += 1 }
+                if red > 200, blue > 200, green < 120 { authored += 1 }
+            }
+            XCTAssertLessThan(authored, 3, "The author CSS painted the EPUB lookup range.", file: file, line: line)
+            if visible ? native >= max(30, pixels.width * pixels.height / 5) : native < 3 { return }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        } while Date() < deadline
+        XCTFail("Expected native paint visible=\(visible) at \(glyphs), found \(native) pixels.", file: file, line: line)
+    }
+
+    @MainActor
     func testReaderResumesEPUBTextAfterClosingAndRelaunching() {
         let app = startApp(legacyEPUB: true)
         openReader("readers.publications", in: app)

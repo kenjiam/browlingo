@@ -314,6 +314,16 @@
 			isa = PBXBuildFile;
 			fileRef = 472F1A160000000000000003;
 		};
+		472F1A160000000000000005 /* TestReaderOverlay.epub */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = TestReaderOverlay.epub;
+			sourceTree = "<group>";
+		};
+		472F1A160000000000000006 /* TestReaderOverlay.epub in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 472F1A160000000000000005;
+		};
 		E97BB170FD3AE2F2B48B088A /* TestMokuro */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = folder;
@@ -613,6 +623,7 @@
 				E97BB170FD3AE2F2B48B0889,
 				472F1A160000000000000001,
 				472F1A160000000000000003,
+				472F1A160000000000000005,
 				E97BB170FD3AE2F2B48B088A,
 				000000000000000000000105,
 				000000000000000000000011,
@@ -680,6 +691,7 @@
 				EXCLUDED_SOURCE_FILE_NAMES = (
 				TestReader.epub,
 				TestReader2.epub,
+				TestReaderOverlay.epub,
 				TestMokuro,
 				TestPage.html,
 				TestTranslationPage.html,
@@ -854,6 +866,7 @@
 			files = (
 				E97BB170FD3AE2F2B48B088E,
 				E97BB170FD3AE2F2B48B0891,
+				472F1A160000000000000006,
 				E97BB170FD3AE2F2B48B0890,
 				000000000000000000000024,
 				000000000000000000000104,

@@ -159,6 +159,32 @@ def generate():
     fixtures = Path(__file__).resolve().parent.parent
     (fixtures / "TestReaderTypography.epub").write_bytes(archive(entries))
 
+    # The Library test activates the authored local face after the first overlay is visible.
+    overlay_chapter = '''<html xmlns="http://www.w3.org/1999/xhtml">
+      <head><title>Overlay fixture</title><style>
+        body { background: white; color: black; min-height: 1500px; }
+        .sample { margin-top: 200px; font: 28px serif; white-space: nowrap; }
+        .sample span { display: inline-block; }
+        @font-face { font-family: "Overlay Fixture Wide"; src: url(../Fonts/Overlay.woff2); font-display: swap; }
+        .advance { margin-right: 8px; }
+        .advance.use-wide { font-family: "Overlay Fixture Wide", serif; }
+        ::highlight(browlingo-dictionary-selection) { background-color: #ff00ff; }
+      </style></head>
+      <body><h1>Overlay fixture</h1>
+        <p class="sample"><span class="advance">HHHH</span><span>cedar</span></p>
+      </body>
+    </html>'''
+    (fixtures / "TestReaderOverlay.epub").write_bytes(archive({
+        "mimetype": entries["mimetype"],
+        "META-INF/container.xml": entries["META-INF/container.xml"],
+        "EPUB/package.opf": manifest({
+            "chapter": ("Text/overlay.xhtml", "application/xhtml+xml"),
+            "font": ("Fonts/Overlay.woff2", "font/woff2"),
+        }).replace("Typography fixture", "Overlay fixture"),
+        "EPUB/Text/overlay.xhtml": overlay_chapter,
+        "EPUB/Fonts/Overlay.woff2": woff2,
+    }))
+
     declarations = {
         "unknown-algorithm": declaration(algorithm="urn:fixture:unsupported"),
         "mixed-algorithms": declaration() + declaration("EPUB/Fonts/Clear.woff", "urn:fixture:unsupported"),

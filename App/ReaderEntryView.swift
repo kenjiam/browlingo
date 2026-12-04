@@ -120,6 +120,7 @@ struct ReaderEntryView: View {
                     #if DEBUG
                     if showTestFixtures {
                         Button("Open test EPUB") { openFixture("TestReader", extension: "epub") }
+                        Button("Open test overlay EPUB") { openFixture("TestReaderOverlay", extension: "epub") }
                         Button("Open test Mokuro") { openFixture("TestMokuro", extension: nil) }
                     }
                     #endif
@@ -359,6 +360,28 @@ private struct LocalPublicationView: View {
         .background { PublicationNavigationSwipeScope(isActive: isActive) }
         .toolbar {
             ToolbarItem(placement: .primaryAction) { ReaderDirectionMenu(direction: $direction) }
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["BROWLINGO_TEST_LIBRARY"] != nil, book.pages == ["EPUB/Text/overlay.xhtml"],
+               book.title == "Overlay fixture" {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu("Overlay fixture controls") {
+                        Button("Load fixture font") {
+                            Task {
+                                _ = try? await browser.webView.callAsyncJavaScript(
+                                    "document.querySelector('.advance')?.classList.add('use-wide');", arguments: [:], in: nil,
+                                    contentWorld: .world(name: "BrowLingoEPUBOverlayFixture")
+                                )
+                            }
+                        }
+                        Button("Zoom fixture page") {
+                            let scroll = browser.webView.scrollView
+                            scroll.setZoomScale(min(scroll.maximumZoomScale, scroll.zoomScale * 1.25), animated: false)
+                        }
+                    }
+                    .accessibilityIdentifier("reader.overlay-fixture-controls")
+                }
+            }
+            #endif
         }
         .onChange(of: direction) { _, next in directionChanged(next) }
         .onAppear {
