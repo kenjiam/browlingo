@@ -313,6 +313,12 @@ enum EPUBPublication {
         var bytes = 0
         var valid = true
 
+        var canEmit: Bool {
+            guard valid, !css.isEmpty else { return false }
+            var scanner = CSSImportScanner(css)
+            return scanner.canEmit()
+        }
+
         mutating func append(_ text: String) {
             guard valid, bytes + text.utf8.count <= 64 * 1_024, !text.utf8.contains(0x3C) else {
                 valid = false
@@ -320,6 +326,160 @@ enum EPUBPublication {
             }
             bytes += text.utf8.count
             css.append(text)
+        }
+    }
+
+    // Scan bounded style text for import at-keywords. WebKit still parses the stylesheet under the reader CSP.
+    private struct CSSImportScanner {
+        private let input: [Unicode.Scalar]
+        private var index = 0
+
+        init(_ css: String) {
+            let normalized = css.replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+                .replacingOccurrences(of: "\u{C}", with: "\n")
+                .replacingOccurrences(of: "\0", with: "\u{FFFD}")
+            input = Array(normalized.unicodeScalars)
+        }
+
+        private var current: Unicode.Scalar? { index < input.count ? input[index] : nil }
+        private var next: Unicode.Scalar? { index + 1 < input.count ? input[index + 1] : nil }
+
+        mutating func canEmit() -> Bool {
+            while let scalar = current {
+                switch scalar {
+                case "/" where next == "*":
+                    index += 2
+                    guard consumeComment() else { return false }
+                case "\"", "'":
+                    guard consumeString(quote: scalar) else { return false }
+                case "@", "#":
+                    index += 1
+                    guard let name = consumeName(), scalar != "@" || name != "import" else { return false }
+                case _ where Self.isName(scalar) || scalar == "\\":
+                    guard let name = consumeName() else { return false }
+                    if name == "url", current == "(" {
+                        guard consumeURL() else { return false }
+                    }
+                default:
+                    index += 1
+                }
+            }
+            return true
+        }
+
+        private mutating func consumeComment() -> Bool {
+            while let scalar = current {
+                index += 1
+                if scalar == "*", current == "/" {
+                    index += 1
+                    return true
+                }
+            }
+            return false
+        }
+
+        private mutating func consumeString(quote: Unicode.Scalar) -> Bool {
+            index += 1
+            while let scalar = current {
+                switch scalar {
+                case quote:
+                    index += 1
+                    return true
+                case "\n":
+                    return false
+                case "\\" where next == "\n":
+                    index += 2
+                case "\\":
+                    guard consumeEscape() != nil else { return false }
+                default:
+                    index += 1
+                }
+            }
+            return false
+        }
+
+        private mutating func consumeURL() -> Bool {
+            index += 1
+            skipWhitespace()
+            // A quoted URL uses ordinary function and string tokens.
+            if current == "\"" || current == "'" { return true }
+            while let scalar = current {
+                switch scalar {
+                case ")":
+                    index += 1
+                    return true
+                case " ", "\t", "\n":
+                    skipWhitespace()
+                    guard current == ")" else { return false }
+                case "\"", "'", "(":
+                    return false
+                case "\\":
+                    guard consumeEscape() != nil else { return false }
+                default:
+                    guard scalar.value >= 0x20, scalar.value != 0x7F else { return false }
+                    index += 1
+                }
+            }
+            return false
+        }
+
+        private mutating func consumeName() -> String? {
+            var name = String.UnicodeScalarView()
+            while let scalar = current {
+                let decoded: Unicode.Scalar
+                if Self.isName(scalar) {
+                    decoded = scalar
+                    index += 1
+                } else if scalar == "\\" {
+                    guard let escaped = consumeEscape() else { return nil }
+                    decoded = escaped
+                } else {
+                    break
+                }
+                let value = decoded.value
+                name.append((65...90).contains(value) ? (Unicode.Scalar(value + 32) ?? decoded) : decoded)
+            }
+            return String(name)
+        }
+
+        private mutating func consumeEscape() -> Unicode.Scalar? {
+            index += 1
+            guard let first = current, first != "\n" else { return nil }
+            guard Self.hexValue(first) != nil else {
+                index += 1
+                return first
+            }
+            var value: UInt32 = 0
+            for _ in 0..<6 {
+                guard let scalar = current, let digit = Self.hexValue(scalar) else { break }
+                value = value * 16 + digit
+                index += 1
+            }
+            if let scalar = current, Self.isWhitespace(scalar) { index += 1 }
+            return value == 0 ? "\u{FFFD}" : (Unicode.Scalar(value) ?? "\u{FFFD}")
+        }
+
+        private mutating func skipWhitespace() {
+            while let scalar = current, Self.isWhitespace(scalar) { index += 1 }
+        }
+
+        private static func isWhitespace(_ scalar: Unicode.Scalar) -> Bool {
+            scalar == " " || scalar == "\t" || scalar == "\n"
+        }
+
+        private static func isName(_ scalar: Unicode.Scalar) -> Bool {
+            scalar == "-" || scalar == "_" || scalar.value >= 0x80 ||
+                ("0"..."9").contains(scalar) || ("A"..."Z").contains(scalar) || ("a"..."z").contains(scalar)
+        }
+
+        private static func hexValue(_ scalar: Unicode.Scalar) -> UInt32? {
+            switch scalar.value {
+            case 48...57: scalar.value - 48
+            case 65...70: scalar.value - 55
+            case 97...102: scalar.value - 87
+            default: nil
+            }
         }
     }
 
@@ -400,10 +560,7 @@ enum EPUBPublication {
             if let captured = style, depth == 3 {
                 style = nil
                 // The HTML parser treats style contents as raw text. Only re-emit text without markup delimiters.
-                // Defer whole blocks with import rules, including names with escaped letters.
-                if captured.valid, !captured.css.isEmpty,
-                   captured.css.range(of: #"@(?:import|[a-z]{0,5}\\)"#,
-                                      options: [.regularExpression, .caseInsensitive]) == nil {
+                if captured.canEmit {
                     let markup = "<style\(captured.media)>\(captured.css)</style>"
                     if markup.utf8.count <= styleBudget {
                         head.append(markup)

@@ -162,7 +162,19 @@ def generate():
         <style>@im<![CDATA[pOrT url(https://example.invalid/inline.css);]]> .discard-split-import {font-size:99px}</style>
         <style>@\69 mport "https://example.invalid/escaped.css"; .discard-escaped-import {font-size:99px}</style>
         <style>@imp\6f rt "https://example.invalid/escaped-middle.css"; .discard-escaped-middle {font-size:99px}</style>
+        <style>@\import "../Styles/main.css"; .discard-simple-escape {font-size:99px}</style>
+        <style>@\000049mPoRt "../Styles/main.css"; .discard-six-digits {font-size:99px}</style>
+        <style>.discard-unclosed-comment {font-size:99px} /* unterminated</style>
+        <style>.discard-bad-string::before {content:"line
+        break"}</style>
+        <style>.discard-bad-url {background:url(bad path)}</style>
+        <style>.discard-bad-escape {font-size:99px} \</style>
         <style media="not all">@font-face {font-family: "Fixture\20 Safe"; src: url(../Fonts/Clear.woff2)}</style>
+        <style media="not all">/* Mention @import in a comment. */ .keep-comment {font-size:99px}</style>
+        <style media="not all">.keep-quoted::before {content:"Literal \"@import\" in text"}</style>
+        <style media="not all">@m\65 dia all {.keep-escaped-media {font-size:99px}}</style>
+        <style media="not all">.keep-url {background:url(../art/@import.png)}</style>
+        <style media="not all">@importable; .keep-longer-name {font-size:99px}</style>
       '''
     (fixtures / "TestReaderTypography.epub").write_bytes(archive({
         **entries, "EPUB/Text/chapter.xhtml": chapter.replace("</head>", import_cases + "</head>"),
