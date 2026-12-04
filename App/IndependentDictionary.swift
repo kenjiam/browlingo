@@ -394,21 +394,16 @@ private final class SQLiteDictionaryIndex: LookupIndex, @unchecked Sendable {
                 } else {
                     let id = sqlite3_column_int64(statement, 5)
                     let reading = Database.text(statement, 7)
-                    let parts = Self.parts(Database.text(statement, 10), language: key.language)
-                    let singlePart = parts.flatMap { evidence in
-                        evidence.parts.count == 1 && !evidence.hasUnrecognizedLabels ? evidence.parts.first : nil
-                    }
                     let entry = DictionaryEntry(id: Self.sortableID(id), headword: Database.text(statement, 6),
                                                 reading: reading.isEmpty ? nil : reading,
-                                                partOfSpeech: singlePart,
-                                                senses: [Sense(Database.text(statement, 8))],
-                                                structuredPartOfSpeech: parts)
+                                                senses: [Sense(Database.text(statement, 8))])
                     let kind: MatchKind = key.lane == .reading ? .reading
                         : (sqlite3_column_int(statement, 9) == 1 ? .alias : .direct)
                     rows[key, default: []].append(IndexRow(
                         dictionaryID: Self.sortableID(sqlite3_column_int64(statement, 1)),
                         title: Database.text(statement, 2), priority: Int(sqlite3_column_int64(statement, 3)),
-                        kind: kind, entry: entry
+                        kind: kind, entry: entry,
+                        structuredPartOfSpeech: Self.parts(Database.text(statement, 10), language: key.language)
                     ))
                     count += 1
                     bytes += size

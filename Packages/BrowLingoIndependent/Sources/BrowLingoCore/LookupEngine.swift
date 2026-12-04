@@ -184,7 +184,7 @@ public struct LookupEngine: Sendable {
         for probe in admitted {
             for row in (initial.rows[probe.key] ?? []).prefix(Limits.rowsPerKey) {
                 let part = probe.derivation?.part
-                let compatibility = compatibility(with: part, entry: row.entry)
+                let compatibility = compatibility(with: part, row: row)
                 guard compatibility != .incompatible else { continue }
                 let kind: MatchKind = probe.derivation == nil ? row.kind : .morphology
                 let evidence = MatchEvidence(kind: kind, steps: probe.derivation?.steps ?? [],
@@ -210,7 +210,7 @@ public struct LookupEngine: Sendable {
                     guard !task.seen.contains(row.source) else { continue }
                     let prior = task.hit.evidence
                     let part = task.reference.partOfSpeech ?? prior.expectedPartOfSpeech
-                    let compatibility = compatibility(with: part, entry: row.entry)
+                    let compatibility = compatibility(with: part, row: row)
                     guard compatibility != .incompatible else { continue }
                     let referenceStep = task.reference.explanation.isEmpty
                         ? "dictionary-reference" : "dictionary-reference: " + task.reference.explanation
@@ -272,13 +272,13 @@ public struct LookupEngine: Sendable {
                             candidates: candidates, isTruncated: isTruncated)
     }
 
-    private func compatibility(with part: PartOfSpeech?, entry: DictionaryEntry) -> PartCompatibility {
+    private func compatibility(with part: PartOfSpeech?, row: IndexRow) -> PartCompatibility {
         guard settings.enforcePartOfSpeech, let part else { return .unknown }
-        if let structured = entry.structuredPartOfSpeech {
+        if let structured = row.structuredPartOfSpeech {
             if structured.parts.contains(part) { return .compatible }
             return structured.hasUnrecognizedLabels || structured.parts.isEmpty ? .unknown : .incompatible
         }
-        guard let recorded = entry.partOfSpeech else { return .unknown }
+        guard let recorded = row.entry.partOfSpeech else { return .unknown }
         return part == recorded ? .compatible : .incompatible
     }
 

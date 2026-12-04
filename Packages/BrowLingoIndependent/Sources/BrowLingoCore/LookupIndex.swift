@@ -15,18 +15,30 @@ public struct IndexKey: Hashable, Sendable {
     }
 }
 
+public struct StructuredPartOfSpeech: Sendable {
+    public let parts: Set<PartOfSpeech>
+    public let hasUnrecognizedLabels: Bool
+
+    public init(parts: Set<PartOfSpeech>, hasUnrecognizedLabels: Bool) {
+        self.parts = parts
+        self.hasUnrecognizedLabels = hasUnrecognizedLabels
+    }
+}
+
 public struct IndexRow: Sendable {
     public let source: DictionarySource
     public let priority: Int
     public let kind: MatchKind
     public let entry: DictionaryEntry
+    public let structuredPartOfSpeech: StructuredPartOfSpeech?
 
     public init(dictionaryID: String, title: String, priority: Int, kind: MatchKind,
-                entry: DictionaryEntry) {
+                entry: DictionaryEntry, structuredPartOfSpeech: StructuredPartOfSpeech? = nil) {
         self.source = DictionarySource(dictionaryID: dictionaryID, title: title, entryID: entry.id)
         self.priority = priority
         self.kind = kind
         self.entry = entry
+        self.structuredPartOfSpeech = structuredPartOfSpeech
     }
 }
 

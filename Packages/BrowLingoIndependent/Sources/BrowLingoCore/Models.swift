@@ -91,16 +91,6 @@ public enum PartOfSpeech: String, Codable, Hashable, Sendable {
     case noun, verb, adjective, adverb, phrase, other
 }
 
-public struct StructuredPartOfSpeech: Codable, Hashable, Sendable {
-    public let parts: Set<PartOfSpeech>
-    public let hasUnrecognizedLabels: Bool
-
-    public init(parts: Set<PartOfSpeech>, hasUnrecognizedLabels: Bool) {
-        self.parts = parts
-        self.hasUnrecognizedLabels = hasUnrecognizedLabels
-    }
-}
-
 public struct Sense: Codable, Hashable, Sendable {
     public let gloss: String
     public let tags: [String]
@@ -134,7 +124,6 @@ public struct DictionaryEntry: Codable, Hashable, Sendable {
     public let reading: String?
     public let aliases: [String]
     public let partOfSpeech: PartOfSpeech?
-    public let structuredPartOfSpeech: StructuredPartOfSpeech?
     public let senses: [Sense]
     public let reference: DictionaryReference?
     public let frequency: Int?
@@ -143,13 +132,12 @@ public struct DictionaryEntry: Codable, Hashable, Sendable {
     public init(id: String, headword: String, reading: String? = nil, aliases: [String] = [],
                 partOfSpeech: PartOfSpeech? = nil, senses: [Sense] = [],
                 reference: DictionaryReference? = nil, frequency: Int? = nil,
-                pronunciation: String? = nil, structuredPartOfSpeech: StructuredPartOfSpeech? = nil) {
+                pronunciation: String? = nil) {
         self.id = id
         self.headword = headword
         self.reading = reading
         self.aliases = aliases
         self.partOfSpeech = partOfSpeech
-        self.structuredPartOfSpeech = structuredPartOfSpeech
         self.senses = senses
         self.reference = reference
         self.frequency = frequency
