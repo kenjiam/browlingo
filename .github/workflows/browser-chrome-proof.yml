@@ -8,18 +8,18 @@ permissions:
   contents: read
 
 env:
-  DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+  DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
   BROWSER_BASE: 327db9698750c89a5970db6baf7994a001024706
 
 jobs:
   comparison:
-    name: Browser edge comparison on iPhone 17
-    runs-on: macos-26
+    name: Browser edge comparison on iPhone 17 (iOS 27.0)
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 5
+          fetch-depth: 6
           persist-credentials: false
       - name: Verify Browser-only scope
         run: |
@@ -32,9 +32,10 @@ jobs:
         shell: bash
         run: |
           mkdir -p Artifacts
+          xcodebuild -version
           udid="$(xcrun simctl list devices available --json | python3 -c '
           import json,sys
-          devices = json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-26-5"]
+          devices = json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-27-0"]
           device, = (device for device in devices if device["name"] == "iPhone 17")
           print(device["udid"])
           ')"
