@@ -568,7 +568,7 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private var readingSetup: String {
-        "globalThis.browlingoSetReading?.(\(mode == .reading), \(revision), true, \(publicationWordTap != nil), \(allowsStudyContext));"
+        "globalThis.browlingoSetReading?.(\(mode == .reading), \(revision), true, \(publicationWordTap != nil), \(allowsStudyContext), \(publication?.containsOCRText == false));"
     }
 
     private func updateUserScript() {
@@ -660,16 +660,34 @@ final class BrowserController: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    func updateDictionarySelection(_ selection: DictionarySelection?) {
-        let source = selection?.input.source
-        let current = source?.documentID == dictionaryDocumentID && source?.revision == UInt64(revision)
-        let segments = current ? selection?.segments.map { [$0.location, NSMaxRange($0)] } ?? [] : []
+    func updateDictionarySelection(_ selection: DictionarySelection?, replacing previous: DictionarySelection? = nil) {
+        guard let arguments = dictionarySelectionArguments(selection, replacing: previous) else { return }
         webView.callAsyncJavaScript(
             "globalThis.browlingoShowDictionarySelection?.(unit, revision, segments, visible);",
-            arguments: ["unit": current ? source?.unitID ?? "" : "", "revision": revision,
-                        "segments": segments, "visible": current ? selection?.text ?? "" : ""],
-            in: nil, in: world, completionHandler: nil
+            arguments: arguments, in: nil, in: world, completionHandler: nil
         )
+    }
+
+    func epubLookupAnchors(_ selection: DictionarySelection) async -> [LookupAnchor] {
+        guard publication?.containsOCRText == false,
+              let arguments = dictionarySelectionArguments(selection) else { return [] }
+        let value = try? await webView.callAsyncJavaScript(
+            "return globalThis.browlingoShowDictionarySelection?.(unit, revision, segments, visible) ?? [];",
+            arguments: arguments, in: nil, contentWorld: world
+        )
+        return (value as? [[Double]] ?? []).compactMap { LookupAnchor($0) }
+    }
+
+    private func dictionarySelectionArguments(_ selection: DictionarySelection?,
+                                              replacing previous: DictionarySelection? = nil) -> [String: Any]? {
+        let isEPUB = publication?.containsOCRText == false
+        let source = (selection ?? (isEPUB ? previous : nil))?.input.source
+        let current = source?.documentID == dictionaryDocumentID && source?.revision == UInt64(revision)
+        // A delayed dismissal in EPUB belongs to its old tap, even if a new one has arrived.
+        if isEPUB && !current { return nil }
+        let segments = current ? selection?.segments.map { [$0.location, NSMaxRange($0)] } ?? [] : []
+        return ["unit": current ? source?.unitID ?? "" : "", "revision": revision,
+                "segments": segments, "visible": current ? selection?.text ?? "" : ""]
     }
 
     func goBack() { webView.goBack() }

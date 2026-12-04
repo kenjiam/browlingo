@@ -37,6 +37,7 @@
   let usesNativeDoubleTap = false;
   let usesNativePublicationTap = false;
   let allowsStudyContext = false;
+  let usesEPUBLookupOverlay = false;
   let lastPublicationTap = null;
   let deferredLookup;
   let lastLinkActivation = null;
@@ -49,7 +50,7 @@
   }
 
   globalThis.browlingoSetReading = (enabled, nextRevision, hasNativeDoubleTap = false,
-    hasNativePublicationTap = false, capturesStudyContext = false) => {
+    hasNativePublicationTap = false, capturesStudyContext = false, isEPUB = false) => {
     if (nextRevision < revision) return;
     reading = enabled;
     revision = nextRevision;
@@ -58,6 +59,7 @@
     usesNativeDoubleTap = hasNativeDoubleTap;
     usesNativePublicationTap = hasNativePublicationTap;
     allowsStudyContext = enabled && capturesStudyContext;
+    usesEPUBLookupOverlay = isEPUB;
     lastPublicationTap = null;
     pendingLinkTap = null;
     lastLinkActivation = null;
@@ -212,7 +214,8 @@
       end = next;
     }
     if (actual !== visible) return;
-    if (!dictionaryStyles) {
+    // EPUB uses a native overlay because WebKit can keep painting deleted custom highlights.
+    if (!usesEPUBLookupOverlay && !dictionaryStyles) {
       dictionaryStyles = new CSSStyleSheet();
       dictionaryStyles.replaceSync("::highlight(browlingo-dictionary-selection) { background-color: rgba(38, 132, 255, .3); }");
       document.adoptedStyleSheets = [...document.adoptedStyleSheets, dictionaryStyles];
@@ -222,6 +225,9 @@
       dictionaryObserver = new MutationObserver(clearDictionarySelection);
       dictionaryObserver.observe(node, { characterData: true });
       if (node.parentNode) dictionaryObserver.observe(node.parentNode, { childList: true });
+    }
+    if (usesEPUBLookupOverlay) {
+      return ranges.flatMap(range => Array.from(range.getClientRects(), lookupAnchor)).filter(Boolean).slice(0, 64);
     }
   };
 

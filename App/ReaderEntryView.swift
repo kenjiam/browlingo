@@ -267,6 +267,11 @@ struct ReaderEntryView: View {
 
 @MainActor
 private struct LocalPublicationView: View {
+    private struct LookupPaintRequest: Equatable {
+        let selection: DictionarySelection
+        let viewport: Int
+    }
+
     let book: LocalPublication
     let library: LibraryModel
     let isActive: Bool
@@ -280,6 +285,7 @@ private struct LocalPublicationView: View {
     @State private var direction: ReaderDirection
     @State private var pageSwipe = PublicationPageSwipe()
     @State private var lookupAnchor: LookupAnchor?
+    @State private var lookupPaint: (request: LookupPaintRequest, anchors: [LookupAnchor])?
     @State private var preparationFailed = false
     @State private var highlightsEnabled = false
     @Environment(\.scenePhase) private var scenePhase
@@ -300,6 +306,7 @@ private struct LocalPublicationView: View {
     }
 
     var body: some View {
+        let paintRequest = lookupPaintRequest
         VStack(spacing: 0) {
             PageWordHighlights(browser: browser, library: library, enabled: highlightsEnabled, isActive: isActive) { marks in
                 GeometryReader { _ in
@@ -308,6 +315,7 @@ private struct LocalPublicationView: View {
                         .overlay {
                             if !marks.isEmpty { PageHighlightOverlay(marks: marks) }
                         }
+                        .overlay { epubLookupOverlay(for: paintRequest) }
                         .overlay {
                             if preparationFailed || browser.error != nil {
                                 ContentUnavailableView("Page unavailable", systemImage: "book.closed",
@@ -382,8 +390,16 @@ private struct LocalPublicationView: View {
             updatePosition(current.url)
             positionChanged(page)
         }
-        .onChange(of: isActive ? library.popup?.selection : nil) { _, selection in
-            browser.updateDictionarySelection(selection)
+        .onChange(of: isActive ? library.popup?.selection : nil) { previous, selection in
+            if book.containsOCRText || selection == nil {
+                browser.updateDictionarySelection(selection, replacing: previous)
+            }
+        }
+        .task(id: paintRequest) {
+            guard let paintRequest else { return }
+            let anchors = await browser.epubLookupAnchors(paintRequest.selection)
+            guard !Task.isCancelled, paintRequest == lookupPaintRequest else { return }
+            lookupPaint = (paintRequest, anchors)
         }
         .onChange(of: browser.viewportRevision) { _, _ in
             // A scroll, zoom, or the deck editor's keyboard can invalidate the WebView rectangle.
@@ -412,6 +428,27 @@ private struct LocalPublicationView: View {
         if let path = PublicationPath.path(of: url),
            book.pages[page] != path, let destination = book.pages.firstIndex(of: path) {
             page = destination
+        }
+    }
+
+    private var lookupPaintRequest: LookupPaintRequest? {
+        guard isActive, !book.containsOCRText, let selection = library.popup?.selection else { return nil }
+        return LookupPaintRequest(selection: selection, viewport: browser.viewportRevision)
+    }
+
+    @ViewBuilder
+    private func epubLookupOverlay(for request: LookupPaintRequest?) -> some View {
+        if let request, let lookupPaint, lookupPaint.request == request {
+            let viewport = browser.webView.bounds.inset(by: browser.webView.scrollView.adjustedContentInset)
+            let tint = Color(red: 0.15, green: 0.52, blue: 1).opacity(0.3)
+            Canvas { context, _ in
+                for anchor in lookupPaint.anchors {
+                    context.fill(Path(anchor.rect(in: viewport)), with: .color(tint))
+                }
+            }
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
     }
 
