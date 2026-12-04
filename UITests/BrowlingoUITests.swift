@@ -111,6 +111,113 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertEqual(due.label, "1 due")
     }
 
+
+    @MainActor
+    func testEPUBCompactCloseTransientRegistryProbe() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["BROWLINGO_TEST_LIBRARY"] = libraryID
+        app.launchEnvironment["BROWLINGO_TEST_EPUB_REGISTRY"] = "1"
+        app.launch()
+        openSettings(.installedDictionaries, in: app)
+        app.buttons["Import test dictionary"].tap()
+        XCTAssertTrue(app.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 10))
+        openReader("readers.publications", in: app)
+        app.buttons["Open test EPUB"].tap()
+        let web = app.webViews.firstMatch
+        let cedar = web.staticTexts["cedar"]
+        XCTAssertTrue(cedar.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Turn Word Highlights On"].exists)
+        let registry = app.staticTexts["reader.lookup-registry-probe"]
+        let close = app.buttons["lookup.close"]
+        let definition = "A conifer with aromatic timber."
+        let position = app.staticTexts["reader.position"]
+        XCTAssertEqual(position.label, "1 of 2")
+        let baselineFrame = cedar.frame
+
+        func waitForMark(_ value: String, stage: String) {
+            let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", value),
+                                                      object: registry)
+            let status = XCTWaiter.wait(for: [expected], timeout: 5)
+            print("EPUB probe \(stage): registry \(registry.label); expected \(value)")
+            XCTAssertEqual(status, .completed, stage)
+        }
+
+        func bluePixels() throws -> Int {
+            let frame = baselineFrame.insetBy(dx: 2, dy: 2)
+            let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+            let window = app.frame
+            let sx = CGFloat(image.width) / window.width
+            let sy = CGFloat(image.height) / window.height
+            let clip = CGRect(x: (frame.minX - window.minX) * sx, y: (frame.minY - window.minY) * sy,
+                              width: frame.width * sx, height: frame.height * sy)
+            let crop = try XCTUnwrap(image.cropping(to: clip.integral))
+            let size = 24
+            let colors = try XCTUnwrap(CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
+                bytesPerRow: size * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
+            colors.draw(crop, in: CGRect(x: 0, y: 0, width: size, height: size))
+            let bytes = try XCTUnwrap(colors.data).assumingMemoryBound(to: UInt8.self)
+            return stride(from: 0, to: size * size * 4, by: 4).count {
+                Int(bytes[$0 + 2]) - Int(bytes[$0]) > 28
+            }
+        }
+
+        func assertPosition(_ stage: String) {
+            XCTAssertEqual(position.label, "1 of 2", stage)
+            XCTAssertEqual(cedar.frame.midY, baselineFrame.midY, accuracy: 1, stage)
+            XCTAssertEqual(cedar.frame.midX, baselineFrame.midX, accuracy: 1, stage)
+            print("EPUB probe \(stage): publication position \(position.label), cedar frame \(cedar.frame)")
+        }
+
+        waitForMark("blank", stage: "baseline")
+        let baseline = try bluePixels()
+        for pass in 1...2 {
+            let target = cedar.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
+            target.tap()
+            XCTAssertTrue(text(in: lookupCard(in: app), containing: definition).waitForExistence(timeout: 8))
+            waitForMark("cedar", stage: "tap \(pass)")
+            let painted = try bluePixels()
+            print("EPUB probe tap \(pass): blue pixels \(painted), baseline \(baseline)")
+            XCTAssertGreaterThan(painted, baseline + 60)
+            if pass == 1 { attach("epub-dismiss-mark-before") }
+
+            close.tap()
+            if pass == 2 {
+                target.tap()
+                XCTAssertTrue(text(in: lookupCard(in: app), containing: definition).waitForExistence(timeout: 8))
+                waitForMark("cedar", stage: "quick close then cedar")
+                assertPosition("quick close then cedar")
+                close.tap()
+            }
+            XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+            waitForMark("blank", stage: "close \(pass)")
+            let first = try bluePixels()
+            let second = try bluePixels()
+            print("EPUB probe close \(pass): blue pixels \(first)/\(second), baseline \(baseline)")
+            XCTAssertLessThanOrEqual(first, baseline + 8)
+            XCTAssertLessThanOrEqual(second, baseline + 8)
+            assertPosition("close \(pass)")
+            if pass == 1 { attach("epub-dismiss-mark-after") }
+        }
+
+        let link = web.links["Go to the harbor"]
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        if !link.isHittable { web.swipeUp() }
+        XCTAssertTrue(link.isHittable)
+        let linkPosition = link.frame.midY
+        link.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+        XCTAssertTrue(text(in: lookupCard(in: app), containing: "A protected stretch of water where vessels can moor.")
+            .waitForExistence(timeout: 8))
+        waitForMark("harbor", stage: "next different word")
+        XCTAssertEqual(position.label, "1 of 2")
+        XCTAssertEqual(link.frame.midY, linkPosition, accuracy: 1)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        waitForMark("blank", stage: "close next different word")
+        XCTAssertEqual(link.frame.midY, linkPosition, accuracy: 1)
+    }
+
     @MainActor
     func testReaderOpensEPUBInSpineOrderAndSavesWordToReview() {
         let app = startApp()
