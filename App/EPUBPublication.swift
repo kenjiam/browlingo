@@ -400,7 +400,10 @@ enum EPUBPublication {
             if let captured = style, depth == 3 {
                 style = nil
                 // The HTML parser treats style contents as raw text. Only re-emit text without markup delimiters.
-                if captured.valid, !captured.css.isEmpty {
+                // Defer whole blocks with import rules, including names with escaped letters.
+                if captured.valid, !captured.css.isEmpty,
+                   captured.css.range(of: #"@(?:import|[a-z]{0,5}\\)"#,
+                                      options: [.regularExpression, .caseInsensitive]) == nil {
                     let markup = "<style\(captured.media)>\(captured.css)</style>"
                     if markup.utf8.count <= styleBudget {
                         head.append(markup)

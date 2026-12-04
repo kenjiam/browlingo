@@ -144,9 +144,12 @@ final class LibraryTests: XCTestCase {
             XCTAssertNil(book.assets["EPUB/Fonts/\(name)"], name)
         }
         let markup = try textAsset(book, path: path)
-        for token in ["discard-literal", "discard-nested", "discard-oversize", "Discarded script text."] {
+        for token in ["discard-literal", "discard-nested", "discard-oversize", "Discarded script text.",
+                      "discard-local-import", "discard-split-import", "discard-escaped-import", "discard-escaped-middle",
+                      "example.invalid"] {
             XCTAssertFalse(markup.contains(token), token)
         }
+        XCTAssertTrue(markup.contains(#"font-family: "Fixture\20 Safe""#))
         XCTAssertTrue(markup.contains("font-src browlingo-reader:; script-src 'none'; connect-src 'none'"))
 
         let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first)

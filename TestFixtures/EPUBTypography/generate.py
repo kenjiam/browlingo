@@ -157,7 +157,16 @@ def generate():
         "EPUB/Fonts/Unlisted.woff": woff,
     }
     fixtures = Path(__file__).resolve().parent.parent
-    (fixtures / "TestReaderTypography.epub").write_bytes(archive(entries))
+    import_cases = r'''
+        <style>@import "../Styles/main.css"; .discard-local-import {font-size:99px}</style>
+        <style>@im<![CDATA[pOrT url(https://example.invalid/inline.css);]]> .discard-split-import {font-size:99px}</style>
+        <style>@\69 mport "https://example.invalid/escaped.css"; .discard-escaped-import {font-size:99px}</style>
+        <style>@imp\6f rt "https://example.invalid/escaped-middle.css"; .discard-escaped-middle {font-size:99px}</style>
+        <style media="not all">@font-face {font-family: "Fixture\20 Safe"; src: url(../Fonts/Clear.woff2)}</style>
+      '''
+    (fixtures / "TestReaderTypography.epub").write_bytes(archive({
+        **entries, "EPUB/Text/chapter.xhtml": chapter.replace("</head>", import_cases + "</head>"),
+    }))
 
     # The Library test activates the authored local face after the first overlay is visible.
     overlay_chapter = '''<html xmlns="http://www.w3.org/1999/xhtml">
