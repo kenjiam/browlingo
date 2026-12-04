@@ -214,9 +214,16 @@ final class BrowlingoUITests: XCTestCase {
         try assertEPUBLookupPaint(in: app, at: reflowed, visible: true)
         try assertEPUBLookupPaint(in: app, at: original, visible: false)
 
-        let start = web.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.8))
-        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -72)),
-                    withVelocity: .slow, thenHoldForDuration: 0.25)
+        // Start above the compact card and wait for the WebView to move.
+        let start = web.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.55))
+        for _ in 0..<2 where word.frame.minY >= reflowed.minY - 30 {
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -72)),
+                        withVelocity: .slow, thenHoldForDuration: 0.25)
+            let moved = XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in word.frame.minY < reflowed.minY - 30 }, object: nil
+            )
+            if XCTWaiter.wait(for: [moved], timeout: 2) == .completed { break }
+        }
         let scrolled = word.frame
         XCTAssertLessThan(scrolled.minY, reflowed.minY - 30)
         try assertEPUBLookupPaint(in: app, at: scrolled, visible: true)
