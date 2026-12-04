@@ -194,6 +194,39 @@ test("Dictionary ranges paint only the captured occurrence in the current text n
   assert.equal(browser.highlights.size, 0);
 });
 
+test("EPUB returns range geometry without installing a paint rule and rejects a late clear after a retap", () => {
+  const browser = reader();
+  const pageSheet = {};
+  browser.document.adoptedStyleSheets.push(pageSheet);
+  browser.setMode(true, 1, true, true, false, true);
+
+  function lookUpCedar(revision) {
+    browser.click(null, "cedar", 2);
+    const { unit } = browser.messages.at(-1).dictionaryContext;
+    const boxes = browser.showDictionarySelection(unit, revision, [[0, 5]], "cedar");
+    assert.equal(JSON.stringify(boxes), JSON.stringify([[0, 0, 0.02, 0.04]]));
+    assert.equal(browser.highlights.size, 1);
+    assert.equal(browser.document.adoptedStyleSheets.length, 2);
+    return unit;
+  }
+
+  const first = lookUpCedar(1);
+  browser.setMode(true, 2, true, true, false, true);
+  assert.equal(browser.highlights.size, 0);
+  assert.equal(browser.document.adoptedStyleSheets.length, 2);
+  assert.equal(browser.document.adoptedStyleSheets[0], pageSheet);
+
+  const second = lookUpCedar(2);
+  browser.showDictionarySelection(first, 1, [], "");
+  browser.showDictionarySelection(first, 2, [], "");
+  assert.equal(browser.highlights.size, 1);
+  assert.equal(browser.document.adoptedStyleSheets.length, 2);
+  browser.showDictionarySelection(second, 2, [], "");
+  assert.equal(browser.highlights.size, 0);
+  assert.equal(browser.document.adoptedStyleSheets.length, 2);
+  assert.equal(browser.document.adoptedStyleSheets[0], pageSheet);
+});
+
 test("Only enabled study taps carry nearby rendered text, including inline siblings", () => {
   const browser = reader();
   const target = new browser.Element();
