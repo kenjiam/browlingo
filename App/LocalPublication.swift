@@ -34,17 +34,22 @@ struct LocalPublication: Sendable {
     var containsOCRText = false
     var epubDigest: Data?
 
-    static func html(title: String, head: String = "", body: String) -> PublicationAsset {
+    static func html(title: String, head: String = "", body: String,
+                     epubAttributes: (html: String, body: String)? = nil) -> PublicationAsset {
+        // EPUB author rules can override the font fallback even with a plain html selector.
+        let rootStyle = epubAttributes == nil
+            ? ":root { color-scheme: light dark; font: 19px system-ui; }"
+            : ":root { color-scheme: light dark; } :where(:root) { font: 19px system-ui; }"
         let document = """
-            <!doctype html><html><head><meta charset="utf-8">
+            <!doctype html><html\(epubAttributes?.html ?? "")><head><meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src browlingo-reader:; style-src 'unsafe-inline' browlingo-reader:; font-src browlingo-reader:; script-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'">
             <title>\(ReaderHTML.escape(title))</title>
             <style>
-            :root { color-scheme: light dark; font: 19px system-ui; }
+            \(rootStyle)
             body { margin: 1rem auto; max-width: 45rem; padding: 0 .9rem; overflow-wrap: break-word; line-height: 1.5; }
             img { max-width: 100%; height: auto; }
-            </style>\(head)</head><body>\(body)</body></html>
+            </style>\(head)</head><body\(epubAttributes?.body ?? "")>\(body)</body></html>
             """
         return PublicationAsset(data: Data(document.utf8), mimeType: "text/html")
     }
@@ -240,11 +245,15 @@ final class PublicationXML: NSObject, XMLParserDelegate {
     private var depth = 0
     private var nodes = 0
     private var exceeded = false
+    private var forbidDeclarations = false
+    private var unexpectedDeclaration = false
     var open: (String, [String: String], Int) -> Void = { _, _, _ in }
+    var openQualified: ((String, String?, [String: String], Int) -> Void)?
     var close: (String, Int) -> Void = { _, _ in }
     var text: (String) -> Void = { _ in }
 
-    func read(_ data: Data, html: Bool = false) throws {
+    func read(_ data: Data, html: Bool = false, forbidDeclarations: Bool = false) throws {
+        self.forbidDeclarations = forbidDeclarations
         let source: String?
         if data.starts(with: [0xFE, 0xFF]) || data.starts(with: [0xFF, 0xFE]) {
             source = String(data: data, encoding: .utf16)
@@ -255,9 +264,11 @@ final class PublicationXML: NSObject, XMLParserDelegate {
             throw PublicationError.invalidEPUB
         }
         if xml.hasPrefix("\u{FEFF}") { xml.removeFirst() }
-        if xml.hasPrefix("<?xml"), let end = xml.range(of: "?>") { xml.removeSubrange(..<end.upperBound) }
+        if !forbidDeclarations, xml.hasPrefix("<?xml"), let end = xml.range(of: "?>") {
+            xml.removeSubrange(..<end.upperBound)
+        }
         if let start = xml.range(of: "<!DOCTYPE", options: .caseInsensitive) {
-            guard let end = xml[start.upperBound...].firstIndex(of: ">"),
+            guard !forbidDeclarations, let end = xml[start.upperBound...].firstIndex(of: ">"),
                   !xml[start.lowerBound..<end].contains("[") else { throw PublicationError.invalidEPUB }
             xml.removeSubrange(start.lowerBound...end)
         }
@@ -270,12 +281,14 @@ final class PublicationXML: NSObject, XMLParserDelegate {
             }
         }
 
-        let parser = XMLParser(data: Data(xml.utf8))
+        let parser = XMLParser(data: forbidDeclarations ? data : Data(xml.utf8))
         parser.delegate = self
         parser.shouldProcessNamespaces = true
         parser.shouldResolveExternalEntities = false
         parser.externalEntityResolvingPolicy = .never
-        guard parser.parse(), !exceeded else { throw exceeded ? PublicationError.tooLarge : PublicationError.invalidEPUB }
+        guard parser.parse(), !exceeded, !unexpectedDeclaration else {
+            throw exceeded ? PublicationError.tooLarge : PublicationError.invalidEPUB
+        }
     }
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
@@ -288,6 +301,7 @@ final class PublicationXML: NSObject, XMLParserDelegate {
             return
         }
         open(elementName.lowercased(), attributeDict, depth)
+        openQualified?(elementName, namespaceURI, attributeDict, depth)
     }
 
     func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
@@ -296,6 +310,11 @@ final class PublicationXML: NSObject, XMLParserDelegate {
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) { text(string) }
+    func parser(_ parser: XMLParser, foundProcessingInstructionWithTarget target: String, data: String?) {
+        guard forbidDeclarations else { return }
+        unexpectedDeclaration = true
+        parser.abortParsing()
+    }
     func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
         if let value = String(data: CDATABlock, encoding: .utf8) { text(value) }
     }

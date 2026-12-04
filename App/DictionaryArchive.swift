@@ -69,6 +69,7 @@ struct BoundedZIP {
 
     var names: [String] { Array(entries.keys) }
     func contains(_ name: String) -> Bool { entries[name] != nil }
+    func expandedSize(of name: String) -> Int? { entries[name]?.expanded }
 
     init(bytes input: Data, expandedLimit: Int, entryLimit: Int,
          limitForMember: (String) throws -> Int?) throws {

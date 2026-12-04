@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import WebKit
 import XCTest
 @testable import Browlingo
 
@@ -126,6 +127,97 @@ final class LibraryTests: XCTestCase {
             XCTAssertFalse(markup.contains("example.invalid"))
             XCTAssertFalse(markup.contains("<iframe"))
             XCTAssertEqual(book.assets["OEBPS/art/window.png"]?.mimeType, "image/png")
+        }
+    }
+
+    @MainActor
+    func testEPUBTypographyUsesClearFontsWhileSkippingDeclaredFont() async throws {
+        let fixture = try XCTUnwrap(Bundle(for: LibraryTests.self).url(forResource: "TestReaderTypography", withExtension: "epub"))
+        let book = try EPUBPublication.open(fixture)
+        let path = try XCTUnwrap(book.pages.first)
+        for (ext, mime) in [("woff", "font/woff"), ("woff2", "font/woff2"), ("ttf", "font/ttf"), ("otf", "font/otf")] {
+            XCTAssertEqual(book.assets["EPUB/Fonts/Clear.\(ext)"]?.mimeType, mime)
+        }
+        for name in ["Declared Unsupported.woff", "Mismatched.woff2", "Truncated.ttf", "WrongMedia.otf", "Unlisted.woff"] {
+            XCTAssertNil(book.assets["EPUB/Fonts/\(name)"], name)
+        }
+        let markup = try textAsset(book, path: path)
+        for token in ["discard-literal", "discard-nested", "discard-oversize", "Discarded script text."] {
+            XCTAssertFalse(markup.contains(token), token)
+        }
+        XCTAssertTrue(markup.contains("font-src browlingo-reader:; script-src 'none'; connect-src 'none'"))
+
+        let browser = BrowserController(publication: PublicationSchemeHandler(book))
+        let webView = browser.webView
+        webView.frame = CGRect(x: 0, y: 0, width: 400, height: 700)
+        try await browser.preparePublication()
+        browser.openPublicationPage(path)
+        for _ in 0..<100 {
+            if browser.page != nil { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(browser.page?.url, PublicationPath.url(path))
+        let result = try await webView.callAsyncJavaScript(
+            """
+            await document.fonts.ready;
+            const fonts = ["Fixture Wide", "Fixture WOFF", "Fixture TTF", "Fixture OTF"];
+            const loads = await Promise.all(fonts.map(async name =>
+                (await document.fonts.load('28px "' + name + '"', "HHHH")).filter(face => face.status === "loaded").length
+            ));
+            const blocked = await document.fonts.load('28px "Fixture Declared"', "HHHH").then(() => false, () => true);
+            const sample = document.querySelector("#sample");
+            const style = getComputedStyle(sample);
+            const width = id => {
+                const range = document.createRange();
+                range.selectNodeContents(document.getElementById(id));
+                return range.getBoundingClientRect().width;
+            };
+            return { family: style.fontFamily, size: style.fontSize, whiteSpace: style.whiteSpace, loads, blocked,
+                wide: width("wide"), fallback: width("fallback"), text: sample.textContent,
+                language: document.documentElement.lang, italic: getComputedStyle(sample.querySelector("em")).fontStyle,
+                bold: getComputedStyle(sample.querySelector("strong")).fontWeight };
+            """,
+            arguments: [:], in: nil, contentWorld: .world(name: "BrowLingoEPUBTypographyTest")
+        )
+        let metrics = try XCTUnwrap(result as? [String: Any])
+        XCTAssertTrue((metrics["family"] as? String)?.contains("Fixture Wide") == true)
+        XCTAssertEqual(metrics["size"] as? String, "28px")
+        XCTAssertEqual(metrics["whiteSpace"] as? String, "pre-wrap")
+        XCTAssertEqual(metrics["language"] as? String, "en")
+        XCTAssertEqual(metrics["loads"] as? [Int], [1, 1, 1, 1])
+        XCTAssertEqual(metrics["blocked"] as? Bool, true)
+        XCTAssertEqual(metrics["text"] as? String, "H  H\nH H")
+        XCTAssertEqual(metrics["italic"] as? String, "italic")
+        XCTAssertEqual(metrics["bold"] as? String, "700")
+        let wide = try XCTUnwrap(metrics["wide"] as? Double)
+        let fallback = try XCTUnwrap(metrics["fallback"] as? Double)
+        XCTAssertEqual(wide, 201.6, accuracy: 1)
+        XCTAssertGreaterThan(wide, fallback * 1.5)
+    }
+
+    func testEPUBProtectionManifestRejectsAmbiguousOrUnsupportedDeclarations() throws {
+        let fixture = try XCTUnwrap(Bundle(for: LibraryTests.self).url(forResource: "TestEPUBProtectionCases", withExtension: "zip"))
+        let cases = try BoundedZIP(bytes: Data(contentsOf: fixture), expandedLimit: 2_000_000, entryLimit: 64) { _ in 150_000 }
+        XCTAssertEqual(cases.names.count, 34)
+        for name in cases.names.sorted() {
+            let data = try cases.read(name)
+            if name == "valid-legacy-adobe.epub" {
+                let book = try EPUBPublication.open(data, fallbackTitle: name)
+                XCTAssertNotNil(book.assets["EPUB/Fonts/Clear.woff2"])
+                XCTAssertNil(book.assets["EPUB/Fonts/Declared Unsupported.woff"])
+            } else if name == "oversize-clear-font.epub" {
+                XCTAssertThrowsError(try EPUBPublication.open(data, fallbackTitle: name), name) {
+                    guard case DictionaryImportError.limitsExceeded = $0 else {
+                        return XCTFail("Expected a font size limit, got \($0)")
+                    }
+                }
+            } else {
+                XCTAssertThrowsError(try EPUBPublication.open(data, fallbackTitle: name), name) {
+                    guard case PublicationError.protectedEPUB = $0 else {
+                        return XCTFail("Expected unsupported protection for \(name), got \($0)")
+                    }
+                }
+            }
         }
     }
 
