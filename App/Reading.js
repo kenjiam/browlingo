@@ -373,11 +373,21 @@
     return { node, original, from: first.index, to: last.index + last.segment.length, hit: hit.index };
   }
 
-  function excludesStudyText(element, style) {
+  function excludesText(element, style) {
     return element.isContentEditable || element.matches(studyExcluded) || style.display === "none" ||
-      style.visibility === "hidden" || style.visibility === "collapse" || style.opacity === "0" ||
-      style.contentVisibility === "hidden" || (style.clipPath && style.clipPath !== "none") ||
-      (style.clip && style.clip !== "auto");
+      style.opacity === "0" || style.contentVisibility === "hidden";
+  }
+
+  function hidesText(style) {
+    return style.visibility === "hidden" || style.visibility === "collapse";
+  }
+
+  function clipsText(style) {
+    return (style.clipPath && style.clipPath !== "none") || (style.clip && style.clip !== "auto");
+  }
+
+  function excludesStudyText(element, style) {
+    return excludesText(element, style) || hidesText(style) || clipsText(style);
   }
 
   function transparentText(style) {
@@ -386,15 +396,16 @@
   }
 
   function captureWebDictionaryText(node, nodeOffset) {
-    if (!node.isConnected || node.getRootNode() !== document ||
-        nodeOffset >= node.data.length || node.data.length > 1_048_576) return undefined;
+    // Null rejects the hit. No stitched context lets a visible hit use its own text node.
+    if (!node.isConnected || node.getRootNode() !== document || !node.parentElement ||
+        nodeOffset >= node.data.length) return null;
     const styles = new Map();
     function styleOf(element) {
       if (!styles.has(element)) styles.set(element, getComputedStyle(element));
       return styles.get(element);
     }
     function excludes(element, style) {
-      return excludesStudyText(element, style) || style.userSelect === "none" || style.webkitUserSelect === "none";
+      return excludesText(element, style) || style.userSelect === "none" || style.webkitUserSelect === "none";
     }
     function joins(element, style) {
       if (!element.matches(lookupInline) || element.matches(lookupBoundary) ||
@@ -409,16 +420,22 @@
       });
     }
 
+    const hitStyle = styleOf(node.parentElement);
+    if (hidesText(hitStyle) || transparentText(hitStyle)) return null;
+
     // The nearest link, block or semantic element contains the text run. Check its ancestors
     // for visibility without walking their text or crossing in and out of links.
     let root;
+    let mayJoin = node.data.length <= 1_048_576;
     let depth = 0;
     for (let parent = node.parentElement; parent; parent = parent.parentElement) {
       const style = styleOf(parent);
-      if (++depth > 48 || excludes(parent, style)) return undefined;
-      if (!root && !joins(parent, style)) root = parent;
+      if (++depth > 48 || excludes(parent, style)) return null;
+      // Visible descendants can override an ancestor's visibility, but cannot join across it.
+      if (hidesText(style) || clipsText(style)) mayJoin = false;
+      if (mayJoin && !root && !joins(parent, style)) root = parent;
     }
-    if (!root || transparentText(styleOf(node.parentElement))) return undefined;
+    if (!mayJoin || !root) return undefined;
 
     const measuring = document.createRange();
     const hit = graphemeSegmentation.segment(node.data).containing(nodeOffset).index;
@@ -527,7 +544,7 @@
         if (neighbor.parentElement.localName === "ruby" &&
             (neighbor.localName === "rt" || neighbor.localName === "rp") &&
             (style.display === "none" || style.display === "ruby-text")) return true;
-        if (excludes(neighbor, style) || !joins(neighbor, style)) return false;
+        if (excludes(neighbor, style) || hidesText(style) || clipsText(style) || !joins(neighbor, style)) return false;
         for (let child = neighbor[first]; child; child = child[next]) {
           if (!visit(child)) return false;
         }
@@ -676,7 +693,11 @@
           if (glyph) {
             const web = !usesNativePublicationTap && !usesEPUBLookupOverlay && node.getRootNode?.() === document;
             const context = web ? captureWebDictionaryText(node, index) : undefined;
-            if (web && !context) return { candidates: [] };
+            if (context === null) return { candidates: [] };
+            // A caret can snap to a clipped child even when only its enclosing link was hit.
+            if (web && !context && !node.parentElement.contains(document.elementFromPoint(event.clientX, event.clientY))) {
+              return { candidates: [] };
+            }
             const start = Math.max(0, index - 160);
             const segment = context?.text ?? text.slice(start, index + 161);
             const offset = context?.hit ?? index - start;

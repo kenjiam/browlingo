@@ -350,6 +350,41 @@ async function verifyInlineLookup(page) {
   }
 
   await page.evaluate(() => {
+    document.body.innerHTML = '<p><a id="clipped" href="#clipped-target" style="clip-path:inset(0)">harbor</a></p>' +
+      '<p><a id="clipped-neighbor" href="#clipped-target">law' +
+      '<span style="clip-path:inset(0 100% 0 0)">makers</span></a></p>' +
+      '<p style="visibility:hidden"><span id="visible-override" style="visibility:visible">cedar</span></p>' +
+      '<p id="clipped-target">Destination</p>';
+    window.clippedActivations = 0;
+    document.querySelector("#clipped").addEventListener("click", () => clippedActivations++);
+  });
+  const clipped = await tap("#clipped");
+  assert.deepEqual(clipped.candidates, ["harbor"]);
+  assert.equal(clipped.dictionaryContext.text, "harbor");
+  assert.equal(await page.evaluate(({ unit }) => {
+    browlingoShowDictionarySelection(unit, 1, [[0, 6]], "harbor");
+    return [...CSS.highlights.get("browlingo-dictionary-selection")].map(range => range.toString()).join();
+  }, clipped.dictionaryContext), "harbor");
+
+  // A clipped-out sibling is still a boundary even when both halves belong to the same link.
+  const clippedNeighbor = await tap("#clipped-neighbor");
+  assert.deepEqual(clippedNeighbor.candidates, ["law"]);
+  assert.equal(clippedNeighbor.dictionaryContext.text, "law");
+  assert.equal(await page.evaluate(({ unit }) => {
+    browlingoShowDictionarySelection(unit, 1, [[0, 9]], "lawmakers");
+    return CSS.highlights.has("browlingo-dictionary-selection");
+  }, clippedNeighbor.dictionaryContext), false);
+
+  const visibleOverride = await tap("#visible-override");
+  assert.deepEqual(visibleOverride.candidates, ["cedar"]);
+  assert.equal(visibleOverride.dictionaryContext.text, "cedar");
+
+  await tapGlyph("#clipped", 1);
+  await tapGlyph("#clipped", 1);
+  await page.waitForURL("**#clipped-target", { timeout: 5000 });
+  assert.equal(await page.evaluate(() => clippedActivations), 1);
+
+  await page.evaluate(() => {
     document.body.innerHTML = '<p><a id="ruby" href="#target"><ruby>食<rt>た</rt></ruby>' +
       '<strong>べ</strong>なかった</a></p><p id="ruby-plain">食べなかった</p><p id="target">Destination</p>';
     window.linkActivations = 0;
