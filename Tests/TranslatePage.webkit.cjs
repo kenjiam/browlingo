@@ -234,6 +234,70 @@ async function verifyInlineLookup(page) {
   }
 
   await page.evaluate(() => {
+    document.body.innerHTML = '<style>p { font:18px monospace; text-align:start }' +
+      '#soft-wrap { width:3.2ch; word-break:break-all; line-height:2.3 }</style>' +
+      '<p id="wide-gap"><span>law</span><strong style="margin-left:2em">makers</strong></p>' +
+      '<p id="soft-wrap"><span>law</span><strong>makers</strong></p>' +
+      '<p id="rtl" dir="rtl"><span>של</span><strong>ום</strong></p>' +
+      '<p id="vertical" style="writing-mode:vertical-rl"><span>law</span><strong>makers</strong></p>' +
+      '<p id="vertical-gap" style="writing-mode:vertical-rl"><span>law</span>' +
+      '<strong style="margin-inline-start:2em">makers</strong></p>' +
+      '<p id="spacing-change"><span>law</span><strong>makers</strong></p>';
+  });
+  const edges = await page.evaluate(() => {
+    function edge(selector, end) {
+      const node = document.querySelector(selector).firstChild;
+      const offset = end ? node.length - 1 : 0;
+      const range = document.createRange();
+      range.setStart(node, offset);
+      range.setEnd(node, offset + 1);
+      return range.getBoundingClientRect().toJSON();
+    }
+    return Object.fromEntries(["wide-gap", "soft-wrap", "rtl", "vertical", "vertical-gap"].map(id =>
+      [id, [edge("#" + id + " span", true), edge("#" + id + " strong", false)]]));
+  });
+  assert.ok(edges["wide-gap"][1].left - edges["wide-gap"][0].right >= 35);
+  assert.ok(edges["soft-wrap"][1].top >= edges["soft-wrap"][0].bottom);
+  assert.ok(edges.rtl[1].right <= edges.rtl[0].left + 1);
+  assert.ok(edges["vertical-gap"][1].top - edges["vertical-gap"][0].bottom >= 35);
+
+  for (const id of ["wide-gap", "vertical-gap"]) {
+    for (const [part, text] of [["span", "law"], ["strong", "makers"]]) {
+      const result = await tap("#" + id + " " + part);
+      assert.deepEqual(result.candidates, [text], id);
+      assert.equal(result.dictionaryContext.text, text);
+      assert.deepEqual(await page.evaluate(({ unit, text }) => {
+        const name = "browlingo-dictionary-selection";
+        browlingoShowDictionarySelection(unit, 1, [[0, text.length]], text);
+        const marked = [...CSS.highlights.get(name)].map(range => range.toString());
+        browlingoShowDictionarySelection(unit, 1, [[0, 9]], "lawmakers");
+        return [marked, CSS.highlights.has(name)];
+      }, result.dictionaryContext), [[text], false]);
+    }
+  }
+  for (const [id, text] of [["soft-wrap", "lawmakers"], ["rtl", "שלום"], ["vertical", "lawmakers"]]) {
+    for (const part of ["span", "strong"]) {
+      const result = await tap("#" + id + " " + part, 0);
+      assert.deepEqual(result.candidates, [text], id);
+      assert.equal(result.dictionaryContext.text, text);
+      const ranges = await page.evaluate(({ unit, text }) => {
+        browlingoShowDictionarySelection(unit, 1, [[0, text.length]], text);
+        return [...CSS.highlights.get("browlingo-dictionary-selection")].map(range => range.toString());
+      }, result.dictionaryContext);
+      assert.equal(ranges.length, 2);
+      assert.equal(ranges.join(""), text);
+    }
+  }
+
+  const beforeSpacingChange = await tap("#spacing-change strong");
+  assert.equal(beforeSpacingChange.dictionaryContext.text, "lawmakers");
+  assert.equal(await page.evaluate(({ unit }) => {
+    document.querySelector("#spacing-change strong").style.marginLeft = "2em";
+    browlingoShowDictionarySelection(unit, 1, [[0, 9]], "lawmakers");
+    return CSS.highlights.has("browlingo-dictionary-selection");
+  }, beforeSpacingChange.dictionaryContext), false);
+
+  await page.evaluate(() => {
     document.body.innerHTML = '<p><a id="ruby" href="#target"><ruby>食<rt>た</rt></ruby>' +
       '<strong>べ</strong>なかった</a></p><p id="ruby-plain">食べなかった</p><p id="target">Destination</p>';
     window.linkActivations = 0;

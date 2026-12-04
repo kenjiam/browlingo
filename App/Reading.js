@@ -361,6 +361,9 @@
       if (!element.matches(lookupInline) || element.matches(lookupBoundary) ||
           (style.display !== "inline" && style.display !== "contents" &&
             !(element.localName === "ruby" && style.display === "ruby"))) return false;
+      if ((style.transform && style.transform !== "none") ||
+          (style.position === "relative" && [style.top, style.right, style.bottom, style.left]
+            .some(offset => Math.abs(Number.parseFloat(offset)) > 0))) return false;
       // Generated text can look like a separator without providing a DOM range.
       return ["::before", "::after"].every(pseudo => {
         const content = getComputedStyle(element, pseudo).content;
@@ -381,6 +384,45 @@
 
     const measuring = document.createRange();
     const hit = graphemeSegmentation.segment(node.data).containing(nodeOffset).index;
+
+    function edge({ node, from, to }, end) {
+      const cluster = graphemeSegmentation.segment(node.data).containing(end ? to - 1 : from);
+      measuring.setStart(node, Math.max(from, cluster.index));
+      measuring.setEnd(node, Math.min(to, cluster.index + cluster.segment.length));
+      return Array.from(measuring.getClientRects()).find(rect => rect.width > 0 && rect.height > 0);
+    }
+
+    function joinsAcross(first, second) {
+      // The word segmenter already sees real whitespace. Measure only seams that could fuse.
+      if (!first.node.data[first.to - 1].trim() || !second.node.data[second.from].trim()) return true;
+      const firstStyle = styleOf(first.node.parentElement);
+      const secondStyle = styleOf(second.node.parentElement);
+      const mode = firstStyle.writingMode;
+      if (mode !== secondStyle.writingMode) return false;
+      const a = edge(first, true);
+      const b = edge(second, false);
+      if (!a || !b) return false;
+      const vertical = /^(vertical|sideways)-/.test(mode);
+      const blockStart = vertical ? "left" : "top";
+      const blockEnd = vertical ? "right" : "bottom";
+      const firstSize = a[blockEnd] - a[blockStart];
+      const secondSize = b[blockEnd] - b[blockStart];
+      const smaller = Math.min(firstSize, secondSize);
+      const overlap = Math.min(a[blockEnd], b[blockEnd]) - Math.max(a[blockStart], b[blockStart]);
+      if (overlap < smaller / 2) {
+        // Allow the next line in the writing mode's block direction. Its inline position resets.
+        const lineSize = Math.max(firstSize, secondSize, ...[firstStyle, secondStyle, styleOf(root)]
+          .map(style => Number.parseFloat(style.lineHeight) || 0));
+        const advance = (b[blockStart] + b[blockEnd] - a[blockStart] - a[blockEnd]) / 2;
+        const forward = mode?.endsWith("-rl") ? -advance : advance;
+        return forward > 0 && forward <= 2 * lineSize;
+      }
+      const inlineStart = vertical ? "top" : "left";
+      const inlineEnd = vertical ? "bottom" : "right";
+      const gap = Math.max(a[inlineStart], b[inlineStart]) - Math.min(a[inlineEnd], b[inlineEnd]);
+      return gap <= Math.max(1, smaller / 4);
+    }
+
     function side(backward) {
       const pieces = [];
       let remaining = backward ? 160 : 161;
@@ -450,13 +492,18 @@
     const before = side(true);
     const after = side(false);
     if (!after.length) return undefined;
-    const offset = before.reduce((length, { from, to }) => length + to - from, 0);
-    if (before.at(-1)?.node === node && after[0].node === node) {
-      after[0].from = before.pop().from;
-    }
+    if (before.at(-1)?.node === node) after[0].from = before.pop().from;
     const pieces = [...before, ...after];
-    const text = pieces.map(({ node, from, to }) => node.data.slice(from, to)).join("");
-    return { root, pieces, text, hit: graphemeSegmentation.segment(text).containing(offset).index,
+    const hitPiece = before.length;
+    let left = hitPiece;
+    let right = hitPiece;
+    while (left > 0 && joinsAcross(pieces[left - 1], pieces[left])) left--;
+    while (right + 1 < pieces.length && joinsAcross(pieces[right], pieces[right + 1])) right++;
+    const captured = pieces.slice(left, right + 1);
+    const preceding = pieces.slice(left, hitPiece).reduce((length, { from, to }) => length + to - from, 0);
+    const offset = preceding + hit - pieces[hitPiece].from;
+    const text = captured.map(({ node, from, to }) => node.data.slice(from, to)).join("");
+    return { root, pieces: captured, text, hit: graphemeSegmentation.segment(text).containing(offset).index,
       nodeOffset, nodeHit: hit };
   }
 
