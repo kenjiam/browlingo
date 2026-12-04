@@ -203,6 +203,18 @@ final class BrowlingoUITests: XCTestCase {
         try assertEPUBLookupPaint(in: app, at: original, visible: true)
 
         let controls = app.buttons["reader.overlay-fixture-controls"]
+        let metrics = app.staticTexts["reader.overlay-fixture-metrics"]
+        func inspectViewport(_ stage: String) {
+            let prior = metrics.exists ? metrics.label : ""
+            controls.tap()
+            app.buttons["Capture fixture viewport"].tap()
+            let sampled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                metrics.exists && metrics.label.hasPrefix("zoom=") && metrics.label != prior
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [sampled], timeout: 5), .completed)
+            print("EPUB viewport \(stage): glyph=\(word.frame) \(metrics.label)")
+            XCTAssertTrue(metrics.label.contains("ranges"))
+        }
         controls.tap()
         app.buttons["Load fixture font"].tap()
         let reflow = XCTNSPredicateExpectation(
@@ -227,6 +239,7 @@ final class BrowlingoUITests: XCTestCase {
         let scrolled = word.frame
         XCTAssertLessThan(scrolled.minY, reflowed.minY - 30)
         try assertEPUBLookupPaint(in: app, at: scrolled, visible: true)
+        inspectViewport("scrolled before zoom")
 
         controls.tap()
         app.buttons["Zoom fixture page"].tap()
@@ -236,10 +249,24 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [zoom], timeout: 5), .completed)
         let zoomed = word.frame
         try assertEPUBLookupPaint(in: app, at: zoomed, visible: true)
+        inspectViewport("programmatic setZoomScale")
+        attach("epub-lookup-programmatic-zoom")
+
+        web.pinch(withScale: 1.2, velocity: 0.7)
+        let pinch = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in word.frame.height > zoomed.height * 1.08 }, object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [pinch], timeout: 5), .completed)
+        let pinched = word.frame
+        try assertEPUBLookupPaint(in: app, at: pinched, visible: true)
+        inspectViewport("XCTest pinch gesture")
+        attach("epub-lookup-pinch-zoom")
 
         popup.buttons["Close definition"].tap()
         XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
         try assertEPUBLookupPaint(in: app, at: zoomed, visible: false)
+        try assertEPUBLookupPaint(in: app, at: pinched, visible: false)
+        attach("epub-lookup-zoom-cleared")
     }
 
     @MainActor
