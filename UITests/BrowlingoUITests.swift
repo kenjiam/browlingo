@@ -61,6 +61,9 @@ final class BrowlingoUITests: XCTestCase {
         let tools = app.buttons["browser.page-tools"]
         let web = app.webViews.firstMatch
         let metrics = app.staticTexts["browser.edge-metrics"]
+        let first = web.buttons["First content button"]
+        let heading = web.staticTexts["Browser edge fixture"]
+        let footer = web.textFields["Fixed footer field"]
 
         func command(_ label: String, surface: Bool = false) {
             tools.tap()
@@ -71,8 +74,15 @@ final class BrowlingoUITests: XCTestCase {
             app.buttons[label].tap()
         }
 
+        func pageState(_ value: String) throws -> [String: Any] {
+            let range = try XCTUnwrap(value.range(of: " JS="))
+            let data = Data(value[range.upperBound...].utf8)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+
         @discardableResult
-        func sample(_ name: String) throws -> String {
+        func sample(_ name: String, top: String? = nil, bottom: String? = nil)
+            throws -> (value: String, page: [String: Any], pixels: [[Int]], ink: (bright: Int, dark: Int)) {
             let previous = metrics.exists ? metrics.label : ""
             command("Measure edge fixture")
             let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -80,111 +90,232 @@ final class BrowlingoUITests: XCTestCase {
             }, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
             let value = metrics.label
-            XCTAssertTrue(value.contains("\"viewport\":"), name)
+            if let top { XCTAssertTrue(value.contains("edgeTop=\(top) "), "\(name) \(value)") }
+            if let bottom { XCTAssertTrue(value.contains("edgeBottom=\(bottom) "), "\(name) \(value)") }
             let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
-            print("BROWSER EDGE \(name) \(value) tabBar=\(app.tabBars.firstMatch.frame) "
-                  + "pixels=\(try edgePixelSamples(image))")
-            attach(["edge", "probe", name].joined(separator: "-"))
-            return value
+            let pixels = try edgePixelSamples(image)
+            let ink = try edgeStatusInk(image)
+            print("BROWSER EDGE \(name) \(value) tabBar=\(app.tabBars.firstMatch.frame) pixels=\(pixels) statusInk=\(ink)")
+            attach("edge-acceptance-\(name)")
+            return (value, try pageState(value), pixels, ink)
         }
 
-        try sample("baseline-plain")
-        command("Fixture both", surface: true)
-        try sample("baseline-pinned")
-
-        command("Obscured viewport")
-        command("Fixture plain", surface: true)
-        try sample("obscured-plain")
-        web.swipeUp(velocity: .slow)
-        try sample("obscured-plain-scroll")
-        command("Fixture top", surface: true)
-        try sample("obscured-top")
-        command("Fixture bottom", surface: true)
-        try sample("obscured-bottom")
-
-        command("Paired viewport")
-        command("Fixture plain", surface: true)
-        let first = web.buttons["First content button"]
-        print("BROWSER EDGE first content frame=\(first.frame) hittable=\(first.isHittable)")
-        if first.isHittable { first.tap() }
-        try sample("paired-plain")
-        command("Fixture top", surface: true)
-        try sample("paired-top")
-        command("Fixture bottom", surface: true)
-        try sample("paired-bottom")
-        command("Fixture both", surface: true)
-        for title in ["Top fixed control", "Bottom fixed control"] {
-            let control = web.buttons[title]
-            guard control.waitForExistence(timeout: 4) else {
-                print("BROWSER EDGE paired fixed control \(title) absent from accessibility")
-                continue
-            }
-            print("BROWSER EDGE paired fixed control \(title) frame=\(control.frame) hittable=\(control.isHittable)")
-            if control.isHittable, control.frame.minY > tools.frame.maxY,
-               control.frame.maxY < app.tabBars.firstMatch.frame.minY { control.tap() }
+        func checkFirst(_ state: [String: Any]) throws {
+            let scroll = try XCTUnwrap(state["scroll"] as? [Double])
+            let headingBounds = try XCTUnwrap(state["heading"] as? [Any])
+            let fixedBounds = try XCTUnwrap(state["top"] as? [Any])
+            XCTAssertEqual(scroll[1], 0, accuracy: 1)
+            XCTAssertGreaterThan(try XCTUnwrap(headingBounds[1] as? Double),
+                                 try XCTUnwrap(fixedBounds[3] as? Double))
+            XCTAssertTrue(heading.isHittable)
+            XCTAssertTrue(first.isHittable)
         }
-        try sample("paired-both")
-        command("Request light status")
-        try sample("paired-request-light-status")
-        command("Request dark status")
-        try sample("paired-request-dark-status")
-        command("Default status")
-        command("Fixture changed", surface: true)
-        try sample("paired-changed")
-        command("Fixture mixed", surface: true)
-        try sample("paired-mixed")
 
-        command("Fixture sticky", surface: true)
-        try sample("paired-sticky-before")
-        let drag = web.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.82))
-        drag.press(forDuration: 0.08, thenDragTo: drag.withOffset(CGVector(dx: 0, dy: -440)),
-                   withVelocity: .slow, thenHoldForDuration: 0.15)
-        try sample("paired-sticky-scrolled")
-        web.swipeUp(velocity: .fast)
-        web.swipeUp(velocity: .fast)
-        let last = web.buttons["Last content button"]
-        print("BROWSER EDGE last content exists=\(last.exists) hittable=\(last.isHittable)")
-        if last.isHittable { last.tap() }
-        try sample("paired-sticky-release")
-
-        command("Fixture bottom", surface: true)
-        try sample("paired-footer-before-keyboard")
-        let footer = web.textFields["Fixed footer field"]
-        if footer.isHittable {
-            let originalFrame = footer.frame
+        func keyboard(_ prefix: String) throws {
+            let before = try sample("\(prefix)-footer-before-keyboard")
+            XCTAssertTrue(footer.isHittable)
+            let beforeFrame = footer.frame
             footer.tap()
             let keyboard = app.keyboards.firstMatch
             XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-            func sampleKeyboard(_ event: String) {
-                let expected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                    metrics.exists && metrics.label.contains("trigger=keyboard-" + event)
+
+            func keyboardState(_ event: String) throws -> [String: Any] {
+                let received = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    metrics.exists && metrics.label.contains("trigger=keyboard-\(event)")
                 }, object: nil)
-                XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 5), .completed)
-                print("BROWSER EDGE paired-footer-keyboard-\(event) \(metrics.label)")
-                attach(["edge", "probe", "paired-footer-keyboard", event].joined(separator: "-"))
+                XCTAssertEqual(XCTWaiter.wait(for: [received], timeout: 5), .completed)
+                print("BROWSER EDGE \(prefix)-keyboard-\(event) \(metrics.label)")
+                attach("edge-acceptance-\(prefix)-keyboard-\(event)")
+                return try pageState(metrics.label)
             }
-            sampleKeyboard("open")
+
+            let open = try keyboardState("open")
+            XCTAssertEqual(open["focus"] as? String, "footer-field")
             let done = keyboard.buttons["Done"]
             if done.exists { done.tap() } else { app.typeText("\n") }
             XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
-            sampleKeyboard("closed")
-            XCTAssertTrue(footer.isHittable, "The fixed footer field stayed trapped after the keyboard closed.")
-            XCTAssertEqual(footer.frame.minY, originalFrame.minY, accuracy: 4)
-        } else {
-            print("BROWSER EDGE paired fixed footer field was inaccessible before keyboard presentation")
+            let closed = try keyboardState("closed")
+            let originalViewport = try XCTUnwrap(before.page["viewport"] as? [Double])
+            let openViewport = try XCTUnwrap(open["viewport"] as? [Double])
+            let closedViewport = try XCTUnwrap(closed["viewport"] as? [Double])
+            XCTAssertLessThan(openViewport[3], originalViewport[3])
+            XCTAssertEqual(closedViewport[3], originalViewport[3], accuracy: 4)
+            XCTAssertTrue(footer.isHittable)
+            XCTAssertEqual(footer.frame.minY, beforeFrame.minY, accuracy: 4)
         }
 
+        command("Baseline viewport")
+        command("Fixture top", surface: true)
+        try checkFirst(sample("baseline-top").page)
+        command("Fixture bottom", surface: true)
+        try keyboard("baseline")
+
+        command("Paired viewport")
+        command("Fixture changed", surface: true)
+        let solid = try sample("native-solid")
+        command("Fixture mixed", surface: true)
+        try sample("native-gradient")
+        command("Probe under-page color")
+        try sample("native-gradient-under-page-color")
+        command("Restore under-page color")
+        command("Show native top effect")
+        try sample("native-gradient-show-effect")
+
+        command("Guarded viewport")
         command("Fixture plain", surface: true)
-        let field = web.textFields["Fixture text field"]
-        if field.isHittable {
-            field.tap()
-            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-            attach(["edge", "probe", "web-keyboard"].joined(separator: "-"))
+        XCTAssertTrue(first.isHittable)
+        first.tap()
+        let plain = try sample("plain", top: "automatic", bottom: "automatic")
+        XCTAssertEqual((plain.page["first"] as? [Any])?.last as? Bool, true)
+
+        command("Fixture top", surface: true)
+        let top = try sample("top", top: "pinned", bottom: "automatic")
+        try checkFirst(top.page)
+        XCTAssertGreaterThan(top.ink.bright, top.ink.dark + 12, "The dark blue pin requires light status ink.")
+        let topControl = web.buttons["Top fixed control"]
+        XCTAssertTrue(topControl.isHittable)
+        topControl.tap()
+        XCTAssertEqual((try sample("top-pressed").page["top"] as? [Any])?.last as? Bool, true)
+
+        command("Fixture light-top", surface: true)
+        let light = try sample("light-pin", top: "pinned", bottom: "automatic")
+        XCTAssertGreaterThan(light.ink.dark, light.ink.bright + 12, "The pale pin requires dark status ink.")
+        command("Fixture changed", surface: true)
+        try sample("solid-before-gradient", top: "pinned", bottom: "automatic")
+        command("Fixture mixed", surface: true)
+        let mixed = try sample("gradient", bottom: "automatic")
+        XCTAssertFalse(mixed.value.contains("edgeTop=pinned "))
+        XCTAssertNotEqual(mixed.pixels[0], solid.pixels[0], "Chrome still paints the previous solid header color.")
+        command("Fixture plain", surface: true)
+        try sample("removed", top: "automatic", bottom: "automatic")
+
+        command("Fixture both", surface: true)
+        let bottomControl = web.buttons["Bottom fixed control"]
+        XCTAssertTrue(bottomControl.isHittable)
+        bottomControl.tap()
+        let both = try sample("both", top: "pinned", bottom: "pinned")
+        XCTAssertEqual((both.page["bottom"] as? [Any])?.last as? Bool, true)
+        command("Fixture mixed-bottom", surface: true)
+        let mixedBottom = try sample("gradient-bottom", top: "pinned")
+        XCTAssertFalse(mixedBottom.value.contains("edgeBottom=pinned "))
+        XCTAssertNotEqual(mixedBottom.pixels[7], both.pixels[7])
+
+        command("Fixture sticky", surface: true)
+        try sample("sticky-before", top: "automatic", bottom: "automatic")
+        let drag = web.coordinate(withNormalizedOffset: CGVector(dx: 0.89, dy: 0.83))
+        drag.press(forDuration: 0.08, thenDragTo: drag.withOffset(CGVector(dx: 0, dy: -550)),
+                   withVelocity: .slow, thenHoldForDuration: 0.2)
+        let sticky = try sample("sticky-engaged", top: "pinned", bottom: "automatic")
+        let stickyRect = try XCTUnwrap(sticky.page["sticky"] as? [Any])
+        XCTAssertEqual(try XCTUnwrap(stickyRect[1] as? Double), 0, accuracy: 1)
+
+        let last = web.buttons["Last content button"]
+        for _ in 0..<5 {
+            if last.isHittable { break }
+            web.swipeUp(velocity: .fast)
         }
-        let address = app.textFields["browser.address"]
-        address.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        attach("edge-probe-keyboard")
+        web.swipeUp(velocity: .slow)
+        XCTAssertTrue(last.isHittable)
+        last.tap()
+        let released = try sample("sticky-released-last", top: "automatic", bottom: "automatic")
+        XCTAssertEqual((released.page["last"] as? [Any])?.last as? Bool, true)
+        let releasedRect = try XCTUnwrap(released.page["sticky"] as? [Any])
+        XCTAssertLessThan(try XCTUnwrap(releasedRect[3] as? Double), 0)
+        let endingView = try XCTUnwrap(released.page["viewport"] as? [Double])
+        XCTAssertEqual(endingView[5] + endingView[3], try XCTUnwrap(released.page["documentHeight"] as? Double),
+                       accuracy: 3)
+
+        command("Fixture bottom", surface: true)
+        try keyboard("guarded")
+        command("Fixture plain", surface: true)
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.frame.width > app.frame.height && web.frame.width > web.frame.height
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 10), .completed)
+        try sample("landscape", top: "automatic", bottom: "automatic")
+        XCUIDevice.shared.orientation = .portrait
+        let portrait = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.height > app.frame.width }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [portrait], timeout: 10), .completed)
+
+        web.links["Fixture destination"].tap()
+        XCTAssertTrue(web.staticTexts["Linked destination"].waitForExistence(timeout: 8))
+        app.buttons["Back"].tap()
+        XCTAssertTrue(heading.waitForExistence(timeout: 8))
+        try sample("after-back", top: "automatic", bottom: "automatic")
+
+        command("Fixture top", surface: true)
+        tools.tap()
+        app.buttons["browser.tabs-command"].tap()
+        XCTAssertTrue(app.buttons["browser.new-tab"].waitForExistence(timeout: 8))
+        app.buttons["browser.new-tab"].tap()
+        XCTAssertTrue(app.staticTexts["Open a website"].waitForExistence(timeout: 8))
+        enterFixtureAddress("TestDestination.html", in: app)
+        XCTAssertTrue(web.staticTexts["Linked destination"].waitForExistence(timeout: 8))
+        tools.tap()
+        app.buttons["browser.tabs-command"].tap()
+        let original = app.buttons["Browser edge fixture"].firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 8))
+        original.tap()
+        XCTAssertTrue(heading.waitForExistence(timeout: 8))
+        try sample("after-tab-switch", top: "pinned", bottom: "automatic")
+
+        openSettings(.installedDictionaries, in: app)
+        app.buttons["Import test dictionary"].tap()
+        XCTAssertTrue(app.staticTexts["Browlingo Test Dictionary"].waitForExistence(timeout: 12))
+        attach("edge-acceptance-settings")
+        app.tabBars.buttons["Browser"].tap()
+        XCTAssertTrue(heading.waitForExistence(timeout: 8))
+        command("Fixture plain", surface: true)
+        switchBrowserMode(in: app)
+        let word = web.staticTexts["cedar"]
+        XCTAssertTrue(word.waitForExistence(timeout: 5))
+        let plainWordWidth = word.frame.width
+        let popup = lookupCard(in: app)
+
+        func checkLookup() {
+            XCTAssertTrue(word.isHittable)
+            word.tap()
+            XCTAssertTrue(popup.waitForExistence(timeout: 8))
+            XCTAssertTrue(text(in: popup, containing: "A conifer with aromatic timber.").waitForExistence(timeout: 8))
+            XCTAssertTrue(popup.staticTexts["cedar"].exists)
+            XCTAssertFalse(popup.frame.intersects(word.frame), "The dictionary card covered the source word.")
+            let sourceGap = min(abs(popup.frame.maxY - word.frame.minY), abs(popup.frame.minY - word.frame.maxY))
+            XCTAssertLessThan(sourceGap, 35, "The dictionary card was displaced from the tapped word.")
+            attach("edge-acceptance-lookup")
+            popup.buttons["lookup.close"].tap()
+            XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+        }
+
+        checkLookup()
+        web.pinch(withScale: 1.7, velocity: 1)
+        let zoomed = try sample("zoomed")
+        let view = try XCTUnwrap(zoomed.page["viewport"] as? [Double])
+        XCTAssertGreaterThan(view[6], 1.15)
+        XCTAssertGreaterThan(word.frame.width, plainWordWidth * 1.1)
+        checkLookup()
+    }
+
+    @MainActor
+    private func edgeStatusInk(_ image: CGImage) throws -> (bright: Int, dark: Int) {
+        let rect = CGRect(x: Double(image.width) * 0.14, y: Double(image.height) * 0.027,
+                          width: Double(image.width) * 0.13, height: Double(image.height) * 0.019).integral
+        let crop = try XCTUnwrap(image.cropping(to: rect))
+        let buffer = try XCTUnwrap(CGContext(data: nil, width: crop.width, height: crop.height, bitsPerComponent: 8,
+                                             bytesPerRow: 4 * crop.width, space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        buffer.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+        let bytes = try XCTUnwrap(buffer.data).assumingMemoryBound(to: UInt8.self)
+        var bright = 0
+        var dark = 0
+        for pixel in 0..<(crop.width * crop.height) {
+            let channels = (0..<3).map { bytes[4 * pixel + $0] }
+            if channels.allSatisfy({ $0 > 218 }) { bright += 1 }
+            if channels.allSatisfy({ $0 < 25 }) { dark += 1 }
+        }
+        return (bright, dark)
     }
 
     @MainActor

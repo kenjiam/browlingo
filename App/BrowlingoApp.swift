@@ -841,8 +841,8 @@ private struct BrowserView: View {
     @State private var address = ""
     @State private var browserBarHeight: CGFloat = 0
     @State private var experimentBarFrame = CGRect.zero
-    @State private var experimentMode = BrowserEdgeExperiment.Mode.baseline
-    @State private var experimentStatusStyle = UIStatusBarStyle.default
+    @State private var experimentMode = BrowserEdgeExperiment.Mode.guarded
+    @State private var experimentAppearance = BrowserEdgeExperiment.Appearance.automatic
     @State private var experimentMetrics = ""
     @State private var sheet: PageSheet?
     @State private var showingLookupDetails = false
@@ -913,7 +913,7 @@ private struct BrowserView: View {
                                 mode: browserTopOverlap > 0 ? experimentMode : .baseline,
                                 toolbarBottom: experimentBarFrame.maxY,
                                 nominalBottom: nominal.frame(in: .global).maxY,
-                                statusStyle: isActive && sheet == nil ? experimentStatusStyle : .default)
+                                updateAppearance: { experimentAppearance = $0 })
                             pageViewport(marks, experiment: experiment)
                                 .ignoresSafeArea(.container, edges: experiment.mode == .baseline ? [] : .vertical)
                         }
@@ -1299,11 +1299,12 @@ private struct BrowserView: View {
             Button("Baseline viewport") { experimentMode = .baseline }
             Button("Obscured viewport") { experimentMode = .obscured }
             Button("Paired viewport") { experimentMode = .paired }
-            Button("Request light status") { experimentStatusStyle = .lightContent }
-            Button("Request dark status") { experimentStatusStyle = .darkContent }
-            Button("Default status") { experimentStatusStyle = .default }
+            Button("Guarded viewport") { experimentMode = .guarded }
+            Button("Probe under-page color") { browser.webView.underPageBackgroundColor = .systemPink }
+            Button("Restore under-page color") { browser.webView.underPageBackgroundColor = nil }
+            Button("Show native top effect") { browser.webView.scrollView.topEdgeEffect.isHidden = false }
             Menu("Fixture surface") {
-                ForEach(["plain", "top", "bottom", "both", "changed", "mixed", "sticky"], id: \.self) { name in
+                ForEach(["plain", "top", "bottom", "both", "changed", "light-top", "mixed", "mixed-bottom", "sticky"], id: \.self) { name in
                     Button("Fixture \(name)") {
                         Task {
                             _ = try? await browser.webView.callAsyncJavaScript(
@@ -1333,7 +1334,8 @@ private struct BrowserView: View {
               scroll:[scrollX,scrollY], viewport:[innerWidth,innerHeight,v.width,v.height,v.offsetTop,v.pageTop,v.scale],
               documentHeight:document.scrollingElement.scrollHeight, focus:document.activeElement.id,
               top:measure("top"),bottom:measure("bottom"),sticky:measure("sticky"),
-              zone:measure("sticky-zone"),first:measure("first"),last:measure("last")});
+              zone:measure("sticky-zone"),heading:measure("fixture-heading"),first:measure("first"),
+              last:measure("last"),word:measure("lookup-word")});
             """
         let result = try? await web.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .world(name: "EdgeFixture"))
         let scroll = web.scrollView
@@ -1346,7 +1348,8 @@ private struct BrowserView: View {
             + "obscured=\(web.obscuredContentInsets) safe=\(web.safeAreaInsets) adjusted=\(scroll.adjustedContentInset) "
             + "content=\(scroll.contentInset) offset=\(scroll.contentOffset) contentSize=\(scroll.contentSize) "
             + "topHidden=\(scroll.topEdgeEffect.isHidden) bottomHidden=\(scroll.bottomEdgeEffect.isHidden) "
-            + "underPage=[\(red),\(green),\(blue),\(alpha)] statusRequested=\(experimentStatusStyle.rawValue) "
+            + "underPage=[\(red),\(green),\(blue),\(alpha)] edgeTop=\(experimentAppearance.top) "
+            + "edgeBottom=\(experimentAppearance.bottom) lightInk=\(String(describing: experimentAppearance.lightInk)) "
             + "statusActual=\(window?.windowScene?.statusBarManager?.statusBarStyle.rawValue ?? -1) "
             + "JS=\(result as? String ?? "unavailable")"
     }
@@ -1970,7 +1973,19 @@ private struct BrowserTopEdgeHost: UIViewRepresentable {
 
 @MainActor
 private struct BrowserEdgeExperiment {
-    enum Mode: Equatable { case baseline, obscured, paired }
+    enum Mode: Equatable { case baseline, obscured, paired, guarded }
+
+    enum EdgeMode: Equatable {
+        case automatic, pinned, systemFallback
+    }
+
+    struct Appearance: Equatable {
+        var top: EdgeMode = .automatic
+        var bottom: EdgeMode = .automatic
+        var lightInk: Bool?
+
+        static let automatic = Self()
+    }
 
     static var enabled: Bool {
         #if DEBUG
@@ -1984,7 +1999,84 @@ private struct BrowserEdgeExperiment {
     let mode: Mode
     let toolbarBottom: CGFloat
     let nominalBottom: CGFloat
-    let statusStyle: UIStatusBarStyle
+    let updateAppearance: (Appearance) -> Void
+}
+
+@MainActor
+private final class BrowserEdgeEvidence: NSObject, WKScriptMessageHandler {
+    enum Surface {
+        case plain, uncertain, solid(Double)
+
+        init(_ value: Any) {
+            if let channels = value as? [Double], channels.count == 3,
+               channels.allSatisfy({ (0...255).contains($0) }) {
+                let linear = channels.map {
+                    let sRGB = $0 / 255
+                    return sRGB <= 0.04045 ? sRGB / 12.92 : pow((sRGB + 0.055) / 1.055, 2.4)
+                }
+                self = .solid(0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2])
+            } else {
+                self = value as? String == "plain" ? .plain : .uncertain
+            }
+        }
+    }
+
+    private static let world = WKContentWorld.world(name: "BrowlingoBrowserEdges")
+    private static let handler = "browserEdgeEvidence"
+    private static let source = Bundle.main.url(forResource: "BrowserEdgeEvidence", withExtension: "js")
+        .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    private weak var webView: WKWebView?
+    private var token: String?
+    private var loading: NSKeyValueObservation?
+    private let receive: (Surface, Surface) -> Void
+
+    init(webView: WKWebView, receive: @escaping (Surface, Surface) -> Void) {
+        self.webView = webView
+        self.receive = receive
+        super.init()
+        webView.configuration.userContentController.add(self, contentWorld: Self.world, name: Self.handler)
+        loading = webView.observe(\.isLoading) { [weak self] _, _ in
+            Task { @MainActor in self?.navigationChanged() }
+        }
+        navigationChanged()
+    }
+
+    func stop() {
+        loading = nil
+        let previous = token
+        token = nil
+        guard let webView else { return }
+        self.webView = nil
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.handler,
+                                                                                 contentWorld: Self.world)
+        if let previous {
+            webView.callAsyncJavaScript(
+                "if (globalThis.browlingoBrowserEdges?.token === token) globalThis.browlingoBrowserEdges.stop()",
+                arguments: ["token": previous], in: nil, contentWorld: Self.world, completionHandler: nil)
+        }
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let token, message.frameInfo.isMainFrame, message.webView === webView,
+              let body = message.body as? [String: Any], body["token"] as? String == token,
+              let serialized = body["evidence"] as? String,
+              let pair = try? JSONSerialization.jsonObject(with: Data(serialized.utf8)) as? [Any],
+              pair.count == 2 else { return }
+        receive(Surface(pair[0]), Surface(pair[1]))
+    }
+
+    private func navigationChanged() {
+        guard let webView else { return }
+        if webView.isLoading {
+            token = nil
+            receive(.uncertain, .uncertain)
+        } else if token == nil, let source = Self.source {
+            let next = UUID().uuidString
+            token = next
+            webView.callAsyncJavaScript(source, arguments: ["token": next], in: nil,
+                                        contentWorld: Self.world, completionHandler: nil)
+        }
+    }
 }
 
 @MainActor
@@ -2016,6 +2108,10 @@ private struct BrowserWebViewport: UIViewControllerRepresentable {
         private var legacyOverlap: CGFloat = 0
         private var statusStyle: UIStatusBarStyle = .default
         private var edgeTrialActive = false
+        private var evidence: BrowserEdgeEvidence?
+        private var surfaces: (top: BrowserEdgeEvidence.Surface, bottom: BrowserEdgeEvidence.Surface) = (.uncertain, .uncertain)
+        private var appearance = BrowserEdgeExperiment.Appearance.automatic
+        private var settle: Task<Void, Never>?
         private let initialAdjustment: UIScrollView.ContentInsetAdjustmentBehavior
         private let initialContentInset: UIEdgeInsets
         private let initialBottomEffect: (style: UIScrollEdgeEffect.Style, hidden: Bool)
@@ -2036,6 +2132,12 @@ private struct BrowserWebViewport: UIViewControllerRepresentable {
             view = viewport
             webView.translatesAutoresizingMaskIntoConstraints = false
             viewport.addSubview(webView)
+            for fallback in [viewport.topFallback, viewport.bottomFallback] {
+                fallback.isUserInteractionEnabled = false
+                fallback.isHidden = true
+                fallback.backgroundColor = .systemBackground
+                viewport.addSubview(fallback)
+            }
             NSLayoutConstraint.activate([
                 webView.topAnchor.constraint(equalTo: viewport.topAnchor),
                 webView.leadingAnchor.constraint(equalTo: viewport.leadingAnchor),
@@ -2056,11 +2158,6 @@ private struct BrowserWebViewport: UIViewControllerRepresentable {
         func apply(topOverlap: CGFloat, experiment: BrowserEdgeExperiment?) {
             self.experiment = experiment
             legacyOverlap = topOverlap
-            let requested = experiment?.statusStyle ?? .default
-            if statusStyle != requested {
-                statusStyle = requested
-                setNeedsStatusBarAppearanceUpdate()
-            }
             updateInsets()
         }
 
@@ -2073,10 +2170,12 @@ private struct BrowserWebViewport: UIViewControllerRepresentable {
                 let covered = UIEdgeInsets(top: max(0, experiment.toolbarBottom - frame.minY), left: 0,
                                            bottom: max(0, frame.maxY - experiment.nominalBottom), right: 0)
                 guard covered.top + covered.bottom < frame.height else { return }
+                let coverageChanged = viewport.coveredTop != covered.top || viewport.coveredBottom != covered.bottom
                 viewport.coveredTop = covered.top
                 viewport.coveredBottom = covered.bottom
+                if coverageChanged { viewport.setNeedsLayout() }
                 if additionalSafeAreaInsets != .zero { additionalSafeAreaInsets = .zero }
-                let paired = experiment.mode == .paired
+                let paired = experiment.mode == .paired || experiment.mode == .guarded
                 let adjustment: UIScrollView.ContentInsetAdjustmentBehavior = paired ? .never : initialAdjustment
                 let padding = paired ? covered : initialContentInset
                 if scroll.contentInsetAdjustmentBehavior != adjustment { scroll.contentInsetAdjustmentBehavior = adjustment }
@@ -2085,15 +2184,26 @@ private struct BrowserWebViewport: UIViewControllerRepresentable {
                 if !edgeTrialActive {
                     edgeTrialActive = true
                     setContentScrollView(scroll, for: .bottom)
+                    scroll.topEdgeEffect.isHidden = false
+                    scroll.bottomEdgeEffect.isHidden = false
                 }
                 if scroll.bottomEdgeEffect.style != .soft { scroll.bottomEdgeEffect.style = .soft }
-                if scroll.bottomEdgeEffect.isHidden != (covered.bottom == 0) {
-                    scroll.bottomEdgeEffect.isHidden = covered.bottom == 0
+                if scroll.topEdgeEffect.style != .soft { scroll.topEdgeEffect.style = .soft }
+                if experiment.mode == .guarded {
+                    if evidence == nil {
+                        evidence = BrowserEdgeEvidence(webView: webView) { [weak self] top, bottom in
+                            self?.surfaces = (top, bottom)
+                            self?.reconcileEdgesAfterLayout()
+                        }
+                    }
+                    if coverageChanged { reconcileEdgesAfterLayout() }
+                } else {
+                    stopEvidence()
                 }
-                setTopEffect(hidden: covered.top == 0)
                 return
             }
 
+            stopEvidence()
             if edgeTrialActive {
                 edgeTrialActive = false
                 setContentScrollView(nil, for: .bottom)
@@ -2112,6 +2222,65 @@ private struct BrowserWebViewport: UIViewControllerRepresentable {
             setTopEffect(hidden: legacyOverlap == 0)
         }
 
+        private func reconcileEdgesAfterLayout() {
+            reconcileEdges()
+            settle?.cancel()
+            // The script can report a style change before WebKit commits the corresponding native edge.
+            settle = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled else { return }
+                self?.reconcileEdges()
+            }
+        }
+
+        private func reconcileEdges() {
+            guard experiment?.mode == .guarded, viewport.window != nil else { return }
+            let scroll = webView.scrollView
+            let top = edgeMode(surface: surfaces.top, covered: viewport.coveredTop, nativePinned: scroll.topEdgeEffect.isHidden)
+            let bottom = edgeMode(surface: surfaces.bottom, covered: viewport.coveredBottom, nativePinned: scroll.bottomEdgeEffect.isHidden)
+            // The glass controls adapt to their own material; the status bar sits directly above the edge.
+            let lightInk: Bool?
+            if top == .pinned, case .solid(let luminance) = surfaces.top {
+                switch appearance.lightInk {
+                case .some(true): lightInk = luminance < 0.191
+                case .some(false): lightInk = luminance < 0.168
+                case nil: lightInk = luminance < 0.179
+                }
+            } else {
+                lightInk = nil
+            }
+            setAppearance(.init(top: top, bottom: bottom, lightInk: lightInk))
+        }
+
+        private func edgeMode(surface: BrowserEdgeEvidence.Surface, covered: CGFloat,
+                              nativePinned: Bool) -> BrowserEdgeExperiment.EdgeMode {
+            guard covered > 0, nativePinned else { return .automatic }
+            if case .solid = surface { return .pinned }
+            return .systemFallback
+        }
+
+        private func setAppearance(_ next: BrowserEdgeExperiment.Appearance) {
+            guard appearance != next else { return }
+            appearance = next
+            viewport.topFallback.isHidden = next.top != .systemFallback
+            viewport.bottomFallback.isHidden = next.bottom != .systemFallback
+            statusStyle = next.lightInk.map { $0 ? .lightContent : .darkContent } ?? .default
+            setNeedsStatusBarAppearanceUpdate()
+            Task { [weak self] in
+                guard let self, self.appearance == next else { return }
+                self.experiment?.updateAppearance(next)
+            }
+        }
+
+        private func stopEvidence() {
+            guard let evidence else { return }
+            settle?.cancel()
+            evidence.stop()
+            self.evidence = nil
+            surfaces = (.uncertain, .uncertain)
+            setAppearance(.automatic)
+        }
+
         private func setTopEffect(hidden: Bool) {
             let effect = webView.scrollView.topEdgeEffect
             if effect.style != .soft { effect.style = .soft }
@@ -2122,6 +2291,15 @@ private struct BrowserWebViewport: UIViewControllerRepresentable {
     private final class ViewportView: UIView {
         var coveredTop: CGFloat = 0
         var coveredBottom: CGFloat = 0
+        let topFallback = UIView()
+        let bottomFallback = UIView()
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            topFallback.frame = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: coveredTop)
+            bottomFallback.frame = CGRect(x: bounds.minX, y: bounds.maxY - coveredBottom,
+                                          width: bounds.width, height: coveredBottom)
+        }
 
         override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
             point.y >= bounds.minY + coveredTop && point.y <= bounds.maxY - coveredBottom &&

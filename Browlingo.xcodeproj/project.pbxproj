@@ -428,6 +428,12 @@
 			path = PageAnalysis.js;
 			sourceTree = "<group>";
 		};
+		8E824571E07145879D8E7503 /* BrowserEdgeEvidence.js */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.javascript;
+			path = BrowserEdgeEvidence.js;
+			sourceTree = "<group>";
+		};
 		000000000000000000000045 /* ProfilesView.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -517,6 +523,7 @@
 				000000000000000000000101,
 				000000000000000000000102,
 				000000000000000000000049,
+				8E824571E07145879D8E7503,
 				00000000000000000000004C,
 				000000000000000000000055,
 				000000000000000000000056,
@@ -703,6 +710,7 @@
 				TestPage.html,
 				TestTranslationPage.html,
 				TestBrowserEdges.html,
+				BrowserEdgeEvidence.js,
 				TestReader.pdf,
 				TestSubtitleVideo.mp4,
 				TestSubtitleTrack.vtt,
@@ -778,6 +786,10 @@
 		00000000000000000000004B /* PageAnalysis.js in Resources */ = {
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000049;
+		};
+		8E824571E07145879D8E7504 /* BrowserEdgeEvidence.js in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 8E824571E07145879D8E7503;
 		};
 		00000000000000000000004D /* InflectionPack.swift in Sources */ = {
 			isa = PBXBuildFile;
@@ -883,6 +895,7 @@
 				000000000000000000000024,
 				000000000000000000000104,
 				00000000000000000000004B,
+				8E824571E07145879D8E7504,
 				000000000000000000000106,
 				8E824571E07145879D8E7502,
 				000000000000000000000025,

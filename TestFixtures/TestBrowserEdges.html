@@ -19,26 +19,32 @@
   .surface { display: none; width: 100%; min-height: 54px; padding: 9px 16px; color: white; }
   #top { position: fixed; top: 0; background: #2f5489; z-index: 4; }
   #bottom { position: fixed; bottom: 0; background: #843b26; z-index: 4; }
-  body.top #top, body.both #top, body.changed #top, body.mixed #top,
-  body.bottom #bottom, body.both #bottom { display: block; }
+  body.top, body.both, body.changed, body.light-top, body.mixed, body.mixed-bottom { padding-top: 66px; }
+  body.bottom, body.both, body.mixed-bottom { padding-bottom: 94px; }
+  body.top #top, body.both #top, body.changed #top, body.light-top #top, body.mixed #top, body.mixed-bottom #top,
+  body.bottom #bottom, body.both #bottom, body.mixed-bottom #bottom { display: block; }
   body.changed #top { background: #526c35; }
+  body.light-top #top { background: #e0c877; }
   body.mixed #top { background: linear-gradient(90deg, #223745, #70332c); }
+  body.mixed-bottom #bottom { background: linear-gradient(90deg, #452c40, #293e50); }
   #sticky { position: sticky; top: 0; background: #6d426d; z-index: 2; }
   body.sticky #sticky { display: block; }
   #sticky-zone { min-height: 890px; padding: 0; }
+  #after-sticky { min-height: 940px; }
   form { padding: 0 16px; }
   #bottom form { padding: 0; display: flex; gap: 8px; }
   #footer-field { min-width: 0; width: 100%; }
 </style>
-<h1>Browser edge fixture</h1>
-<p><button id="first">First content button</button> <span>cedar</span></p>
+<h1 id="fixture-heading">Browser edge fixture</h1>
+<p><button id="first">First content button</button> <span id="lookup-word">cedar</span></p>
 <form><input aria-label="Fixture text field" placeholder="Fixture text field"></form>
+<p><a href="TestDestination.html">Fixture destination</a></p>
 <section>First scrolling color band</section>
 <section id="sticky-zone">
   <div id="sticky" class="surface"><button>Sticky edge control</button></div>
   <p>Sticky boundary region</p>
 </section>
-<section>Last scrolling color band</section>
+<section id="after-sticky">Last scrolling color band</section>
 <p><button id="last">Last content button</button></p>
 <div id="top" class="surface"><button>Top fixed control</button></div>
 <div id="bottom" class="surface">

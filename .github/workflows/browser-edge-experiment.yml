@@ -9,7 +9,7 @@ permissions:
 
 env:
   DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
-  EDGE_BASE: ffddac30ddacf4c42227844dd84fe1ccf3c105e7
+  EDGE_BASE: d663f9a9b910efe157a2bdb5118aec7052142d83
 
 jobs:
   experiment:
@@ -25,9 +25,10 @@ jobs:
       - name: Verify branch scope
         run: |
           test "$(git rev-parse HEAD^)" = "$EDGE_BASE"
-          git diff --exit-code "$EDGE_BASE" HEAD -- App/Reading.js App/ReaderEntryView.swift App/LocalPDFReader.swift App/SubtitleReader.swift
+          git diff --exit-code "$EDGE_BASE" HEAD -- App/Reading.js App/BrowserController.swift App/ReaderEntryView.swift App/LocalPDFReader.swift App/SubtitleReader.swift
           git diff --name-status "$EDGE_BASE" HEAD
           python3 Scripts/ios-ui-shards.py validate
+          node --test Tests/BrowserEdgeEvidence.test.cjs
 
       - name: Capture light and dark Browser edge fixtures
         shell: bash
