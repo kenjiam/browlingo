@@ -2,6 +2,7 @@ name: iOS
 
 on:
   push:
+    branches-ignore: [codex/verify-epub-lookup-zoom]
   pull_request:
   workflow_dispatch:
 

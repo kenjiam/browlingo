@@ -289,6 +289,9 @@ private struct LocalPublicationView: View {
     @State private var lookupPaint: (request: LookupPaintRequest, anchors: [LookupAnchor])?
     @State private var preparationFailed = false
     @State private var highlightsEnabled = false
+    #if DEBUG
+    @State private var fixtureViewportMetrics = ""
+    #endif
     @Environment(\.scenePhase) private var scenePhase
 
     init(book: LocalPublication, library: LibraryModel, isActive: Bool, browser: BrowserController,
@@ -358,6 +361,19 @@ private struct LocalPublicationView: View {
             .padding(.vertical, 7)
         }
         .background { PublicationNavigationSwipeScope(isActive: isActive) }
+        #if DEBUG
+        .overlay(alignment: .topLeading) {
+            if !fixtureViewportMetrics.isEmpty {
+                Text(verbatim: fixtureViewportMetrics)
+                    .font(.system(size: 8))
+                    .lineLimit(1)
+                    .frame(width: 80, height: 12)
+                    .accessibilityLabel(Text(verbatim: fixtureViewportMetrics))
+                    .accessibilityIdentifier("reader.overlay-fixture-metrics")
+                    .allowsHitTesting(false)
+            }
+        }
+        #endif
         .toolbar {
             ToolbarItem(placement: .primaryAction) { ReaderDirectionMenu(direction: $direction) }
             #if DEBUG
@@ -376,6 +392,9 @@ private struct LocalPublicationView: View {
                         Button("Zoom fixture page") {
                             let scroll = browser.webView.scrollView
                             scroll.setZoomScale(min(scroll.maximumZoomScale, scroll.zoomScale * 1.25), animated: false)
+                        }
+                        Button("Capture fixture viewport") {
+                            Task { await captureFixtureViewport() }
                         }
                     }
                     .accessibilityIdentifier("reader.overlay-fixture-controls")
@@ -453,6 +472,31 @@ private struct LocalPublicationView: View {
             page = destination
         }
     }
+
+    #if DEBUG
+    private func captureFixtureViewport() async {
+        fixtureViewportMetrics = "Sampling"
+        let script = """
+            const visual = window.visualViewport;
+            const range = document.createRange();
+            range.selectNodeContents(document.querySelector(".sample span:last-child"));
+            return JSON.stringify({
+                visual: [visual.width, visual.height, visual.scale, visual.offsetLeft, visual.offsetTop,
+                         visual.pageLeft, visual.pageTop],
+                window: [window.innerWidth, window.innerHeight, window.scrollX, window.scrollY],
+                ranges: Array.from(range.getClientRects(), rect => [rect.left, rect.top, rect.width, rect.height])
+            });
+            """
+        let result = try? await browser.webView.callAsyncJavaScript(
+            script, arguments: [:], in: nil, contentWorld: .world(name: "BrowLingoEPUBOverlayFixture")
+        )
+        let web = browser.webView
+        let scroll = web.scrollView
+        fixtureViewportMetrics = "zoom=\(scroll.zoomScale) WK bounds=\(web.bounds) scroll frame=\(scroll.frame) "
+            + "offset=\(scroll.contentOffset) insets=\(scroll.contentInset) adjusted=\(scroll.adjustedContentInset) "
+            + "size=\(scroll.contentSize) JS=\(result as? String ?? "unavailable")"
+    }
+    #endif
 
     private var lookupPaintRequest: LookupPaintRequest? {
         guard isActive, !book.containsOCRText, let selection = library.popup?.selection else { return nil }
