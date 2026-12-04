@@ -32,6 +32,15 @@ final class BrowserChromeUITests: XCTestCase {
                            "Expected \(prefix), saw \(diagnostic.exists ? diagnostic.label : "no diagnostic")")
         }
 
+        func waitForEvidence(_ dom: String, settled: Bool = true) {
+            let state = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                diagnostic.exists && diagnostic.label.contains("dom=\(dom) ") &&
+                    (!settled || diagnostic.label.contains("settled=true "))
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 8), .completed,
+                           "Expected \(dom), saw \(diagnostic.exists ? diagnostic.label : "no diagnostic")")
+        }
+
         func select(_ name: String) {
             let action = web.buttons[name]
             XCTAssertTrue(action.waitForExistence(timeout: 6))
@@ -52,7 +61,33 @@ final class BrowserChromeUITests: XCTestCase {
             return measurement
         }
 
+        func scrollPastSticky(nativeOnly: Bool) throws -> (engaged: ScreenEvidence, released: ScreenEvidence) {
+            select("Sticky header")
+            waitForEvidence("plain/plain", settled: false)
+            if !nativeOnly { waitForMode(top: "automatic", bottom: "automatic", status: .default) }
+            let swipe = web.coordinate(withNormalizedOffset: CGVector(dx: 0.89, dy: 0.85))
+            swipe.press(forDuration: 0.08, thenDragTo: swipe.withOffset(CGVector(dx: 0, dy: -594)),
+                        withVelocity: .slow, thenHoldForDuration: 0.2)
+            if !diagnostic.label.hasPrefix("top=pinned ") {
+                swipe.press(forDuration: 0.08, thenDragTo: swipe.withOffset(CGVector(dx: 0, dy: -160)),
+                            withVelocity: .slow, thenHoldForDuration: 0.2)
+            }
+            waitForMode(top: "pinned", bottom: "automatic", status: nativeOnly ? .default : .lightContent)
+            waitForEvidence("solid/plain")
+            let engaged = try capture(nativeOnly ? "02d-native-sticky" : "10-sticky-engaged")
+            let last = web.buttons["Last content button"]
+            for _ in 0..<5 where !last.isHittable { web.swipeUp(velocity: .fast) }
+            XCTAssertTrue(last.isHittable)
+            last.tap()
+            XCTAssertTrue(web.buttons["Last content button tapped"].waitForExistence(timeout: 5))
+            waitForEvidence("plain/plain")
+            XCTAssertFalse(diagnostic.label.hasPrefix("top=pinned "))
+            return (engaged, try capture(nativeOnly ? "02e-native-sticky-settled" : "11-sticky-settled"))
+        }
+
         launch(nativeOnly: true)
+        waitForEvidence("plain/plain")
+        let nativeOrdinary = try capture("00-native-ordinary")
         select("Dark header")
         waitForMode(top: "pinned", bottom: "automatic", status: .default)
         let nativeSolid = try capture("01-native-solid")
@@ -61,13 +96,39 @@ final class BrowserChromeUITests: XCTestCase {
         let nativeMixed = try capture("02-native-gradient")
         XCTAssertEqual(nativeMixed.top, nativeSolid.top, "The native-only comparator must reproduce the stale fill.")
         XCTAssertTrue(topControl.isHittable)
+
+        select("Both fixed")
+        waitForMode(top: "pinned", bottom: "pinned", status: .default)
+        waitForEvidence("solid/solid")
+        let nativeBoth = try capture("02a-native-both-fixed")
+        XCTAssertEqual(nativeBoth.top, nativeSolid.top)
+        XCTAssertGreaterThan(nativeBoth.bottom.red, nativeBoth.bottom.green + 30)
+        select("Mixed footer")
+        waitForEvidence("solid/uncertain")
+        let nativeFooterGradient = try capture("02b-native-footer-gradient")
+        XCTAssertEqual(nativeFooterGradient.top, nativeBoth.top)
+        let nativeRetainedFooter = nativeFooterGradient.bottom.matches(nativeBoth.bottom)
+        print("BROWSER CHROME native footer retained its solid RGB after settling: \(nativeRetainedFooter)")
+
+        app.terminate()
+        launch(nativeOnly: true)
+        let nativeSticky = try scrollPastSticky(nativeOnly: true)
+        let nativeRetainedSticky = nativeSticky.released.top.matches(nativeSticky.engaged.top)
+        print("BROWSER CHROME native sticky retained its solid RGB after settling: \(nativeRetainedSticky)")
         app.terminate()
 
         launch(nativeOnly: false)
+        waitForEvidence("plain/plain", settled: false)
+        let darkAppearance = diagnostic.label.contains("appearance=dark ")
+        let fallbackStatus: UIStatusBarStyle = darkAppearance ? .lightContent : .darkContent
         let ordinary = try capture("03-ordinary")
         XCTAssertTrue(diagnostic.label.contains("cover=0/0"))
-        XCTAssertGreaterThan(ordinary.top.red, 130)
-        XCTAssertGreaterThan(ordinary.bottom.red, 130)
+        waitForEvidence("plain/plain")
+        let settledOrdinary = try capture("03a-ordinary-settled")
+        XCTAssertTrue(diagnostic.label.contains("cover=0/0"))
+        XCTAssertTrue(ordinary.top.matches(nativeOrdinary.top))
+        XCTAssertTrue(settledOrdinary.top.matches(nativeOrdinary.top))
+        XCTAssertTrue(settledOrdinary.bottom.matches(nativeOrdinary.bottom))
         select("First content button")
         XCTAssertTrue(web.buttons["First content button tapped"].waitForExistence(timeout: 5))
 
@@ -87,22 +148,42 @@ final class BrowserChromeUITests: XCTestCase {
 
         select("Both fixed")
         waitForMode(top: "pinned", bottom: "pinned", status: .lightContent)
+        waitForEvidence("solid/solid")
         let both = try capture("06-both-fixed")
+        XCTAssertTrue(diagnostic.label.contains("cover=0/0"))
+        XCTAssertTrue(both.top.matches(nativeBoth.top))
+        XCTAssertTrue(both.bottom.matches(nativeBoth.bottom))
         select("Mixed header")
-        waitForMode(top: "cover", bottom: "pinned", status: .darkContent)
+        waitForMode(top: "cover", bottom: "pinned", status: fallbackStatus)
         let mixedTop = try capture("07-top-cover")
         XCTAssertNotEqual(mixedTop.top, nativeMixed.top)
-        XCTAssertGreaterThan(mixedTop.top.red, 240)
-        XCTAssertGreaterThan(mixedTop.blackInk, 100)
+        XCTAssertFalse(settledOrdinary.top.matches(mixedTop.top), "Ordinary chrome lost its page backdrop.")
+        if darkAppearance {
+            XCTAssertLessThan(mixedTop.top.red, 25)
+            XCTAssertGreaterThan(mixedTop.whiteInk, 100)
+        } else {
+            XCTAssertGreaterThan(mixedTop.top.red, 240)
+            XCTAssertGreaterThan(mixedTop.blackInk, 100)
+        }
         XCTAssertEqual(mixedTop.bottom, both.bottom)
         XCTAssertTrue(heading.isHittable)
 
         select("Mixed footer")
-        waitForMode(top: "pinned", bottom: "cover", status: .lightContent)
+        waitForMode(top: "pinned", bottom: nativeRetainedFooter ? "cover" : "automatic", status: .lightContent)
+        waitForEvidence("solid/uncertain")
         let mixedBottom = try capture("08-bottom-cover")
         XCTAssertEqual(mixedBottom.top, both.top)
-        XCTAssertNotEqual(mixedBottom.bottom, both.bottom)
-        XCTAssertGreaterThan(mixedBottom.bottom.red, 220)
+        XCTAssertFalse(mixedBottom.bottom.matches(both.bottom), "The solid footer color remained in the chrome.")
+        if nativeRetainedFooter {
+            if darkAppearance {
+                XCTAssertLessThan(mixedBottom.bottom.red, 75)
+            } else {
+                XCTAssertGreaterThan(mixedBottom.bottom.red, 220)
+            }
+        } else {
+            XCTAssertTrue(mixedBottom.bottom.matches(nativeFooterGradient.bottom),
+                          "The app covered a footer the compositor had already updated.")
+        }
         XCTAssertTrue(bottomControl.isHittable)
         select("Bottom fixed control")
         XCTAssertTrue(web.buttons["Bottom fixed control tapped"].waitForExistence(timeout: 5))
@@ -112,34 +193,27 @@ final class BrowserChromeUITests: XCTestCase {
         settings.tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8))
         let outside = try capture("09-settings-status")
-        XCTAssertGreaterThan(outside.top.red, 220)
-        XCTAssertGreaterThan(outside.blackInk, 100)
+        if darkAppearance {
+            XCTAssertLessThan(outside.top.red, 75)
+            XCTAssertGreaterThan(outside.whiteInk, 100)
+        } else {
+            XCTAssertGreaterThan(outside.top.red, 220)
+            XCTAssertGreaterThan(outside.blackInk, 100)
+        }
         app.tabBars.buttons["Browser"].tap()
         XCTAssertTrue(heading.waitForExistence(timeout: 8))
 
-        select("Sticky header")
-        waitForMode(top: "automatic", bottom: "automatic", status: .default)
-        let swipe = web.coordinate(withNormalizedOffset: CGVector(dx: 0.89, dy: 0.85))
-        swipe.press(forDuration: 0.08, thenDragTo: swipe.withOffset(CGVector(dx: 0, dy: -594)),
-                    withVelocity: .slow, thenHoldForDuration: 0.2)
-        if !diagnostic.label.hasPrefix("top=pinned ") {
-            swipe.press(forDuration: 0.08, thenDragTo: swipe.withOffset(CGVector(dx: 0, dy: -160)),
-                        withVelocity: .slow, thenHoldForDuration: 0.2)
+        let sticky = try scrollPastSticky(nativeOnly: false)
+        XCTAssertTrue(sticky.engaged.top.matches(nativeSticky.engaged.top))
+        XCTAssertFalse(sticky.released.top.matches(sticky.engaged.top))
+        let stickyCoverRemained = diagnostic.label.hasPrefix("top=cover ")
+        if stickyCoverRemained {
+            XCTAssertTrue(nativeRetainedSticky, "The app covered a released sticky edge the compositor had already updated.")
+            XCTAssertTrue(sticky.released.top.matches(mixedTop.top))
+        } else if !nativeRetainedSticky {
+            XCTAssertTrue(sticky.released.top.matches(nativeSticky.released.top))
         }
-        waitForMode(top: "pinned", bottom: "automatic", status: .lightContent)
-        let sticky = try capture("10-sticky-engaged")
-        let last = web.buttons["Last content button"]
-        for _ in 0..<5 where !last.isHittable { web.swipeUp(velocity: .fast) }
-        XCTAssertTrue(last.isHittable)
-        last.tap()
-        XCTAssertTrue(web.buttons["Last content button tapped"].waitForExistence(timeout: 5))
-        let releasedState = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            diagnostic.exists && !diagnostic.label.hasPrefix("top=pinned ")
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [releasedState], timeout: 8), .completed)
-        let released = try capture("11-sticky-released")
-        XCTAssertFalse(diagnostic.label.hasPrefix("top=pinned "))
-        XCTAssertNotEqual(released.top, sticky.top)
+        print("BROWSER CHROME sticky release still uses a cover after settling: \(stickyCoverRemained)")
     }
 
     private struct ScreenEvidence {
@@ -147,6 +221,10 @@ final class BrowserChromeUITests: XCTestCase {
             let red: Int
             let green: Int
             let blue: Int
+
+            func matches(_ other: RGB) -> Bool {
+                abs(red - other.red) <= 4 && abs(green - other.green) <= 4 && abs(blue - other.blue) <= 4
+            }
         }
 
         let top: RGB

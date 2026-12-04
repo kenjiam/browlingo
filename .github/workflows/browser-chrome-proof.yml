@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 3
+          fetch-depth: 5
           persist-credentials: false
       - name: Verify Browser-only scope
         run: |
@@ -42,16 +42,22 @@ jobs:
             xcrun simctl boot "$udid"
           fi
           xcrun simctl bootstatus "$udid" -b
-          xcrun simctl ui "$udid" appearance light
           xcrun simctl status_bar "$udid" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState unplugged --batteryLevel 100 || true
           status=0
-          xcodebuild -project Browlingo.xcodeproj -scheme Browlingo -destination "platform=iOS Simulator,id=$udid" \
-            -derivedDataPath "$PWD/DerivedData" -resultBundlePath "$PWD/Comparison.xcresult" CODE_SIGNING_ALLOWED=NO \
-            -parallel-testing-enabled NO -only-testing:BrowlingoUITests/BrowserChromeUITests/testChromeContrastAndStaleEdgeCover \
-            test | tee Artifacts/test.log || status=1
-          if [[ -d Comparison.xcresult ]]; then
-            xcrun xcresulttool export attachments --path Comparison.xcresult --output-path Artifacts/attachments
-          fi
+          for appearance in light dark; do
+            xcrun simctl ui "$udid" appearance "$appearance"
+            output="$PWD/Artifacts/$appearance"
+            result="$PWD/Comparison-$appearance.xcresult"
+            mkdir -p "$output"
+            xcodebuild -project Browlingo.xcodeproj -scheme Browlingo -destination "platform=iOS Simulator,id=$udid" \
+              -derivedDataPath "$PWD/DerivedData" -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO \
+              -parallel-testing-enabled NO -only-testing:BrowlingoUITests/BrowserChromeUITests/testChromeContrastAndStaleEdgeCover \
+              test | tee "$output/test.log" || status=1
+            grep -Eq "BROWSER CHROME .*appearance=$appearance " "$output/test.log" || status=1
+            if [[ -d "$result" ]]; then
+              xcrun xcresulttool export attachments --path "$result" --output-path "$output/attachments" || status=1
+            fi
+          done
           exit "$status"
       - name: Upload comparison screenshots and logs
         if: always()
@@ -59,9 +65,9 @@ jobs:
         with:
           name: browser-chrome-comparison
           path: |
-            Artifacts/test.log
-            Artifacts/attachments/**/*.png
-            Artifacts/attachments/**/*.jpg
-            Artifacts/attachments/manifest.json
+            Artifacts/*/test.log
+            Artifacts/*/attachments/**/*.png
+            Artifacts/*/attachments/**/*.jpg
+            Artifacts/*/attachments/manifest.json
           if-no-files-found: warn
           retention-days: 14

@@ -238,7 +238,9 @@ struct BrowserWebViewport: UIViewControllerRepresentable {
                                                effectHidden: bottomEffectHidden, finishedSettling: finishedSettling)
             #if DEBUG
             if BrowserChromeFixture.nativeOnly {
-                updateDiagnostic(top: top, bottom: bottom, status: .default)
+                updateDiagnostic(top: top, bottom: bottom, status: .default,
+                                 topEffectHidden: topEffectHidden, bottomEffectHidden: bottomEffectHidden,
+                                 finishedSettling: finishedSettling)
                 return
             }
             #endif
@@ -264,18 +266,25 @@ struct BrowserWebViewport: UIViewControllerRepresentable {
                 setNeedsStatusBarAppearanceUpdate()
             }
             #if DEBUG
-            updateDiagnostic(top: top, bottom: bottom, status: next)
+            updateDiagnostic(top: top, bottom: bottom, status: next,
+                             topEffectHidden: topEffectHidden, bottomEffectHidden: bottomEffectHidden,
+                             finishedSettling: finishedSettling)
             #endif
         }
 
         #if DEBUG
-        private func updateDiagnostic(top: Edge, bottom: Edge, status: UIStatusBarStyle) {
+        private func updateDiagnostic(top: Edge, bottom: Edge, status: UIStatusBarStyle,
+                                      topEffectHidden: Bool, bottomEffectHidden: Bool, finishedSettling: Bool) {
             guard BrowserChromeFixture.enabled else { return }
             let frame = viewport.convert(viewport.bounds, to: viewport.window)
             let offset = webView.scrollView.contentOffset
             let covers = "\(viewport.top.isHidden ? 0 : Int(viewport.top.frame.height))/" +
                 "\(viewport.bottom.isHidden ? 0 : Int(viewport.bottom.frame.height))"
+            let dom = evidence.map { "\($0.top.kind.rawValue)/\($0.bottom.kind.rawValue)" } ?? "none/none"
+            let appearance = traitCollection.userInterfaceStyle == .dark ? "dark" : "light"
             let value = "top=\(top) bottom=\(bottom) status=\(status.rawValue) seq=\(evidence?.sequence ?? 0) "
+                + "dom=\(dom) effectHidden=\(topEffectHidden)/\(bottomEffectHidden) "
+                + "settled=\(finishedSettling) appearance=\(appearance) "
                 + "frame=\(frame) inset=\(webView.scrollView.adjustedContentInset) cover=\(covers) offset=\(offset)"
             if diagnostic.text != value {
                 diagnostic.text = value
