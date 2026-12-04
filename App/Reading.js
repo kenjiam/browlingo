@@ -104,13 +104,13 @@
     return undefined;
   }
 
-  function lookupAnchor(rect) {
+  function lookupAnchor(rect, usesVisualViewportOrigin = false) {
     if (!rect) return undefined;
     const viewport = window.visualViewport;
     const width = viewport?.width ?? window.innerWidth;
     const height = viewport?.height ?? window.innerHeight;
-    const x = viewport?.offsetLeft ?? 0;
-    const y = viewport?.offsetTop ?? 0;
+    const x = usesVisualViewportOrigin ? 0 : (viewport?.offsetLeft ?? 0);
+    const y = usesVisualViewportOrigin ? 0 : (viewport?.offsetTop ?? 0);
     if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return undefined;
     const clamp = value => Math.max(0, Math.min(1, value));
     const anchor = [clamp((rect.left - x) / width), clamp((rect.top - y) / height),
@@ -244,8 +244,9 @@
     }
     if (actual !== visible) return;
     if (usesEPUBLookupOverlay) {
-      // Keep these ranges out of the book's CSS highlight registry.
-      const anchors = ranges.flatMap(range => Array.from(range.getClientRects(), lookupAnchor)).filter(Boolean).slice(0, 64);
+      // WKWebView's EPUB range rects already start at the visual viewport origin.
+      const anchors = ranges.flatMap(range => Array.from(range.getClientRects(), rect => lookupAnchor(rect, true)))
+        .filter(Boolean).slice(0, 64);
       if (!stopEPUBLookupFontRefresh) watchEPUBLookupFonts(dictionaryTarget, expectedRevision);
       return anchors;
     }
