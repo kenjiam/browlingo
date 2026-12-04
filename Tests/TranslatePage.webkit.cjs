@@ -10,7 +10,7 @@ const pageURL = "https://translation.test/TestTranslationPage.html";
 const post = "The tide chart makes a big difference today.";
 const reply = "The lower trail is still dry.";
 
-async function open(browser, colorScheme) {
+async function open(browser, colorScheme, url = pageURL) {
   const page = await browser.newPage({ ...devices["iPhone 15"], colorScheme });
   await page.route("https://translation.test/**", route => {
     const file = new URL(route.request().url()).pathname.slice(1);
@@ -32,7 +32,7 @@ async function open(browser, colorScheme) {
   };
   await page.addInitScript({ content: "(" + instrumentFixture.toString() + ")();\n" +
     script("Reading.js") + "\n" + script("TranslatePage.js") });
-  await page.goto(pageURL);
+  await page.goto(url);
   await page.evaluate(() => browlingoSetReading(true, 1));
   return page;
 }
@@ -166,6 +166,97 @@ async function verifySelectionAndRestoredGestures(page) {
   await page.waitForURL("**/TestDestination.html");
 }
 
+async function verifyInlineLookup(page) {
+  await page.evaluate(() => browlingoSetReading(true, 1, true));
+  async function tapGlyph(selector, offset) {
+    const [x, y] = await page.locator(selector).evaluate((element, offset) => {
+      const range = document.createRange();
+      range.setStart(element.firstChild, offset);
+      range.setEnd(element.firstChild, offset + 1);
+      messages.length = 0;
+      const box = range.getBoundingClientRect();
+      return [box.left + box.width / 2, box.top + box.height / 2];
+    }, offset);
+    await page.touchscreen.tap(x, y);
+  }
+
+  async function tap(selector, offset = 1) {
+    await tapGlyph(selector, offset);
+    await page.waitForFunction(() => messages.some(message => message.kind === "lookup"), null, { timeout: 5000 });
+    return page.evaluate(() => messages.findLast(message => message.kind === "lookup"));
+  }
+
+  for (const [word, prefix, suffix] of [["bruising", "bruis", "ing"], ["lawmakers", "law", "makers"]]) {
+    const plain = await tap("#plain-" + word);
+    for (const child of ["", " strong"]) {
+      const split = await tap("#split-" + word + " a" + child);
+      assert.deepEqual(split.candidates, plain.candidates);
+      const { unit, text, offset, start } = split.dictionaryContext;
+      assert.equal(text, plain.dictionaryContext.text);
+      assert.equal(offset, child ? prefix.length + 1 : 1);
+      assert.equal(split.studyContext, undefined);
+      assert.deepEqual(await page.evaluate(({ unit, start, text }) => {
+        browlingoShowDictionarySelection(unit, 1, [[start, start + text.length]], text);
+        const highlight = CSS.highlights.get("browlingo-dictionary-selection");
+        return [...highlight].map(range => [range.toString(), range.startContainer.parentElement.closest("p").id]);
+      }, { unit, start, text }), [[prefix, "split-" + word], [suffix, "split-" + word]]);
+      await page.evaluate(() => browlingoShowDictionarySelection(null, 1, [], ""));
+      assert.equal(await page.evaluate(() => CSS.highlights.size), 0);
+    }
+  }
+
+  // Keep an unlinked split, a real space, and rendered/semantic separators on the same synthetic page.
+  await page.evaluate(() => {
+    document.body.innerHTML = '<p id="inline">🌱 bruis<em><strong>ing</strong></em> again.</p>' +
+      '<p id="space">law <strong>makers</strong></p>' +
+      '<p id="line">law<br><strong>makers</strong></p>' +
+      '<div id="block">law<p><strong>makers</strong></p></div>' +
+      '<p id="hidden">law<span hidden>ignored</span><strong>makers</strong></p>' +
+      '<p id="unselectable">law<span style="-webkit-user-select:none">ignored</span><strong>makers</strong></p>' +
+      '<p id="language">law<span lang="en"><strong>makers</strong></span></p>' +
+      '<style>#generated strong::before { content: "-" }</style>' +
+      '<p id="generated">law<strong>makers</strong></p>';
+  });
+  const unlinked = await tap("#inline strong");
+  assert.deepEqual(unlinked.candidates, ["bruising"]);
+  assert.equal(unlinked.dictionaryContext.text, "🌱 bruising again.");
+  assert.equal(unlinked.dictionaryContext.offset, 9);
+  assert.equal(await page.evaluate(async ({ unit }) => {
+    browlingoShowDictionarySelection(unit, 1, [[3, 11]], "bruising");
+    if (!CSS.highlights.has("browlingo-dictionary-selection")) return false;
+    document.querySelector("#inline em").before(document.createElement("br"));
+    await Promise.resolve();
+    browlingoShowDictionarySelection(unit, 1, [[3, 11]], "bruising");
+    return !CSS.highlights.has("browlingo-dictionary-selection");
+  }, unlinked.dictionaryContext), true);
+  for (const id of ["space", "line", "block", "hidden", "unselectable", "language", "generated"]) {
+    assert.deepEqual((await tap("#" + id + " strong")).candidates, ["makers"], id);
+  }
+
+  await page.evaluate(() => {
+    document.body.innerHTML = '<p><a id="ruby" href="#target"><ruby>食<rt>た</rt></ruby>' +
+      '<strong>べ</strong>なかった</a></p><p id="ruby-plain">食べなかった</p><p id="target">Destination</p>';
+    window.linkActivations = 0;
+    document.querySelector("#ruby").addEventListener("click", () => linkActivations++);
+  });
+  for (const [selector, offset] of [["#ruby ruby", 0], ["#ruby strong", 1]]) {
+    const plain = await tap("#ruby-plain", offset);
+    const result = await tap(selector, 0);
+    assert.deepEqual(result.candidates, plain.candidates);
+    assert.deepEqual(result.japanese, { text: "食べなかった", offset });
+    const { unit, text } = result.dictionaryContext;
+    assert.equal(text, "食べなかった");
+    assert.deepEqual(await page.evaluate(({ unit, text }) => {
+      browlingoShowDictionarySelection(unit, 1, [[0, text.length]], text);
+      return [...CSS.highlights.get("browlingo-dictionary-selection")].map(range => range.toString());
+    }, { unit, text }), ["食", "べ", "なかった"]);
+  }
+  await tapGlyph("#ruby ruby", 0);
+  await tapGlyph("#ruby strong", 0);
+  await page.waitForURL("**#target", { timeout: 5000 });
+  assert.equal(await page.evaluate(() => linkActivations), 1);
+}
+
 async function verifyDynamic(page) {
   const result = await page.evaluate(async () => {
     const post = document.querySelector("#post");
@@ -293,6 +384,9 @@ async function captureScreenshots(page, theme, directory) {
         await screenshots.close();
       }
     }
+    const inline = await open(browser, "light", "https://translation.test/TestEnglishInflectionPage.html");
+    await verifyInlineLookup(inline);
+    await inline.close();
     const dynamic = await open(browser, "light");
     await verifyDynamic(dynamic);
     await verifyContrastFloor(dynamic);
@@ -301,7 +395,7 @@ async function captureScreenshots(page, theme, directory) {
       await verifyRefresh(page, style);
       await page.close();
     }
-    console.log("Mobile WebKit " + browser.version() + " passed light/dark semantic placement, selection, restoration, gestures and stale-response checks.");
+    console.log("Mobile WebKit " + browser.version() + " passed light/dark semantic placement, selection, restoration, inline lookup, gestures and stale-response checks.");
   } finally {
     await browser.close();
   }

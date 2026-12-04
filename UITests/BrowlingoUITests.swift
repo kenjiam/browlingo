@@ -636,6 +636,23 @@ final class BrowlingoUITests: XCTestCase {
         lawmakers.tap()
         XCTAssertTrue(popup.staticTexts["lawmaker"].waitForExistence(timeout: 5))
         XCTAssertTrue(text(in: popup, containing: "A legislator in a second synthetic entry.").exists)
+        popup.buttons["lookup.close"].tap()
+
+        for (word, gloss) in [
+            ("bruising", "Relentless and exhausting in effect."),
+            ("lawmakers", "A legislator in a second synthetic entry."),
+        ] {
+            let formatted = web.links["Formatted \(word)"]
+            revealTranslationContent(formatted, scrollingDown: true, in: web)
+            XCTAssertTrue(formatted.isHittable)
+            for side in [0.2, 0.8] {
+                formatted.coordinate(withNormalizedOffset: CGVector(dx: side, dy: 0.5)).tap()
+                let definition = text(in: popup, containing: gloss)
+                XCTAssertTrue(definition.waitForExistence(timeout: 5), "Missing \(word) definition from tap at \(side)")
+                popup.buttons["lookup.close"].tap()
+                XCTAssertTrue(definition.waitForNonExistence(timeout: 5))
+            }
+        }
 
         app.terminate()
         let japanese = startApp(language: "en", servePacks: false, appLanguage: "ja")

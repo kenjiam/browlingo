@@ -25,6 +25,8 @@
   const studyInlineDisplays = new Set(["inline", "contents", "ruby", "ruby-base"]);
   const studyExcluded = "script, style, template, noscript, rt, rp, iframe, svg, canvas, select, textarea, button, " +
     "[hidden], [inert], [aria-hidden='true'], [aria-private='true']";
+  const lookupInline = "b, em, i, mark, ruby, s, small, span, strong, u";
+  const lookupBoundary = "[lang], [dir], [role], [tabindex], " + controlSelector;
   const dictionaryHighlight = "browlingo-dictionary-selection";
   let dictionaryStyles;
   let dictionaryTarget;
@@ -228,6 +230,10 @@
     if (revision !== expectedRevision || (unit && dictionaryTarget?.unit !== unit)) return;
     if (!usesEPUBLookupOverlay || !unit || segments?.length === 0) clearDictionarySelection();
     if (!reading || !unit || (!usesEPUBLookupOverlay && (!globalThis.CSS?.highlights || !globalThis.Highlight))) return;
+    if (dictionaryTarget.web) {
+      showWebDictionarySelection(dictionaryTarget, segments, visible);
+      return;
+    }
     const { node, original, from, to } = dictionaryTarget;
     if (!node.isConnected || node.data !== original || !Array.isArray(segments) || !segments.length) return;
     const ranges = [];
@@ -250,18 +256,72 @@
       if (!stopEPUBLookupFontRefresh) watchEPUBLookupFonts(dictionaryTarget, expectedRevision);
       return anchors;
     }
-    if (!dictionaryStyles) {
-      dictionaryStyles = new CSSStyleSheet();
-      dictionaryStyles.replaceSync("::highlight(browlingo-dictionary-selection) { background-color: rgba(38, 132, 255, .3); }");
-      document.adoptedStyleSheets = [...document.adoptedStyleSheets, dictionaryStyles];
-    }
-    CSS.highlights.set(dictionaryHighlight, new Highlight(...ranges));
+    showWebHighlight(ranges);
     if (globalThis.MutationObserver) {
       dictionaryObserver = new MutationObserver(clearDictionarySelection);
       dictionaryObserver.observe(node, { characterData: true });
       if (node.parentNode) dictionaryObserver.observe(node.parentNode, { childList: true });
     }
   };
+
+  function showWebHighlight(ranges) {
+    if (!dictionaryStyles) {
+      dictionaryStyles = new CSSStyleSheet();
+      dictionaryStyles.replaceSync("::highlight(browlingo-dictionary-selection) { background-color: rgba(38, 132, 255, .3); }");
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, dictionaryStyles];
+    }
+    CSS.highlights.set(dictionaryHighlight, new Highlight(...ranges));
+  }
+
+  function showWebDictionarySelection({ node, web }, segments, visible) {
+    if (!Array.isArray(segments) || !segments.length || segments.length > 64) return;
+    // An async lookup must not paint text across a new boundary or a moved or replaced node.
+    const current = captureWebDictionaryText(node, web.nodeOffset);
+    if (!current || current.root !== web.root || current.text !== web.text ||
+        current.pieces.length !== web.pieces.length || current.pieces.some(({ node, from, to }, index) => {
+          const saved = web.pieces[index];
+          return node !== saved.node || from !== saved.from || to !== saved.to;
+        })) return;
+
+    const ranges = [];
+    let end = 0;
+    let actual = "";
+    for (const segment of segments) {
+      if (!Array.isArray(segment)) return;
+      const [start, next] = segment;
+      if (!Number.isInteger(start) || !Number.isInteger(next) || start < end || next <= start ||
+          next > web.text.length) return;
+      actual += web.text.slice(start, next);
+      end = next;
+      let offset = 0;
+      for (const { node, from, to } of web.pieces) {
+        const length = to - from;
+        const first = Math.max(0, start - offset);
+        const last = Math.min(length, next - offset);
+        if (first < last) {
+          const range = document.createRange();
+          range.setStart(node, from + first);
+          range.setEnd(node, from + last);
+          ranges.push(range);
+        }
+        offset += length;
+        if (offset >= next) break;
+      }
+    }
+    if (actual !== visible) return;
+    showWebHighlight(ranges);
+    if (globalThis.MutationObserver) {
+      dictionaryObserver = new MutationObserver(clearDictionarySelection);
+      const observed = new Set();
+      for (const { node } of web.pieces) {
+        dictionaryObserver.observe(node, { characterData: true });
+        for (let ancestor = node.parentElement; ancestor && !observed.has(ancestor); ancestor = ancestor.parentElement) {
+          dictionaryObserver.observe(ancestor, { childList: true, attributes: true });
+          observed.add(ancestor);
+        }
+      }
+    }
+  }
 
   function captureDictionaryText(node, index) {
     if (node.parentElement?.closest("rt, rp, [aria-hidden='true']")) return undefined;
@@ -281,6 +341,125 @@
       (style.clip && style.clip !== "auto");
   }
 
+  function transparentText(style) {
+    const transparent = color => color === "transparent" || /^rgba\(.*,\s*0\)$/.test(color);
+    return transparent(style.color) || transparent(style.webkitTextFillColor);
+  }
+
+  function captureWebDictionaryText(node, nodeOffset) {
+    if (!node.isConnected || node.getRootNode() !== document ||
+        nodeOffset >= node.data.length || node.data.length > 1_048_576) return undefined;
+    const styles = new Map();
+    function styleOf(element) {
+      if (!styles.has(element)) styles.set(element, getComputedStyle(element));
+      return styles.get(element);
+    }
+    function excludes(element, style) {
+      return excludesStudyText(element, style) || style.userSelect === "none" || style.webkitUserSelect === "none";
+    }
+    function joins(element, style) {
+      if (!element.matches(lookupInline) || element.matches(lookupBoundary) ||
+          (style.display !== "inline" && style.display !== "contents" &&
+            !(element.localName === "ruby" && style.display === "ruby"))) return false;
+      // Generated text can look like a separator without providing a DOM range.
+      return ["::before", "::after"].every(pseudo => {
+        const content = getComputedStyle(element, pseudo).content;
+        return !content || content === "none" || content === "normal" || content === '""';
+      });
+    }
+
+    // The nearest link, block or semantic element contains the text run. Check its ancestors
+    // for visibility without walking their text or crossing in and out of links.
+    let root;
+    let depth = 0;
+    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+      const style = styleOf(parent);
+      if (++depth > 48 || excludes(parent, style)) return undefined;
+      if (!root && !joins(parent, style)) root = parent;
+    }
+    if (!root || transparentText(styleOf(node.parentElement))) return undefined;
+
+    const measuring = document.createRange();
+    const hit = graphemeSegmentation.segment(node.data).containing(nodeOffset).index;
+    function side(backward) {
+      const pieces = [];
+      let remaining = backward ? 160 : 161;
+      let visits = 48;
+      const first = backward ? "lastChild" : "firstChild";
+      const next = backward ? "previousSibling" : "nextSibling";
+
+      function append(textNode, start, end) {
+        if (start === end) return true;
+        const text = textNode.data;
+        if (text.length > 1_048_576) return false;
+        let from = backward ? Math.max(start, end - remaining) : start;
+        let to = backward ? end : Math.min(end, start + remaining);
+        const complete = from === start && to === end;
+        if (!complete) {
+          // Do not end the bridge window inside a UTF-16 grapheme.
+          const clusters = graphemeSegmentation.segment(text);
+          if (from !== start) {
+            const cluster = clusters.containing(from);
+            if (cluster.index !== from) from = cluster.index + cluster.segment.length;
+          } else {
+            const cluster = clusters.containing(to - 1);
+            if (cluster.index + cluster.segment.length !== to) to = cluster.index;
+          }
+        }
+        if (from < to) {
+          if (textNode !== node && text.slice(from, to).trim()) {
+            if (transparentText(styleOf(textNode.parentElement))) return false;
+            measuring.setStart(textNode, from);
+            measuring.setEnd(textNode, to);
+            if (!Array.from(measuring.getClientRects()).some(rect => rect.width > 0 && rect.height > 0)) return false;
+          }
+          pieces.push({ node: textNode, from, to });
+          remaining -= to - from;
+        }
+        return complete;
+      }
+
+      function visit(neighbor) {
+        if (--visits < 0 || remaining === 0) return false;
+        if (neighbor.nodeType === Node.TEXT_NODE) return append(neighbor, 0, neighbor.data.length);
+        if (neighbor.nodeType !== Node.ELEMENT_NODE) return true;
+        const style = styleOf(neighbor);
+        // Native ruby annotations do not interrupt the base text or get highlighted.
+        if (neighbor.parentElement.localName === "ruby" &&
+            (neighbor.localName === "rt" || neighbor.localName === "rp") &&
+            (style.display === "none" || style.display === "ruby-text")) return true;
+        if (excludes(neighbor, style) || !joins(neighbor, style)) return false;
+        for (let child = neighbor[first]; child; child = child[next]) {
+          if (!visit(child)) return false;
+        }
+        return true;
+      }
+
+      function collect() {
+        if (!append(node, backward ? 0 : hit, backward ? hit : node.data.length)) return;
+        for (let current = node; current && current !== root; current = current.parentElement) {
+          for (let neighbor = current[next]; neighbor; neighbor = neighbor[next]) {
+            if (!visit(neighbor)) return;
+          }
+        }
+      }
+      collect();
+      return backward ? pieces.reverse() : pieces;
+    }
+
+    const before = side(true);
+    const after = side(false);
+    if (!after.length) return undefined;
+    const offset = before.reduce((length, { from, to }) => length + to - from, 0);
+    if (before.at(-1)?.node === node && after[0].node === node) {
+      after[0].from = before.pop().from;
+    }
+    const pieces = [...before, ...after];
+    const text = pieces.map(({ node, from, to }) => node.data.slice(from, to)).join("");
+    return { root, pieces, text, hit: graphemeSegmentation.segment(text).containing(offset).index,
+      nodeOffset, nodeHit: hit };
+  }
+
   function captureStudyText({ node, original, hit }) {
     if (node.getRootNode() !== document) return undefined;
     const styles = new Map();
@@ -288,7 +467,6 @@
       if (!styles.has(element)) styles.set(element, getComputedStyle(element));
       return styles.get(element);
     };
-    const transparent = color => color === "transparent" || /^rgba\(.*,\s*0\)$/.test(color);
     let block;
     let depth = 0;
     for (let parent = node.parentElement; parent; parent = parent.parentElement) {
@@ -296,8 +474,7 @@
       if (++depth > 48 || excludesStudyText(parent, style)) return undefined;
       if (!block && !studyInlineDisplays.has(style.display)) block = parent;
     }
-    if (!block || transparent(styleOf(node.parentElement).color) ||
-        transparent(styleOf(node.parentElement).webkitTextFillColor)) return undefined;
+    if (!block || transparentText(styleOf(node.parentElement))) return undefined;
     const measuring = document.createRange();
 
     // Walk only nearby siblings in the tapped block. Keep the hit in original UTF-16 coordinates.
@@ -323,7 +500,7 @@
           let piece = text.slice(safeFrom, safeTo);
           const style = styleOf(textNode.parentElement);
           if (textNode !== node && piece.trim()) {
-            if (transparent(style.color) || transparent(style.webkitTextFillColor)) return true;
+            if (transparentText(style)) return true;
             measuring.setStart(textNode, safeFrom);
             measuring.setEnd(textNode, safeTo);
             if (!Array.from(measuring.getClientRects()).some(rect => rect.width > 0 && rect.height > 0)) return true;
@@ -393,13 +570,18 @@
             rect.top <= event.clientY && event.clientY <= rect.bottom
           );
           if (glyph) {
+            const web = !usesNativePublicationTap && !usesEPUBLookupOverlay && node.getRootNode?.() === document;
+            const context = web ? captureWebDictionaryText(node, index) : undefined;
+            if (web && !context) return { candidates: [] };
             const start = Math.max(0, index - 160);
-            const segment = text.slice(start, index + 161);
-            const offset = index - start;
+            const segment = context?.text ?? text.slice(start, index + 161);
+            const offset = context?.hit ?? index - start;
             const candidates = wordCandidates(segment, offset);
             if (candidates.length) {
-              const japanese = japaneseContext(text, index);
-              const lookup = { candidates, capture: captureDictionaryText(node, index) };
+              const japanese = context ? japaneseContext(segment, offset) : japaneseContext(text, index);
+              const capture = context ? { node, original: text, hit: context.nodeHit, web: context }
+                : captureDictionaryText(node, index);
+              const lookup = { candidates, capture };
               const anchor = lookupAnchor(glyph);
               if (anchor) lookup.anchor = anchor;
               if (japanese) lookup.japanese = japanese;
@@ -436,8 +618,10 @@
     if (message.kind === "lookup" && capture) {
       const unit = String(++dictionarySerial);
       dictionaryTarget = { ...capture, unit };
-      message.dictionaryContext = { unit, text: capture.original.slice(capture.from, capture.to),
-        offset: capture.hit - capture.from, start: capture.from };
+      message.dictionaryContext = capture.web
+        ? { unit, text: capture.web.text, offset: capture.web.hit, start: 0 }
+        : { unit, text: capture.original.slice(capture.from, capture.to),
+          offset: capture.hit - capture.from, start: capture.from };
       if (allowsStudyContext) {
         const context = captureStudyText(capture);
         if (context) message.studyContext = context;

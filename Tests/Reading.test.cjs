@@ -296,7 +296,7 @@ test("EPUB native overlay normalizes visual range rects once while zoomed and of
 test("Only enabled study taps carry nearby rendered text, including inline siblings", () => {
   const browser = reader();
   const target = new browser.Element();
-  const part = data => ({ nodeType: 3, data, length: data.length, getRootNode: () => browser.document });
+  const part = data => ({ nodeType: 3, data, length: data.length, isConnected: true, getRootNode: () => browser.document });
   function element(children, style = {}, selector = "", element = new browser.Element(selector)) {
     Object.assign(element, { nodeType: 1, style, firstChild: children[0], lastChild: children.at(-1) });
     children.forEach((child, index) => Object.assign(child, {
@@ -332,7 +332,7 @@ test("Study capture keeps its UTF-16 window around the tapped glyph", () => {
   const target = browser.plainText;
   Object.assign(target, { style: { display: "block" } });
   const text = "🌱".repeat(142) + " cedar " + "tree ".repeat(90);
-  const tap = { nodeType: 3, data: text, target, parentElement: target, getRootNode: () => browser.document };
+  const tap = { nodeType: 3, data: text, target, parentElement: target, isConnected: true, getRootNode: () => browser.document };
   browser.click(target, text, text.indexOf("cedar") + 1, { textNode: tap });
   const context = browser.messages.at(-1).studyContext;
   assert.equal(context.text[context.offset], "e");
