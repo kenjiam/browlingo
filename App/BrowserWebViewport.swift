@@ -47,13 +47,22 @@ struct BrowserWebViewport: UIViewControllerRepresentable {
             case automatic
             case pinned
             case cover
+        }
 
-            init(covered: CGFloat, nativeHidden: Bool, surface: EdgeSurface?) {
-                guard covered > 0, nativeHidden, let surface else {
-                    self = .automatic
-                    return
+        private struct EdgeHistory {
+            private var observedPin = false
+
+            mutating func resolve(covered: CGFloat, surface: EdgeSurface?, effectHidden: Bool,
+                                  finishedSettling: Bool) -> Edge {
+                guard covered > 0, let surface else { return .automatic }
+                if surface.kind == .solid {
+                    observedPin = true
+                    return .pinned
                 }
-                self = surface.luminance == nil ? .cover : .pinned
+                // A hidden effect can persist from startup or after a former pin. Only the
+                // latter has page evidence that makes stale paint eligible for a cover.
+                if finishedSettling && !effectHidden { observedPin = false }
+                return observedPin && effectHidden ? .cover : .automatic
             }
         }
 
@@ -64,6 +73,8 @@ struct BrowserWebViewport: UIViewControllerRepresentable {
         private var documentRevision = -1
         private var observer: BrowserChromeObserver?
         private var evidence: EdgeEvidence?
+        private var topHistory = EdgeHistory()
+        private var bottomHistory = EdgeHistory()
         private var settle: Task<Void, Never>?
         private var statusStyle: UIStatusBarStyle = .default
         private var explicitInk: Bool?
@@ -161,7 +172,7 @@ struct BrowserWebViewport: UIViewControllerRepresentable {
                 if observer == nil {
                     setContentScrollView(scroll, for: .bottom)
                     observer = BrowserChromeObserver(webView: webView, documentRevision: documentRevision) { [weak self] evidence in
-                        self?.evidence = evidence
+                        self?.setEvidence(evidence)
                         self?.settleAppearance()
                     }
                 } else {
@@ -175,7 +186,7 @@ struct BrowserWebViewport: UIViewControllerRepresentable {
                 self.observer = nil
                 observer.stop()
                 settle?.cancel()
-                evidence = nil
+                setEvidence(nil)
                 updateAppearance()
                 setContentScrollView(nil, for: .bottom)
                 webView.obscuredContentInsets = .zero
@@ -191,6 +202,15 @@ struct BrowserWebViewport: UIViewControllerRepresentable {
             if top.isHidden != (legacyOverlap == 0) { top.isHidden = legacyOverlap == 0 }
         }
 
+        private func setEvidence(_ next: EdgeEvidence?) {
+            if evidence?.token != next?.token {
+                topHistory = EdgeHistory()
+                bottomHistory = EdgeHistory()
+                explicitInk = nil
+            }
+            evidence = next
+        }
+
         private func settleAppearance() {
             updateAppearance()
             settle?.cancel()
@@ -199,15 +219,23 @@ struct BrowserWebViewport: UIViewControllerRepresentable {
                 try? await Task.sleep(for: .milliseconds(180))
                 guard !Task.isCancelled else { return }
                 self?.updateAppearance()
+                try? await Task.sleep(for: .milliseconds(520))
+                guard !Task.isCancelled else { return }
+                self?.updateAppearance(finishedSettling: true)
             }
         }
 
-        private func updateAppearance() {
+        private func updateAppearance(finishedSettling: Bool = false) {
             let scroll = webView.scrollView
-            let top = Edge(covered: viewport.covered.top, nativeHidden: scroll.topEdgeEffect.isHidden,
-                           surface: evidence?.top)
-            let bottom = Edge(covered: viewport.covered.bottom, nativeHidden: scroll.bottomEdgeEffect.isHidden,
-                              surface: evidence?.bottom)
+            let topEffectHidden = scroll.topEdgeEffect.isHidden
+            let bottomEffectHidden = scroll.bottomEdgeEffect.isHidden
+            // A solid surface classifies the DOM edge independently. A hidden effect is
+            // still required for fallback paint or explicit ink, since it controls the
+            // effect and doesn't confirm when the native surface has been composited.
+            let top = topHistory.resolve(covered: viewport.covered.top, surface: evidence?.top,
+                                         effectHidden: topEffectHidden, finishedSettling: finishedSettling)
+            let bottom = bottomHistory.resolve(covered: viewport.covered.bottom, surface: evidence?.bottom,
+                                               effectHidden: bottomEffectHidden, finishedSettling: finishedSettling)
             #if DEBUG
             if BrowserChromeFixture.nativeOnly {
                 updateDiagnostic(top: top, bottom: bottom, status: .default)
@@ -218,7 +246,7 @@ struct BrowserWebViewport: UIViewControllerRepresentable {
             viewport.bottom.isHidden = bottom != .cover
 
             let next: UIStatusBarStyle
-            if top == .pinned, let luminance = evidence?.top.luminance {
+            if top == .pinned, topEffectHidden, let luminance = evidence?.top.luminance {
                 let threshold = explicitInk.map { $0 ? 0.191 : 0.168 } ?? 0.179
                 let light = luminance < threshold
                 explicitInk = light
