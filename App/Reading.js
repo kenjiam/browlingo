@@ -31,6 +31,7 @@
   let dictionaryStyles;
   let dictionaryTarget;
   let dictionaryObserver;
+  let stopWebLookupLayoutWatch;
   let stopEPUBLookupFontRefresh;
   let dictionarySerial = 0;
   const japaneseRun = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3099\u309a\u30fc\u3005\u303b\ufe00-\ufe0f\u{e0100}-\u{e01ef}]+/gu;
@@ -195,6 +196,8 @@
   function clearDictionarySelection() {
     stopEPUBLookupFontRefresh?.();
     stopEPUBLookupFontRefresh = undefined;
+    stopWebLookupLayoutWatch?.();
+    stopWebLookupLayoutWatch = undefined;
     dictionaryObserver?.disconnect();
     dictionaryObserver = undefined;
     if (!usesEPUBLookupOverlay) globalThis.CSS?.highlights?.delete(dictionaryHighlight);
@@ -273,16 +276,51 @@
     CSS.highlights.set(dictionaryHighlight, new Highlight(...ranges));
   }
 
-  function showWebDictionarySelection({ node, web }, segments, visible) {
+  function isCurrentWebDictionaryTarget({ node, web }) {
+    const current = captureWebDictionaryText(node, web.nodeOffset);
+    return current && current.root === web.root && current.text === web.text &&
+      current.pieces.length === web.pieces.length && current.pieces.every(({ node, from, to }, index) => {
+        const saved = web.pieces[index];
+        return node === saved.node && from === saved.from && to === saved.to;
+      });
+  }
+
+  function watchWebLookupLayout(target) {
+    const events = new AbortController();
+    const options = { signal: events.signal, passive: true };
+    let frame;
+    function revalidate() {
+      if (events.signal.aborted || frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        if (dictionaryTarget === target && !isCurrentWebDictionaryTarget(target)) clearDictionarySelection();
+      });
+    }
+
+    window.addEventListener("resize", revalidate, options);
+    window.visualViewport?.addEventListener("resize", revalidate, options);
+    document.fonts?.addEventListener("loadingdone", revalidate, options);
+    document.fonts?.addEventListener("loadingerror", revalidate, options);
+
+    // Observe the containing box for inline links. CSSOM edits that preserve its size have
+    // no resize notification and are rechecked on the next available layout or lookup event.
+    let box = target.web.root;
+    while (box && studyInlineDisplays.has(getComputedStyle(box).display)) box = box.parentElement;
+    const observer = box && globalThis.ResizeObserver ? new ResizeObserver(revalidate) : undefined;
+    observer?.observe(box);
+    stopWebLookupLayoutWatch = () => {
+      events.abort();
+      observer?.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }
+
+  function showWebDictionarySelection(target, segments, visible) {
     if (!Array.isArray(segments) || !segments.length || segments.length > 64) return;
     // An async lookup must not paint text across a new boundary or a moved or replaced node.
-    const current = captureWebDictionaryText(node, web.nodeOffset);
-    if (!current || current.root !== web.root || current.text !== web.text ||
-        current.pieces.length !== web.pieces.length || current.pieces.some(({ node, from, to }, index) => {
-          const saved = web.pieces[index];
-          return node !== saved.node || from !== saved.from || to !== saved.to;
-        })) return;
+    if (!isCurrentWebDictionaryTarget(target)) return;
 
+    const { web } = target;
     const ranges = [];
     let end = 0;
     let actual = "";
@@ -310,6 +348,7 @@
     }
     if (actual !== visible) return;
     showWebHighlight(ranges);
+    if (ranges.some(range => range.startContainer !== ranges[0].startContainer)) watchWebLookupLayout(target);
     if (globalThis.MutationObserver) {
       dictionaryObserver = new MutationObserver(clearDictionarySelection);
       const observed = new Set();
@@ -362,8 +401,7 @@
           (style.display !== "inline" && style.display !== "contents" &&
             !(element.localName === "ruby" && style.display === "ruby"))) return false;
       if ((style.transform && style.transform !== "none") ||
-          (style.position === "relative" && [style.top, style.right, style.bottom, style.left]
-            .some(offset => Math.abs(Number.parseFloat(offset)) > 0))) return false;
+          ["absolute", "fixed", "sticky"].includes(style.position)) return false;
       // Generated text can look like a separator without providing a DOM range.
       return ["::before", "::after"].every(pseudo => {
         const content = getComputedStyle(element, pseudo).content;
@@ -392,6 +430,21 @@
       return Array.from(measuring.getClientRects()).find(rect => rect.width > 0 && rect.height > 0);
     }
 
+    function hasDisplacedInline(element, tolerance) {
+      let shift = 0;
+      for (; element && element !== root; element = element.parentElement) {
+        const style = styleOf(element);
+        if (style.position !== "relative") continue;
+        const offsets = [style.top, style.right, style.bottom, style.left];
+        shift += Math.max(...offsets.map(value => {
+          if (value === "auto") return 0;
+          return value?.endsWith("px") ? Math.abs(Number.parseFloat(value)) : Infinity;
+        }));
+        if (shift > tolerance) return true;
+      }
+      return false;
+    }
+
     function joinsAcross(first, second) {
       // The word segmenter already sees real whitespace. Measure only seams that could fuse.
       if (!first.node.data[first.to - 1].trim() || !second.node.data[second.from].trim()) return true;
@@ -409,7 +462,11 @@
       const secondSize = b[blockEnd] - b[blockStart];
       const smaller = Math.min(firstSize, secondSize);
       const overlap = Math.min(a[blockEnd], b[blockEnd]) - Math.max(a[blockStart], b[blockStart]);
+      const tolerance = Math.max(1, smaller / 4);
       if (overlap < smaller / 2) {
+        // A displaced inline can resemble a new line even though it never wrapped.
+        if (hasDisplacedInline(first.node.parentElement, tolerance) ||
+            hasDisplacedInline(second.node.parentElement, tolerance)) return false;
         // Allow the next line in the writing mode's block direction. Its inline position resets.
         const lineSize = Math.max(firstSize, secondSize, ...[firstStyle, secondStyle, styleOf(root)]
           .map(style => Number.parseFloat(style.lineHeight) || 0));
@@ -420,7 +477,7 @@
       const inlineStart = vertical ? "top" : "left";
       const inlineEnd = vertical ? "bottom" : "right";
       const gap = Math.max(a[inlineStart], b[inlineStart]) - Math.min(a[inlineEnd], b[inlineEnd]);
-      return gap <= Math.max(1, smaller / 4);
+      return gap <= tolerance;
     }
 
     function side(backward) {

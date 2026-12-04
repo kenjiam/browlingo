@@ -298,6 +298,58 @@ async function verifyInlineLookup(page) {
   }, beforeSpacingChange.dictionaryContext), false);
 
   await page.evaluate(() => {
+    document.body.innerHTML = '<style id="layout-rules">p { font:18px monospace; text-align:start }</style>' +
+      '<p id="small-shift"><span>bruis</span><strong style="position:relative;top:-1px">ing</strong></p>' +
+      '<p id="relative-gap"><span>law</span><strong style="position:relative;left:36px">makers</strong></p>' +
+      '<p id="shifted-row"><span>law</span><strong style="position:relative;top:24px">makers</strong></p>' +
+      '<p id="out-of-flow" style="position:relative"><span>law</span>' +
+      '<strong style="position:absolute">makers</strong></p>' +
+      '<p id="intrinsic" style="width:max-content"><a href="#target"><span>law</span><strong>makers</strong></a></p>' +
+      '<p id="fixed" style="width:250px"><span>law</span><strong>makers</strong></p>';
+  });
+  for (const part of ["span", "strong"]) {
+    const lookup = await tap("#small-shift " + part);
+    assert.deepEqual(lookup.candidates, ["bruising"]);
+    assert.deepEqual(await page.evaluate(({ unit }) => {
+      browlingoShowDictionarySelection(unit, 1, [[0, 8]], "bruising");
+      return [...CSS.highlights.get("browlingo-dictionary-selection")].map(range => range.toString());
+    }, lookup.dictionaryContext), ["bruis", "ing"]);
+  }
+  for (const id of ["relative-gap", "shifted-row", "out-of-flow"]) {
+    assert.deepEqual((await tap("#" + id + " strong")).candidates, ["makers"], id);
+  }
+
+  for (const [id, changesSize] of [["intrinsic", true], ["fixed", false]]) {
+    const lookup = await tap("#" + id + " strong");
+    assert.equal(lookup.dictionaryContext.text, "lawmakers");
+    const layout = await page.evaluate(async ({ id, unit }) => {
+      const name = "browlingo-dictionary-selection";
+      browlingoShowDictionarySelection(unit, 1, [[0, 9]], "lawmakers");
+      // Deliver the observer's initial notification before inserting a CSSOM-only rule.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const marked = [...CSS.highlights.get(name)].map(range => range.toString());
+      const paragraph = document.querySelector("#" + id);
+      const before = paragraph.getBoundingClientRect().width;
+      const sheet = document.querySelector("#layout-rules").sheet;
+      sheet.insertRule("#" + id + " strong { margin-left:36px }", sheet.cssRules.length);
+      const after = paragraph.getBoundingClientRect().width;
+      const prefix = paragraph.querySelector("span").getBoundingClientRect();
+      const suffix = paragraph.querySelector("strong").getBoundingClientRect();
+      return { marked, boxChange: after - before, gap: suffix.left - prefix.right };
+    }, { id, unit: lookup.dictionaryContext.unit });
+    assert.deepEqual(layout.marked, ["law", "makers"]);
+    assert.ok(layout.gap >= 35);
+    assert.equal(layout.boxChange >= 35, changesSize);
+    if (!changesSize) {
+      // A same-size CSSOM change has no dedicated event. A real viewport resize revalidates it.
+      const size = page.viewportSize();
+      await page.setViewportSize({ width: size.width - 1, height: size.height });
+    }
+    await page.waitForFunction(() => !CSS.highlights.has("browlingo-dictionary-selection"), null, { timeout: 5000 });
+    assert.deepEqual((await tap("#" + id + " strong")).candidates, ["makers"]);
+  }
+
+  await page.evaluate(() => {
     document.body.innerHTML = '<p><a id="ruby" href="#target"><ruby>食<rt>た</rt></ruby>' +
       '<strong>べ</strong>なかった</a></p><p id="ruby-plain">食べなかった</p><p id="target">Destination</p>';
     window.linkActivations = 0;
