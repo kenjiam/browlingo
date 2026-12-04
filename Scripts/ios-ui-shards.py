@@ -39,6 +39,7 @@ SHARDS = {
         "testReadingTranslationOnLiveFixtureThread": (
             "browser-live-translation-stale", "browser-live-translation-refreshed",
         ),
+        "testEnglishLookupShowsPackStateAndKeepsExactSensesFirst": (),
     },
     "study": {
         "testTextImportPickerPreviewReviewAndRepeat": (

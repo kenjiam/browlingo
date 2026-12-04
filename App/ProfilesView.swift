@@ -140,10 +140,12 @@ struct SettingsView<InstalledDictionaries: View>: View {
             .pickerStyle(.menu)
             .accessibilityValue(inflectionValue(active.inflectionLanguage))
             .accessibilityIdentifier("profile.inflection-language")
-            if let language = active.inflectionLanguage, !library.supportsInflection(language) {
-                Text("Exact lookup is available while this language’s rules are missing.")
+            if let status = library.inflectedLookupStatus.label {
+                Text(status)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+            }
+            if case .missing = library.inflectedLookupStatus {
                 NavigationLink("Download language rules") { LanguagePacksView(library: library) }
             }
         }

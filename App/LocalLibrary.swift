@@ -266,6 +266,12 @@ actor LocalLibrary {
                     PRAGMA user_version = 12;
                     """)
             }
+            if version < 13 {
+                try db.execute("""
+                    ALTER TABLE definitions ADD COLUMN structured_pos TEXT NOT NULL DEFAULT '';
+                    PRAGMA user_version = 13;
+                    """)
+            }
         }
         database = db
         return db
@@ -329,8 +335,9 @@ actor LocalLibrary {
             var count = 0
             var examined = 0
             try db.evaluate("""
-                INSERT INTO definitions(dictionary_id, term, reading, term_key, reading_key, text, score, inflection_tags)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO definitions(dictionary_id, term, reading, term_key, reading_key, text, score,
+                                        inflection_tags, structured_pos)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """) { statement in
                 for bank in archive.banks {
                     try autoreleasepool {
@@ -350,6 +357,7 @@ actor LocalLibrary {
                             try Database.bind(row.text, to: 6, in: statement)
                             try Database.check(sqlite3_bind_double(statement, 7, row.score))
                             try Database.bind(row.inflectionTags, to: 8, in: statement)
+                            try Database.bind(row.structuredPOS, to: 9, in: statement)
                             try Database.check(sqlite3_step(statement), SQLITE_DONE)
                             try Database.check(sqlite3_reset(statement))
                             count += 1
@@ -415,14 +423,18 @@ actor LocalLibrary {
             // A legacy match can still succeed if loading dictionary assignments fails.
             let sources = progress == nil ? Result { try profileDictionaries(in: db) } : nil
             var state: DictionaryLookupProgress
+            var inflectionIndexReady: Bool?
             if let progress {
                 state = progress
             } else {
                 var match: IndependentDictionaryMatch?
                 if let input = request.dictionaryInput, let sources = try? sources?.get() {
                     if let rules {
-                        match = try? IndependentDictionary(pack: rules).lookup(input, profile: learningProfile,
-                                                                               dictionaries: sources, in: db)
+                        let index = IndependentDictionary(pack: rules)
+                        let ready = (try? index.isReady(in: db)) ?? false
+                        inflectionIndexReady = ready
+                        match = try? index.lookup(input, profile: learningProfile, dictionaries: sources,
+                                                  in: db, indexReady: ready)
                     }
                     if match == nil {
                         match = try? IndependentDictionary.exact.lookup(input, profile: learningProfile,
@@ -457,7 +469,8 @@ actor LocalLibrary {
                 }
             }
             return DictionaryLookupPage(definitions: definitions, selection: state.selection,
-                                        hasMore: state.lookahead != nil, progress: state, setup: setup)
+                                        hasMore: state.lookahead != nil, progress: state, setup: setup,
+                                        inflectionIndexReady: inflectionIndexReady)
         }
     }
 
@@ -1596,6 +1609,7 @@ private struct DictionaryRow {
     let text: String
     let score: Double
     let inflectionTags: String
+    let structuredPOS: String
 
     init?(_ value: Any) throws {
         guard let row = value as? [Any], row.count == 8,
@@ -1633,6 +1647,10 @@ private struct DictionaryRow {
         let tags = metadata.utf8.count <= 1_024
             ? metadata.split(whereSeparator: \.isWhitespace).prefix(32).map(String.init).filter(PackJSON.identifier) : []
         self.inflectionTags = tags.isEmpty ? "" : " " + tags.joined(separator: " ") + " "
+        // Legacy tags can include display labels. Only use the term bank's rules field as POS evidence.
+        let structured = rules.utf8.count <= 1_024 && !rules.contains("\0")
+            ? rules.split(whereSeparator: \.isWhitespace) : []
+        self.structuredPOS = structured.count <= 32 ? structured.joined(separator: " ") : ""
     }
 
     private static func append(_ text: String, to result: inout String, budget: inout Int) {

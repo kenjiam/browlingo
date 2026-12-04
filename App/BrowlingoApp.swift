@@ -21,18 +21,41 @@ struct LookupPanel {
     var selection: DictionarySelection?
     var message: String?
     var setup: DictionaryLookupSetup?
+    var inflectionIndexReady: Bool?
     var savedDecks: [Int64: Set<Int64>] = [:]
     var hasMoreDefinitions = false
     var isLoadingMore = false
 }
 
+enum InflectedLookupStatus {
+    case exactOnly, installedNotSelected, missing(InflectionLanguage), noDictionary(InflectionLanguage)
+    case preparing(InflectionLanguage), unavailable(InflectionLanguage), ready(InflectionLanguage)
+
+    var label: LocalizedStringKey? {
+        switch self {
+        case .exactOnly: nil
+        case .installedNotSelected: "This profile uses exact matches only. Select an installed language under Inflected lookup to use its rules."
+        case .missing(let language): "\(language.title) rules are missing. Exact lookup is available."
+        case .noDictionary(let language): "This profile has no enabled \(language.title) dictionary."
+        case .preparing(let language): "Preparing \(language.title) inflected lookup. Exact lookup is available."
+        case .unavailable(let language): "\(language.title) inflected lookup is unavailable. Exact lookup is available."
+        case .ready(let language): "\(language.title) inflected lookup is ready."
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class LibraryModel {
+    private enum IndexState {
+        case preparing, unavailable(LanguagePackRelease), ready(LanguagePackRelease)
+    }
+
     private let directory: URL
     private let catalog: LocalLibrary
     private let packStore: LanguagePackStore
     private(set) var installedPacks: [InflectionLanguage: InstalledLanguageRules] = [:]
+    private var inflectionIndexState = IndexState.preparing
     private(set) var packOperation: InflectionLanguage?
     private(set) var checkingPackCatalog = false
     private(set) var catalogLanguages: [InflectionLanguage] = []
@@ -221,6 +244,21 @@ final class LibraryModel {
         installedPacks[language] != nil
     }
 
+    var inflectedLookupStatus: InflectedLookupStatus {
+        guard let language = activeProfile?.inflectionLanguage else {
+            return installedPacks.isEmpty ? .exactOnly : .installedNotSelected
+        }
+        guard let pack = installedPacks[language] else { return .missing(language) }
+        guard dictionaries.contains(where: { $0.enabled && $0.termLanguage?.primary == language.rawValue }) else {
+            return .noDictionary(language)
+        }
+        switch inflectionIndexState {
+        case .unavailable(let release) where release == pack.release: return .unavailable(language)
+        case .ready(let release) where release == pack.release: return .ready(language)
+        default: return .preparing(language)
+        }
+    }
+
     private func changeProfile(_ update: () async throws -> Void) async {
         guard activeProfile != nil, !profileControlsDisabled else { return }
         changingProfile = true
@@ -269,6 +307,7 @@ final class LibraryModel {
 
     private func prepareDictionaryIndex() {
         dictionaryIndexTask?.cancel()
+        inflectionIndexState = .preparing
         guard !dictionaries.isEmpty else { return }
         // The cache is shared by profiles. Yield between commits so reading and imports can proceed.
         let catalog = catalog
@@ -282,8 +321,9 @@ final class LibraryModel {
                         try await Task.sleep(for: .milliseconds(15))
                     }
                 }
+                if !Task.isCancelled, let pack { inflectionIndexState = .ready(pack.release) }
             } catch {
-                // Exact SQLite lookup remains available while an index is unavailable.
+                if !Task.isCancelled, let pack { inflectionIndexState = .unavailable(pack.release) }
             }
         }
     }
@@ -485,6 +525,11 @@ final class LibraryModel {
         fetchDefinitions(for: current, pageSize: 24)
     }
 
+    func retryEmptyLookup(_ id: UUID) {
+        guard let panel = popup, panel.id == id, panel.definitions?.isEmpty == true else { return }
+        showLookup(panel.request)
+    }
+
     private func fetchDefinitions(for panel: LookupPanel, pageSize: Int) {
         let storage = storage
         let rules = activeProfile?.inflectionLanguage.flatMap { installedPacks[$0] }
@@ -505,7 +550,7 @@ final class LibraryModel {
                 popup?.isLoadingMore = false
                 if definitions.isEmpty, initial {
                     popup?.setup = page.setup
-                    if page.setup == nil { popup?.message = String(localized: "No definition found.") }
+                    popup?.inflectionIndexReady = page.inflectionIndexReady
                 }
             } catch {
                 guard !Task.isCancelled, popup?.id == panel.id else { return }
@@ -1506,6 +1551,8 @@ private struct DictionaryLookupContent: View {
                         Text(message).font(.subheadline)
                     } else if let setup = popup.setup {
                         setupContent(setup)
+                    } else if popup.definitions?.isEmpty == true {
+                        emptyLookup
                     } else if let definitions = popup.definitions {
                         destinationMenu
                         ScrollView {
@@ -1545,6 +1592,8 @@ private struct DictionaryLookupContent: View {
                 Text(message).font(.subheadline)
             } else if let setup = popup.setup {
                 setupContent(setup)
+            } else if popup.definitions?.isEmpty == true {
+                emptyLookup
             } else if let definition = popup.definitions?.first {
                 definitionRow(definition, lines: 3)
                 HStack {
@@ -1563,6 +1612,21 @@ private struct DictionaryLookupContent: View {
             } else {
                 ProgressView("Looking up…").font(.subheadline)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var emptyLookup: some View {
+        Text("No definition found.").font(.subheadline)
+        let status = library.inflectedLookupStatus
+        switch status {
+        case .ready where popup.inflectionIndexReady != false:
+            EmptyView()
+        case .ready:
+            if let label = status.label { Text(label).font(.footnote).foregroundStyle(.secondary) }
+            Button("Try Again") { library.retryEmptyLookup(popup.id) }.buttonStyle(.bordered)
+        default:
+            if let label = status.label { Text(label).font(.footnote).foregroundStyle(.secondary) }
         }
     }
 

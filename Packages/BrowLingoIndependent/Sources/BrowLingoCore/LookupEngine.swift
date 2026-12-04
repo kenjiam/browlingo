@@ -34,7 +34,10 @@ public struct LookupEngine: Sendable {
         let languageOrder: Int
         let span: TextSpan
         let glossKey: String?
+        let partCompatibility: PartCompatibility
     }
+
+    private enum PartCompatibility { case compatible, unknown, incompatible }
 
     private struct Pending {
         let hit: Hit
@@ -181,13 +184,15 @@ public struct LookupEngine: Sendable {
         for probe in admitted {
             for row in (initial.rows[probe.key] ?? []).prefix(Limits.rowsPerKey) {
                 let part = probe.derivation?.part
-                guard probe.derivation == nil || accepts(part, entry: row.entry) else { continue }
+                let compatibility = compatibility(with: part, entry: row.entry)
+                guard compatibility != .incompatible else { continue }
                 let kind: MatchKind = probe.derivation == nil ? row.kind : .morphology
                 let evidence = MatchEvidence(kind: kind, steps: probe.derivation?.steps ?? [],
                                              expectedPartOfSpeech: part, referenceSources: [])
                 let hit = Hit(row: row, evidence: evidence, language: probe.key.language,
                               languageOrder: probe.languageOrder, span: probe.span,
-                              glossKey: probe.key.lane == .gloss ? probe.key.term : nil)
+                              glossKey: probe.key.lane == .gloss ? probe.key.term : nil,
+                              partCompatibility: compatibility)
                 accept(hit, seen: [row.source], pending: &pending)
             }
         }
@@ -205,14 +210,16 @@ public struct LookupEngine: Sendable {
                     guard !task.seen.contains(row.source) else { continue }
                     let prior = task.hit.evidence
                     let part = task.reference.partOfSpeech ?? prior.expectedPartOfSpeech
-                    guard accepts(part, entry: row.entry) else { continue }
+                    let compatibility = compatibility(with: part, entry: row.entry)
+                    guard compatibility != .incompatible else { continue }
                     let referenceStep = task.reference.explanation.isEmpty
                         ? "dictionary-reference" : "dictionary-reference: " + task.reference.explanation
                     let evidence = MatchEvidence(kind: .reference, steps: prior.steps + [referenceStep],
                                                  expectedPartOfSpeech: part,
                                                  referenceSources: prior.referenceSources + [task.hit.row.source])
                     let hit = Hit(row: row, evidence: evidence, language: task.hit.language,
-                                  languageOrder: task.hit.languageOrder, span: task.hit.span, glossKey: nil)
+                                  languageOrder: task.hit.languageOrder, span: task.hit.span, glossKey: nil,
+                                  partCompatibility: compatibility)
                     accept(hit, seen: task.seen.union([row.source]), pending: &next)
                 }
             }
@@ -265,9 +272,14 @@ public struct LookupEngine: Sendable {
                             candidates: candidates, isTruncated: isTruncated)
     }
 
-    private func accepts(_ part: PartOfSpeech?, entry: DictionaryEntry) -> Bool {
-        guard settings.enforcePartOfSpeech, let part, let recorded = entry.partOfSpeech else { return true }
-        return part == recorded
+    private func compatibility(with part: PartOfSpeech?, entry: DictionaryEntry) -> PartCompatibility {
+        guard settings.enforcePartOfSpeech, let part else { return .unknown }
+        if let structured = entry.structuredPartOfSpeech {
+            if structured.parts.contains(part) { return .compatible }
+            return structured.hasUnrecognizedLabels || structured.parts.isEmpty ? .unknown : .incompatible
+        }
+        guard let recorded = entry.partOfSpeech else { return .unknown }
+        return part == recorded ? .compatible : .incompatible
     }
 
     private func group(_ hits: [Hit], requestedReading: [String: String],
@@ -360,6 +372,9 @@ public struct LookupEngine: Sendable {
         if reading != otherReading { return reading }
         if lhs.row.priority != rhs.row.priority { return lhs.row.priority < rhs.row.priority }
         if lhs.languageOrder != rhs.languageOrder { return lhs.languageOrder < rhs.languageOrder }
+        if lhs.evidence.kind == .morphology, lhs.partCompatibility != rhs.partCompatibility {
+            return lhs.partCompatibility == .compatible
+        }
         if lhs.row.source.dictionaryID != rhs.row.source.dictionaryID {
             return lhs.row.source.dictionaryID < rhs.row.source.dictionaryID
         }

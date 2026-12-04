@@ -466,7 +466,94 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
-    private func installPack(in app: XCUIApplication, code: String, language: String, capture: Bool = false) {
+    func testEnglishLookupShowsPackStateAndKeepsExactSensesFirst() {
+        let app = startApp(language: "en")
+        openSettings(.installedDictionaries, in: app)
+        app.buttons["Import test dictionary"].tap()
+        XCTAssertTrue(app.staticTexts["Browlingo English Fixture"].waitForExistence(timeout: 10))
+        installPack(in: app, code: "en", language: "English", activate: false)
+
+        let installed = "This profile uses exact matches only. Select an installed language under Inflected lookup to use its rules."
+        XCTAssertTrue(app.staticTexts[installed].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Browser"].tap()
+        submitManualLookup("lawmakers", in: app)
+        let popup = lookupCard(in: app)
+        XCTAssertTrue(popup.staticTexts["No definition found."].waitForExistence(timeout: 5))
+        XCTAssertTrue(popup.staticTexts[installed].exists)
+        app.buttons["page-tools.done"].tap()
+
+        submitManualLookup("bruising", in: app)
+        XCTAssertTrue(text(in: popup, containing: "Relentless and exhausting in effect.").waitForExistence(timeout: 5))
+        XCTAssertTrue(text(in: popup, containing: "Discoloration left by an impact.").exists)
+        XCTAssertFalse(text(in: popup, containing: "To injure tissue by impact.").exists)
+        app.buttons["page-tools.done"].tap()
+
+        showSettingsHome(in: app)
+        chooseProfileOption(in: app, picker: "profile.inflection-language", option: "English")
+        XCTAssertTrue(app.staticTexts["English inflected lookup is ready."].waitForExistence(timeout: 8))
+        app.tabBars.buttons["Browser"].tap()
+        submitManualLookup("lawmakers", in: app)
+        XCTAssertTrue(text(in: popup, containing: "A person who helps make laws.").waitForExistence(timeout: 5))
+        app.buttons["page-tools.done"].tap()
+        submitManualLookup("bruising", in: app)
+        let derived = text(in: popup, containing: "To injure tissue by impact.")
+        for _ in 0..<3 {
+            if derived.exists { break }
+            popup.swipeUp()
+        }
+        XCTAssertTrue(derived.waitForExistence(timeout: 5))
+        app.buttons["page-tools.done"].tap()
+        submitManualLookup("unsampledword", in: app)
+        XCTAssertTrue(popup.staticTexts["No definition found."].waitForExistence(timeout: 5))
+        XCTAssertFalse(popup.staticTexts[installed].exists)
+        app.buttons["page-tools.done"].tap()
+
+        switchBrowserMode(in: app)
+        let web = app.webViews.firstMatch
+        let bruising = web.staticTexts["bruising"]
+        revealTranslationContent(bruising, scrollingDown: true, in: web)
+        XCTAssertTrue(bruising.isHittable)
+        bruising.tap()
+        XCTAssertTrue(text(in: popup, containing: "Relentless and exhausting in effect.").waitForExistence(timeout: 5))
+        XCTAssertFalse(text(in: popup, containing: "To injure tissue by impact.").exists)
+        popup.buttons["lookup.expand"].tap()
+        let details = app.navigationBars["Dictionary lookup"]
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        for gloss in ["Relentless and exhausting in effect.", "Discoloration left by an impact.",
+                      "To injure tissue by impact."] {
+            let visible = text(in: popup, containing: gloss)
+            for _ in 0..<3 {
+                if visible.exists { break }
+                popup.swipeUp()
+            }
+            XCTAssertTrue(visible.exists)
+        }
+        XCTAssertFalse(text(in: popup, containing: "A noun-only mark from impact.").exists)
+        popup.buttons["lookup.close"].tap()
+        XCTAssertTrue(details.waitForNonExistence(timeout: 5))
+        popup.buttons["lookup.close"].tap()
+
+        let lawmakers = web.staticTexts["lawmakers"]
+        revealTranslationContent(lawmakers, scrollingDown: true, in: web)
+        XCTAssertTrue(lawmakers.isHittable)
+        lawmakers.tap()
+        XCTAssertTrue(popup.staticTexts["lawmaker"].waitForExistence(timeout: 5))
+        XCTAssertTrue(text(in: popup, containing: "A legislator in a second synthetic entry.").exists)
+    }
+
+    @MainActor
+    private func submitManualLookup(_ word: String, in app: XCUIApplication) {
+        app.buttons["browser.page-tools"].tap()
+        app.buttons["Look Up Word"].tap()
+        let field = app.textFields["browser.lookup-input"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(word + "\n")
+    }
+
+    @MainActor
+    private func installPack(in app: XCUIApplication, code: String, language: String,
+                             capture: Bool = false, activate: Bool = true) {
         openSettings(.languagePacks, in: app)
         let status = app.staticTexts["pack.status.\(code)"]
         XCTAssertTrue(status.waitForExistence(timeout: 5))
@@ -477,6 +564,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(installed.waitForExistence(timeout: 10))
         if capture { attach("language-pack-management") }
         showSettingsHome(in: app)
+        guard activate else { return }
         if capture {
             XCTAssertTrue(profilePicker(in: app, id: "profile.inflection-language", value: "Exact matches only")
                 .waitForExistence(timeout: 5))

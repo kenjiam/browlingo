@@ -609,6 +609,7 @@ final class LibraryTests: XCTestCase {
             try seedLibrary(at: directory.appending(path: "library.sqlite"), sql: """
                 ALTER TABLE definitions DROP COLUMN inflection_classes;
                 ALTER TABLE definitions DROP COLUMN inflection_tags;
+                ALTER TABLE definitions DROP COLUMN structured_pos;
                 ALTER TABLE dictionaries DROP COLUMN source_language;
                 ALTER TABLE study_profiles DROP COLUMN inflection_language;
                 ALTER TABLE profile_dictionaries DROP COLUMN inflection_language;
@@ -652,6 +653,7 @@ final class LibraryTests: XCTestCase {
             try seedLibrary(at: directory.appending(path: "library.sqlite"), sql: """
                 UPDATE definitions SET inflection_classes = 1 WHERE term = '食べる';
                 ALTER TABLE definitions DROP COLUMN inflection_tags;
+                ALTER TABLE definitions DROP COLUMN structured_pos;
                 ALTER TABLE dictionaries DROP COLUMN source_language;
                 ALTER TABLE study_profiles DROP COLUMN inflection_language;
                 ALTER TABLE profile_dictionaries DROP COLUMN inflection_language;
@@ -824,6 +826,106 @@ final class LibraryTests: XCTestCase {
                                                              progress: nil, pageSize: 8)
             XCTAssertEqual(Set(ambiguous.definitions.map(\.term)), ["she had", "she would"])
             XCTAssertEqual(ambiguous.selection?.segments, [NSRange(location: 0, length: 5)])
+        }
+    }
+
+    func testEnglishStructuredPartsAndIndexReadinessOnFieldAndTapRoutes() async throws {
+        try await withLibrary { directory, library in
+            let dictionary = try await library.importArchive(at: fixture("TestEnglishInflectionDictionary"))
+            let rules = try independentFixture("en")
+            let bruising = LookupRequest(candidates: ["bruising"], upperHalf: true, japanese: nil,
+                                         dictionaryInput: .field("bruising"))
+            let sentence = "🌱 The lawmakers arrived."
+            let span = (sentence as NSString).range(of: "lawmakers")
+            let input = try XCTUnwrap(DictionaryInput.tap(in: sentence, at: span.location + 2, kind: .web,
+                                                         documentID: "fixture", unitID: "one"))
+            let lawmakers = LookupRequest(candidates: ["lawmakers"], upperHalf: true, japanese: nil, dictionaryInput: input)
+            let exactGlosses = ["Relentless and exhausting in effect.", "Discoloration left by an impact."]
+            let exact = try await library.lookupPage(bruising, progress: nil, pageSize: 8)
+            XCTAssertEqual(exact.definitions.map(\.text), exactGlosses)
+            XCTAssertNil(exact.inflectionIndexReady)
+            try await library.setInflectionLanguage(.english)
+            try await finishDictionaryIndex(library)
+            let preparing = try await library.lookupPage(lawmakers, rules: rules, progress: nil, pageSize: 8)
+            XCTAssertEqual(preparing.inflectionIndexReady, false)
+            XCTAssertTrue(preparing.definitions.isEmpty)
+            try await finishDictionaryIndex(library, using: IndependentDictionary(pack: rules))
+
+            let first = try await library.lookupPage(bruising, rules: rules, progress: nil, pageSize: 1)
+            XCTAssertEqual(first.inflectionIndexReady, true)
+            XCTAssertEqual(first.definitions.map(\.text), [exactGlosses[0]])
+            XCTAssertEqual(first.selection?.text, "bruising")
+            let rest = try await library.lookupPage(bruising, rules: rules, progress: first.progress, pageSize: 8)
+            let additional = [exactGlosses[1], "To injure tissue by impact.", "An untagged injury with discoloration."]
+            XCTAssertEqual(rest.definitions.map(\.text), additional)
+            for line in ["The tool is bruising the fruit.", "They had a bruising debate."] {
+                let range = (line as NSString).range(of: "bruising")
+                let tap = try XCTUnwrap(DictionaryInput.tap(in: line, at: range.location + 2, kind: .web,
+                                                           documentID: "fixture", unitID: "two"))
+                let request = LookupRequest(candidates: ["bruising"], upperHalf: true, japanese: nil, dictionaryInput: tap)
+                let match = try await library.lookupPage(request, rules: rules, progress: nil, pageSize: 8)
+                XCTAssertEqual(match.definitions.map(\.text), [exactGlosses[0]] + additional)
+                XCTAssertEqual(match.selection?.segments, [range])
+            }
+
+            let reopened = LocalLibrary(directory: directory)
+            let active = try await reopened.profiles().active
+            XCTAssertEqual(active.inflectionLanguage, .english)
+            let plural = try await reopened.lookupPage(lawmakers, rules: rules, progress: nil, pageSize: 8)
+            XCTAssertEqual(plural.inflectionIndexReady, true)
+            XCTAssertEqual(plural.selection?.segments, [span])
+            XCTAssertEqual(plural.definitions.map(\.text), [
+                "A legislator in a second synthetic entry.", "A person who helps make laws.",
+                "An entry with an unsupported rule label.", "An entry with mixed uncertain coverage.",
+            ])
+            let exactNoun = LookupRequest(candidates: ["bruise"], upperHalf: true, japanese: nil,
+                                           dictionaryInput: .field("bruise"))
+            let base = try await reopened.lookupPage(exactNoun, rules: rules, progress: nil, pageSize: 8)
+            XCTAssertTrue(base.definitions.contains { $0.text == "A noun-only mark from impact." })
+            try await reopened.setDictionary(dictionary.id, enabled: false)
+            let disabled = try await reopened.lookupPage(lawmakers, rules: rules, progress: nil, pageSize: 8)
+            XCTAssertTrue(disabled.definitions.isEmpty)
+            XCTAssertEqual(disabled.setup, .dictionaryAssignments)
+        }
+    }
+
+    func testVersionTwelveDictionaryKeepsReadyIndexAndReviewAfterPOSMigration() async throws {
+        try await withLibrary { directory, library in
+            let dictionary = try await library.importArchive(at: fixture("TestEnglishInflectionDictionary"))
+            let rules = try independentFixture("en")
+            try await library.setInflectionLanguage(.english)
+            try await finishDictionaryIndex(library)
+            try await finishDictionaryIndex(library, using: IndependentDictionary(pack: rules))
+            let saved = try await library.lookup(["lawmaker"])
+            let definition = try XCTUnwrap(saved.first)
+            var overview = try await library.learningOverview()
+            let deck = try XCTUnwrap(overview.selectedDeckID)
+            try await library.assignDeckLanguage(deck, language: try XCTUnwrap(LanguageTag("en")))
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            try await library.save(definition, to: deck, now: now)
+            let due = try await library.nextReview(in: deck, now: now)
+            let next = try await library.grade(try XCTUnwrap(due), as: .good, now: now)
+            try seedLibrary(at: directory.appending(path: "library.sqlite"), sql: """
+                ALTER TABLE definitions DROP COLUMN structured_pos;
+                PRAGMA user_version = 12;
+                """)
+
+            let reopened = LocalLibrary(directory: directory)
+            let imported = try await reopened.dictionaries()
+            XCTAssertEqual(imported, [dictionary])
+            let profile = try await reopened.profiles().active
+            XCTAssertEqual(profile.inflectionLanguage, .english)
+            let request = LookupRequest(candidates: ["bruising"], upperHalf: true, japanese: nil,
+                                        dictionaryInput: .field("bruising"))
+            let match = try await reopened.lookupPage(request, rules: rules, progress: nil, pageSize: 8)
+            XCTAssertEqual(match.inflectionIndexReady, true)
+            XCTAssertTrue(match.definitions.contains { $0.text == "A noun-only mark from impact." },
+                          "Legacy tags alone cannot prove the structured POS of this entry.")
+            overview = try await reopened.learningOverview(now: now)
+            XCTAssertEqual(overview.selectedDeckID, deck)
+            let reviewed = try await reopened.nextReview(in: deck, now: next)
+            XCTAssertEqual(reviewed?.word.term, "lawmaker")
+            XCTAssertEqual(reviewed?.intervalSeconds, 86_400)
         }
     }
 

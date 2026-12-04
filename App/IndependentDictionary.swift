@@ -50,6 +50,7 @@ struct DictionaryLookupPage: Sendable {
     let hasMore: Bool
     let progress: DictionaryLookupProgress
     let setup: DictionaryLookupSetup?
+    let inflectionIndexReady: Bool?
 }
 
 enum DictionaryLookupSetup: Equatable, Sendable {
@@ -244,16 +245,8 @@ struct IndependentDictionary: Sendable {
         return true
     }
 
-    func lookup(_ input: DictionaryInput, profile: String, dictionaries: [ProfileDictionary],
-                in db: Database) throws -> IndependentDictionaryMatch? {
-        var languages: [String] = []
-        for dictionary in dictionaries where dictionary.enabled {
-            guard let language = dictionary.termLanguage?.primary,
-                  Self.supportedLanguages.contains(language), !languages.contains(language) else { continue }
-            languages.append(language)
-        }
-        guard !languages.isEmpty, packLanguage.map(languages.contains) ?? true else { return nil }
-        let ready = try db.evaluate("""
+    func isReady(in db: Database) throws -> Bool {
+        try db.evaluate("""
             SELECT count(*) FROM independent_lookup_state
             WHERE revision IN (?1, ?2) AND cursor >= COALESCE((SELECT max(id) FROM definitions), 0)
             """) { statement in
@@ -262,7 +255,18 @@ struct IndependentDictionary: Sendable {
             try Database.check(sqlite3_step(statement), SQLITE_ROW)
             return sqlite3_column_int(statement, 0) == (packLanguage == nil ? 1 : 2)
         }
-        guard ready else { return nil }
+    }
+
+    func lookup(_ input: DictionaryInput, profile: String, dictionaries: [ProfileDictionary],
+                in db: Database, indexReady: Bool? = nil) throws -> IndependentDictionaryMatch? {
+        var languages: [String] = []
+        for dictionary in dictionaries where dictionary.enabled {
+            guard let language = dictionary.termLanguage?.primary,
+                  Self.supportedLanguages.contains(language), !languages.contains(language) else { continue }
+            languages.append(language)
+        }
+        guard !languages.isEmpty, packLanguage.map(languages.contains) ?? true,
+              try indexReady ?? isReady(in: db) else { return nil }
 
         // The enclosing synchronous read transaction pins the definitions and profile across every batch.
         let generations = Generations(dictionaries: 0, settings: 0)
@@ -364,7 +368,8 @@ private final class SQLiteDictionaryIndex: LookupIndex, @unchecked Sendable {
                 )) hit
             )
             SELECT h.ordinal, h.dictionary_id, h.title, h.position, h.rank,
-                   d.id, d.term, d.reading, CASE WHEN h.rank < ?4 THEN d.text ELSE '' END, h.alias
+                   d.id, d.term, d.reading, CASE WHEN h.rank < ?4 THEN d.text ELSE '' END, h.alias,
+                   CASE WHEN h.rank < ?4 THEN d.structured_pos ELSE '' END
             FROM hits h JOIN definitions d ON d.id = h.definition_id
             WHERE h.rank <= ?4 ORDER BY h.ordinal, h.rank
             """) { statement in
@@ -383,15 +388,21 @@ private final class SQLiteDictionaryIndex: LookupIndex, @unchecked Sendable {
             while step == SQLITE_ROW {
                 try Task.checkCancellation()
                 let key = keys[Int(sqlite3_column_int64(statement, 0))]
-                let size = Int(sqlite3_column_bytes(statement, 8))
+                let size = Int(sqlite3_column_bytes(statement, 8)) + Int(sqlite3_column_bytes(statement, 10))
                 if Int(sqlite3_column_int(statement, 4)) > limit || count >= 8_192 || size > 8_388_608 - bytes {
                     saturated.insert(key)
                 } else {
                     let id = sqlite3_column_int64(statement, 5)
                     let reading = Database.text(statement, 7)
+                    let parts = Self.parts(Database.text(statement, 10), language: key.language)
+                    let singlePart = parts.flatMap { evidence in
+                        evidence.parts.count == 1 && !evidence.hasUnrecognizedLabels ? evidence.parts.first : nil
+                    }
                     let entry = DictionaryEntry(id: Self.sortableID(id), headword: Database.text(statement, 6),
                                                 reading: reading.isEmpty ? nil : reading,
-                                                senses: [Sense(Database.text(statement, 8))])
+                                                partOfSpeech: singlePart,
+                                                senses: [Sense(Database.text(statement, 8))],
+                                                structuredPartOfSpeech: parts)
                     let kind: MatchKind = key.lane == .reading ? .reading
                         : (sqlite3_column_int(statement, 9) == 1 ? .alias : .direct)
                     rows[key, default: []].append(IndexRow(
@@ -407,6 +418,23 @@ private final class SQLiteDictionaryIndex: LookupIndex, @unchecked Sendable {
             try Database.check(step, SQLITE_DONE)
             return IndexBatch(rows: rows, saturated: saturated)
         }
+    }
+
+    private static func parts(_ labels: String, language: String) -> StructuredPartOfSpeech? {
+        guard language == "en", !labels.isEmpty else { return nil }
+        var parts: Set<PartOfSpeech> = []
+        var hasUnrecognizedLabels = false
+        for label in labels.lowercased().split(whereSeparator: \.isWhitespace) {
+            switch label {
+            case "v", "v.", "verb": parts.insert(.verb)
+            case "n", "n.", "noun": parts.insert(.noun)
+            case "adj", "adj.", "adjective": parts.insert(.adjective)
+            case "adv", "adv.", "adverb": parts.insert(.adverb)
+            default: hasUnrecognizedLabels = true
+            }
+        }
+        guard !parts.isEmpty else { return nil }
+        return StructuredPartOfSpeech(parts: parts, hasUnrecognizedLabels: hasUnrecognizedLabels)
     }
 
     private static func sortableID(_ id: Int64) -> String {
