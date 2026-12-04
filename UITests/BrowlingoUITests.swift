@@ -903,6 +903,10 @@ final class BrowlingoUITests: XCTestCase {
         let oldPost = web.staticTexts["[Fixture ja] The tide chart makes a big difference today."]
         let unchangedReply = web.staticTexts["[Fixture ja] The lower trail is still dry."]
         XCTAssertTrue(oldPost.exists && unchangedReply.exists)
+        requestFixtureTranslation("Translate Page", in: app)
+        let restoreNotice = app.staticTexts["translation.message"]
+        XCTAssertTrue(restoreNotice.waitForExistence(timeout: 8))
+        XCTAssertEqual(restoreNotice.label, "Restore the original before starting another translation.")
         let update = web.buttons["Update fixture thread"]
         revealTranslationContent(update, scrollingDown: true, in: web)
         XCTAssertTrue(update.isHittable)
@@ -915,6 +919,7 @@ final class BrowlingoUITests: XCTestCase {
         let stale = app.staticTexts.matching(identifier: "translation.status")
             .matching(NSPredicate(format: "label == %@", "Page changed. Refresh translation.")).firstMatch
         XCTAssertTrue(stale.waitForExistence(timeout: 5))
+        XCTAssertFalse(restoreNotice.exists)
         attach("browser-live-translation-stale")
         let position = update.frame.minY - web.frame.minY
         translationMenuAction("Refresh Translation", in: app)

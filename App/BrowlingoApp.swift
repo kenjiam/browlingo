@@ -1001,10 +1001,19 @@ private struct BrowserView: View {
                     Text(translationStatusLabel(count: count, partial: partial))
                         .font(.footnote)
                         .accessibilityIdentifier("translation.status")
-                case .stale:
-                    Text("Page changed. Refresh translation.")
+                case .stale(let message):
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Page changed. Refresh translation.")
+                            .accessibilityIdentifier("translation.status")
+                        if let message {
+                            Text(verbatim: message).accessibilityIdentifier("translation.message")
+                        }
+                    }
+                    .font(.footnote)
+                case .restoreRequired:
+                    Text(verbatim: WebTranslationIssue.alreadyTranslated.localizedDescription)
                         .font(.footnote)
-                        .accessibilityIdentifier("translation.status")
+                        .accessibilityIdentifier("translation.message")
                 case .message(let message):
                     Text(verbatim: message).font(.footnote).accessibilityIdentifier("translation.message")
                 }

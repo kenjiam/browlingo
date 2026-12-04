@@ -210,7 +210,11 @@ async function verifyRefresh(page, style) {
     document.querySelector("#discussion").scrollIntoView();
     await new Promise(requestAnimationFrame);
     const scroll = scrollY;
+    // If translation fails before apply, the next explicit refresh can capture the same changes.
+    const interrupted = api.capture("page", "interrupted-refresh", true);
+    const retainedAfterInterruption = reply.lastElementChild === previousReplyHost;
     const firstRefresh = api.capture("page", "first-refresh", true);
+    const discardedInterrupted = api.apply("interrupted-refresh", outputs(interrupted), style, "ja");
     post.querySelector("em").nextSibling.data = " after the evening rain.";
     await Promise.resolve();
     const outdated = api.apply("first-refresh", outputs(firstRefresh), style, "ja");
@@ -226,12 +230,16 @@ async function verifyRefresh(page, style) {
     const preservedLink = document.querySelector("#post-link") === link && link.getAttribute("href") === "#structure";
     const notifications = messages.filter(message => typeof message === "string");
     api.clear();
-    return { first: firstRefresh.segments.map(({text}) => text), next: nextRefresh.segments.map(({text}) => text),
+    return { interrupted: interrupted.segments, retry: firstRefresh.segments, retainedAfterInterruption,
+      discardedInterrupted, first: firstRefresh.segments.map(({text}) => text), next: nextRefresh.segments.map(({text}) => text),
       initialCount: initial.segments.length, outdated, update, stalePostAbsent, retained, hidden,
       preservedLink, notifications, scroll, position, translatedPost, translatedReply,
       cleared: reply.innerText === "The lower trail is still dry." && newReply.innerText === "The cedar bridge is open again." };
   }, style);
   assert.deepEqual(result.first, ["The tide chart makes a big difference after tonight's rain.", "The cedar bridge is open again."]);
+  assert.deepEqual(result.interrupted, result.retry);
+  assert.deepEqual(result.discardedInterrupted, { count: 0, partial: true });
+  assert.ok(result.retainedAfterInterruption);
   assert.deepEqual(result.next, ["The tide chart makes a big difference after the evening rain."]);
   assert.equal(result.outdated.changed, true);
   assert.ok(!result.update.changed && result.stalePostAbsent);
