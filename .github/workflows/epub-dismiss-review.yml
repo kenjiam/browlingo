@@ -1,0 +1,103 @@
+name: iOS EPUB transient lookup review
+
+on:
+  push:
+    branches: [codex/verify-epub-dismiss-overlay]
+
+permissions:
+  contents: read
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+  EPUB_BASE: 2f429c49dedc8bb3f60e32402a29888eb048a303
+
+jobs:
+  picker:
+    name: EPUB transient lookup review on iPhone 17
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Verify candidate source
+        shell: bash
+        run: |
+          printf 'Workflow head %s\n' "$(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD^^)" = "$EPUB_BASE"
+          git diff --exit-code HEAD^ HEAD -- . ':(exclude).github/workflows' ':(exclude)App/BrowserController.swift' ':(exclude)App/ReaderEntryView.swift' ':(exclude)UITests/BrowlingoUITests.swift'
+          printf 'Production candidate %s\n' "$(git rev-parse HEAD^)"
+          git diff --name-status "$EPUB_BASE" HEAD
+          printf 'Verified base app and fixtures %s\n' "$EPUB_BASE"
+
+      - name: Capture destinations and run one EPUB lookup case
+        shell: bash
+        run: |
+          mkdir -p Artifacts
+          exec > >(tee Artifacts/runner.log) 2>&1
+          xcodebuild -version
+
+          device="$(xcrun simctl list devices available --json | python3 -c '
+          import json
+          import sys
+
+          devices = json.load(sys.stdin)["devices"]
+          runtime = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
+          matches = [device for device in devices.get(runtime, []) if device["name"] == "iPhone 17"]
+          if len(matches) != 1:
+              sys.exit("Expected exactly one iPhone 17 simulator running iOS 26.5.")
+          print(matches[0]["udid"], matches[0]["state"])
+          ')"
+          read -r udid state <<< "$device"
+          if [[ "$state" == "Shutdown" ]]; then
+            xcrun simctl boot "$udid"
+          fi
+          xcrun simctl bootstatus "$udid" -b
+
+          xcrun simctl list devices available | tee Artifacts/simctl-after-boot.log
+          xcodebuild -project Browlingo.xcodeproj -scheme Browlingo -showdestinations \
+            | tee Artifacts/xcode-destinations.log
+          if ! grep -Fq "$udid" Artifacts/simctl-after-boot.log ||
+             ! grep -Fq "$udid" Artifacts/xcode-destinations.log; then
+            echo "The selected simulator $udid was not listed by both tools after boot." >&2
+            exit 70
+          fi
+
+          set +e
+          xcodebuild -project Browlingo.xcodeproj -scheme Browlingo \
+            -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO \
+            -resultBundlePath "$PWD/Artifacts/Browlingo.xcresult" \
+            -only-testing:BrowlingoUITests/BrowlingoUITests/testEPUBCompactCloseTransientRegistryProbe \
+            test | tee Artifacts/test.log
+          result=$?
+          set -e
+          if [[ -d Artifacts/Browlingo.xcresult ]]; then
+            mkdir -p Artifacts/attachments
+            xcrun xcresulttool export attachments --path Artifacts/Browlingo.xcresult --output-path Artifacts/attachments
+            python3 - <<'PY'
+          import json
+          import shutil
+          from pathlib import Path
+          root = Path("Artifacts/attachments")
+          screenshots = Path("Artifacts/screenshots")
+          screenshots.mkdir(exist_ok=True)
+          for group in json.loads((root / "manifest.json").read_text()):
+              for attachment in group["attachments"]:
+                  for name in ["epub-dismiss-mark-before", "epub-dismiss-mark-after", "epub-dismiss-saved-mark"]:
+                      if attachment["suggestedHumanReadableName"].startswith(name + "_"):
+                          shutil.copyfile(root / attachment["exportedFileName"], screenshots / (name + ".png"))
+          PY
+          fi
+          exit "$result"
+
+      - name: Upload diagnostic and test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browlingo-epub-dismiss-probe
+          path: Artifacts/
+          if-no-files-found: warn
+          retention-days: 14
