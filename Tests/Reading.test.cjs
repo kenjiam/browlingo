@@ -158,6 +158,7 @@ function reader() {
       return document.fonts.ready;
     },
     moveRangeBy(x) { rangeShift = x; },
+    setVisualViewport(value) { window.visualViewport = value; },
     disableCSSHighlights() { context.CSS = context.Highlight = undefined; },
     replaceCurrentText: text => {
       currentText.data = text;
@@ -278,6 +279,18 @@ test("EPUB font layout refreshes only the live native range without registering 
     { revision: 2, kind: "lookup", unit: undefined },
     { revision: 2, kind: "epubLookupFontLayout", unit: third },
   ]);
+});
+
+test("EPUB native overlay normalizes visual range rects once while zoomed and offset", () => {
+  const browser = reader();
+  browser.setMode(true, 1, true, true, false, true);
+  browser.click(null, "cedar", 2);
+  const { unit } = browser.messages.at(-1).dictionaryContext;
+  browser.setVisualViewport({ width: 400, height: 320, offsetLeft: 40, offsetTop: 60, scale: 1.25 });
+  browser.moveRangeBy(80);
+
+  const boxes = browser.showDictionarySelection(unit, 1, [[0, 5]], "cedar");
+  assert.equal(JSON.stringify(boxes), "[[0.2,0,0.225,0.0625]]");
 });
 
 test("Only enabled study taps carry nearby rendered text, including inline siblings", () => {
