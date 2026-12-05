@@ -20,10 +20,12 @@ permissions:
 
 jobs:
   package:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test/ios-epub-516cb64')
     concurrency:
-      group: unsigned-iphone-main
-      cancel-in-progress: true
+      group: ${{ github.ref == 'refs/heads/main' && 'unsigned-iphone-main' || 'unsigned-iphone-epub-test' }}
+      cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
     runs-on: macos-26
     timeout-minutes: 25
     env:
@@ -33,6 +35,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.ref == 'refs/heads/test/ios-epub-516cb64' && 'b06a792ed93d6206ee85f2336b93980c159f8489' || '' }}
 
       - name: Build and verify an unsigned physical-iPhone IPA
         run: bash Scripts/build-unsigned-iphone.sh
