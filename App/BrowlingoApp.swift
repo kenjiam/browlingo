@@ -236,6 +236,19 @@ final class LibraryModel {
     func setInflectionLanguage(_ language: InflectionLanguage?) async {
         guard language != activeProfile?.inflectionLanguage else { return }
         lookup(nil)
+        await updateInflectionLanguage(language)
+    }
+
+    func useInstalledInflectionLanguage(_ language: InflectionLanguage, forLookup id: UUID) async {
+        guard !profileControlsDisabled, packOperation == nil, suggestedInflectionLanguage == language,
+              popup?.id == id, popup?.definitions?.isEmpty == true else { return }
+        let storage = storage
+        await updateInflectionLanguage(language)
+        guard self.storage === storage, activeProfile?.inflectionLanguage == language else { return }
+        retryEmptyLookup(id)
+    }
+
+    private func updateInflectionLanguage(_ language: InflectionLanguage?) async {
         let storage = storage
         await changeProfile { try await storage.setInflectionLanguage(language) }
     }
@@ -244,14 +257,22 @@ final class LibraryModel {
         installedPacks[language] != nil
     }
 
+    var suggestedInflectionLanguage: InflectionLanguage? {
+        guard let activeProfile, activeProfile.inflectionLanguage == nil else { return nil }
+        let choices = installedPacks.keys.filter(hasEnabledDictionary(for:))
+        return choices.count == 1 ? choices.first : nil
+    }
+
+    private func hasEnabledDictionary(for language: InflectionLanguage) -> Bool {
+        dictionaries.contains { $0.enabled && $0.termLanguage?.primary == language.rawValue }
+    }
+
     var inflectedLookupStatus: InflectedLookupStatus {
         guard let language = activeProfile?.inflectionLanguage else {
             return installedPacks.isEmpty ? .exactOnly : .installedNotSelected
         }
         guard let pack = installedPacks[language] else { return .missing(language) }
-        guard dictionaries.contains(where: { $0.enabled && $0.termLanguage?.primary == language.rawValue }) else {
-            return .noDictionary(language)
-        }
+        guard hasEnabledDictionary(for: language) else { return .noDictionary(language) }
         switch inflectionIndexState {
         case .unavailable(let release) where release == pack.release: return .unavailable(language)
         case .ready(let release) where release == pack.release: return .ready(language)
@@ -1630,6 +1651,18 @@ private struct DictionaryLookupContent: View {
         case .ready:
             if let label = status.label { Text(label).font(.footnote).foregroundStyle(.secondary) }
             Button("Try Again") { library.retryEmptyLookup(popup.id) }.buttonStyle(.bordered)
+        case .installedNotSelected:
+            if let language = library.suggestedInflectionLanguage {
+                Text("This profile uses exact matches only.").font(.footnote).foregroundStyle(.secondary)
+                Button("Enable \(language.title) inflected lookup") {
+                    Task { await library.useInstalledInflectionLanguage(language, forLookup: popup.id) }
+                }
+                .buttonStyle(.bordered)
+                .disabled(library.profileControlsDisabled || library.packOperation != nil)
+                .accessibilityIdentifier("lookup.enable-inflections")
+            } else if let label = status.label {
+                Text(label).font(.footnote).foregroundStyle(.secondary)
+            }
         default:
             if let label = status.label { Text(label).font(.footnote).foregroundStyle(.secondary) }
         }

@@ -20,6 +20,8 @@
 "Dictionary Assignments" = "使用する辞書";
 "Inflected lookup" = "活用形の検索";
 "Exact matches only" = "完全一致のみ";
+"This profile uses exact matches only." = "このプロファイルでは完全一致のみ検索します。";
+"Enable %@ inflected lookup" = "%@の活用形検索を有効にする";
 "This profile uses exact matches only. To use installed rules, choose a language under Settings → Inflected lookup." = "このプロファイルでは完全一致のみ検索します。インストール済みのルールを使うには、「設定」→「活用形の検索」で言語を選んでください。";
 "%@ rules are missing. Exact lookup is available." = "%@のルールがインストールされていません。完全一致で検索できます。";
 "This profile has no enabled %@ dictionary." = "このプロファイルで有効な%@の辞書がありません。";

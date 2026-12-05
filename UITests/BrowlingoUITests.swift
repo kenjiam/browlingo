@@ -574,21 +574,31 @@ final class BrowlingoUITests: XCTestCase {
         submitManualLookup("lawmakers", in: app)
         let popup = lookupCard(in: app)
         XCTAssertTrue(popup.staticTexts["No definition found."].waitForExistence(timeout: 5))
-        XCTAssertTrue(popup.staticTexts[installed].exists)
+        XCTAssertTrue(popup.staticTexts["This profile uses exact matches only."].exists)
+        let useInflections = popup.buttons["lookup.enable-inflections"]
+        XCTAssertTrue(useInflections.exists)
+        XCTAssertEqual(useInflections.label, "Enable English inflected lookup")
         app.buttons["page-tools.done"].tap()
 
         submitManualLookup("bruising", in: app)
         XCTAssertTrue(text(in: popup, containing: "Relentless and exhausting in effect.").waitForExistence(timeout: 5))
         XCTAssertTrue(text(in: popup, containing: "Discoloration left by an impact.").exists)
         XCTAssertFalse(text(in: popup, containing: "To injure tissue by impact.").exists)
+        XCTAssertFalse(useInflections.exists)
         app.buttons["page-tools.done"].tap()
 
-        showSettingsHome(in: app)
-        chooseProfileOption(in: app, picker: "profile.inflection-language", option: "English")
-        XCTAssertTrue(app.staticTexts["English inflected lookup is ready."].waitForExistence(timeout: 8))
-        app.tabBars.buttons["Browser"].tap()
         submitManualLookup("lawmakers", in: app)
-        XCTAssertTrue(text(in: popup, containing: "A person who helps make laws.").waitForExistence(timeout: 5))
+        XCTAssertTrue(useInflections.waitForExistence(timeout: 5))
+        useInflections.tap()
+        let plural = text(in: popup, containing: "A person who helps make laws.")
+        let retry = popup.buttons["Try Again"]
+        let ready = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in plural.exists || retry.exists }, object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
+        if retry.exists { retry.tap() }
+        XCTAssertTrue(plural.waitForExistence(timeout: 5))
+        XCTAssertFalse(useInflections.exists)
         app.buttons["page-tools.done"].tap()
         submitManualLookup("bruising", in: app)
         let derived = text(in: popup, containing: "To injure tissue by impact.")
@@ -601,6 +611,7 @@ final class BrowlingoUITests: XCTestCase {
         submitManualLookup("unsampledword", in: app)
         XCTAssertTrue(popup.staticTexts["No definition found."].waitForExistence(timeout: 5))
         XCTAssertFalse(popup.staticTexts[installed].exists)
+        XCTAssertFalse(useInflections.exists)
         app.buttons["page-tools.done"].tap()
 
         switchBrowserMode(in: app)
