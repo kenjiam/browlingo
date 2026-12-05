@@ -1005,6 +1005,44 @@ final class LibraryTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testInflectionShortcutRequiresDictionaryInput() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let transport = RecordingPackTransport()
+        try await transport.offer(syntheticIndependentPack(revision: 1), language: .english, revision: 1)
+        let packs = LanguagePackStore(directory: directory, transport: transport)
+        let model = LibraryModel(directory: directory, packStore: packs, fixtureTranslation: true)
+        await model.start()
+        await model.importDictionary(try fixture("TestEnglishInflectionDictionary"))
+        await model.installPack(.english)
+        XCTAssertTrue(model.supportsInflection(.english))
+        XCTAssertTrue(model.dictionaries.contains { $0.enabled && $0.termLanguage?.primary == "en" })
+
+        func lookUp(input: DictionaryInput?) async throws -> LookupPanel {
+            model.lookup(LookupRequest(candidates: ["lawmakers"], upperHalf: true, japanese: nil,
+                                       dictionaryInput: input))
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(5)
+            while model.popup?.definitions == nil, model.popup?.message == nil, clock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let panel = try XCTUnwrap(model.popup)
+            XCTAssertEqual(panel.definitions?.isEmpty, true)
+            return panel
+        }
+
+        let fallback = try await lookUp(input: nil)
+        XCTAssertNil(model.suggestedInflectionLanguage)
+        await model.useInstalledInflectionLanguage(.english, forLookup: fallback.id)
+        XCTAssertNil(model.activeProfile?.inflectionLanguage)
+        XCTAssertEqual(model.popup?.id, fallback.id)
+
+        _ = try await lookUp(input: .field("lawmakers"))
+        XCTAssertEqual(model.suggestedInflectionLanguage, .english)
+        model.lookup(nil)
+    }
+
     func testEnglishStructuredPartsAndIndexReadinessOnFieldAndTapRoutes() async throws {
         try await withLibrary { directory, library in
             let dictionary = try await library.importArchive(at: fixture("TestEnglishInflectionDictionary"))

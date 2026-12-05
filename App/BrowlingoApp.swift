@@ -258,7 +258,8 @@ final class LibraryModel {
     }
 
     var suggestedInflectionLanguage: InflectionLanguage? {
-        guard let activeProfile, activeProfile.inflectionLanguage == nil else { return nil }
+        guard let activeProfile, activeProfile.inflectionLanguage == nil,
+              popup?.request.dictionaryInput != nil, popup?.definitions?.isEmpty == true else { return nil }
         let choices = installedPacks.keys.filter(hasEnabledDictionary(for:))
         return choices.count == 1 ? choices.first : nil
     }
