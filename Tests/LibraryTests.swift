@@ -1065,6 +1065,106 @@ final class LibraryTests: XCTestCase {
         }
     }
 
+    func testIndependentJapaneseVoiceFromReaderTap() async throws {
+        try await withLibrary { directory, library in
+            _ = try await library.profiles()
+            try seedLibrary(at: directory.appending(path: "library.sqlite"), sql: """
+                INSERT INTO dictionaries (id, title, revision, count, source_language)
+                VALUES (1, 'Reader voice fixture', '1', 265, 'ja'), (2, 'Secondary voice fixture', '1', 2, 'ja');
+                INSERT INTO profile_dictionaries (profile_key, dictionary_id, enabled, position)
+                VALUES ('default', 1, 1, 0), ('default', 2, 1, 1);
+                WITH RECURSIVE filler(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM filler WHERE n < 256)
+                INSERT INTO definitions (dictionary_id, term, reading, term_key, reading_key, text, score)
+                SELECT 1, '索引標本' || n, '', '索引標本' || n, '', 'Index fixture row', 0 FROM filler;
+                INSERT INTO definitions
+                    (dictionary_id, term, reading, term_key, reading_key, text, score, structured_pos, inflection_tags)
+                VALUES (1, '囲む', 'かこむ', '囲む', 'かこむ', 'Surround', 0, 'v5m', ''),
+                       (1, '囲む', 'かこむ', '囲む', 'かこむ', 'Form a ring', 0, 'v5', ''),
+                       (1, '囲む', 'かこむ', '囲む', 'かこむ', 'Wrong class', 0, 'v1', ''),
+                       (1, '囲む', 'かこむ', '囲む', 'かこむ', 'Nonverb', 0, 'n', ''),
+                       (1, '囲む', 'かこむ', '囲む', 'かこむ', 'Unknown migrated class', 0, NULL, ' v1 '),
+                       (1, '重ねる', 'かさねる', '重ねる', 'かさねる', 'Stack up', 0, 'v1', ''),
+                       (1, '重ねる', 'かさねる', '重ねる', 'かさねる', 'Rejected adjective', 0, 'adj-i', ''),
+                       (1, '重ねる', 'カサネル', '重ねる', 'カサネル', 'Another reading', 0, 'v1', ''),
+                       (1, '重ねる', 'かさねる', '重ねる', 'かさねる', 'Migrated noun label', 0, NULL, ' noun '),
+                       (2, '囲む', 'かこむ', '囲む', 'かこむ', 'Encircle', 0, 'v5', ''),
+                       (2, '囲まれました', '', '囲まれました', '', 'Recorded full form', 0, '', '');
+                """)
+            let fixture = try XCTUnwrap(Bundle(for: LibraryTests.self)
+                .url(forResource: "TestJapaneseVoicePack", withExtension: "json"))
+            let bytes = try Data(contentsOf: fixture)
+            let release = LanguagePackRelease(language: .japanese, schema: 1, revision: 2,
+                                              size: bytes.count, sha256: LanguagePackRelease.digest(bytes))
+            let rules = try release.checkedPack(bytes)
+            let revisionOne = try independentFixture("ja")
+            try await library.setInflectionLanguage(.japanese)
+            try await finishDictionaryIndex(library)
+            try await finishDictionaryIndex(library, using: IndependentDictionary(pack: revisionOne))
+
+            let form = "囲まれました"
+            let prefix = "🧵\(form)。第3"
+            let surrounding = String(repeating: "景", count: 40)
+            let line = prefix + form + surrounding
+            let start = prefix.utf16.count
+            let offset = 400
+            let input = try XCTUnwrap(DictionaryInput.tap(in: line, at: start + 2, kind: .web,
+                documentID: "voice", unitID: "p", sourceOffset: offset))
+            let request = LookupRequest(candidates: [form], upperHalf: true, japanese: nil,
+                                        dictionaryInput: input)
+            let old = try await library.lookupPage(request, rules: revisionOne, progress: nil, pageSize: 8)
+            XCTAssertEqual(old.definitions.map(\.text), ["Recorded full form"])
+            let simpleForm = "重ねました"
+            let simple = LookupRequest(candidates: [simpleForm], upperHalf: true, japanese: nil,
+                                       dictionaryInput: .field(simpleForm))
+            let originalSimple = try await library.lookupPage(simple, rules: revisionOne, progress: nil, pageSize: 8)
+            let priorPolicy = ["Stack up", "Rejected adjective", "Another reading", "Migrated noun label"]
+            XCTAssertEqual(originalSimple.definitions.map(\.text), priorPolicy)
+
+            let revisionTwoIndex = IndependentDictionary(pack: rules)
+            let more = try await library.prepareDictionaryIndexBatch(using: revisionTwoIndex)
+            XCTAssertTrue(more)
+            // The first revision 2 batch indexed only filler rows. The exact index still has the full form.
+            let fallbackTap = try XCTUnwrap(DictionaryInput.tap(in: line, at: start, kind: .web,
+                documentID: "voice", unitID: "pending-index", sourceOffset: offset))
+            let fallbackRequest = LookupRequest(candidates: [form], upperHalf: true, japanese: nil,
+                                                dictionaryInput: fallbackTap)
+            let pending = try await library.lookupPage(fallbackRequest, rules: rules, progress: nil, pageSize: 8)
+            XCTAssertEqual(pending.inflectionIndexReady, false)
+            XCTAssertEqual(pending.definitions.map(\.text), ["Recorded full form"])
+            XCTAssertEqual(pending.selection?.segments, [NSRange(location: offset + start, length: form.utf16.count)])
+
+            try await finishDictionaryIndex(library, using: revisionTwoIndex)
+            let page = try await library.lookupPage(request, rules: rules, progress: nil, pageSize: 8)
+            XCTAssertEqual(page.inflectionIndexReady, true)
+            XCTAssertEqual(page.definitions.map(\.text),
+                           ["Recorded full form", "Surround", "Form a ring", "Unknown migrated class", "Encircle"])
+            XCTAssertEqual(page.selection?.text, form)
+            XCTAssertEqual(page.selection?.segments, [NSRange(location: offset + start, length: form.utf16.count)])
+
+            let causative = "重ねさせなかった"
+            let field = LookupRequest(candidates: [causative], upperHalf: true, japanese: nil,
+                                      dictionaryInput: .field(causative))
+            let derived = try await library.lookupPage(field, rules: rules, progress: nil, pageSize: 8)
+            XCTAssertEqual(derived.definitions.map(\.text), ["Stack up", "Another reading"])
+            let newSimple = try await library.lookupPage(simple, rules: rules, progress: nil, pageSize: 8)
+            XCTAssertEqual(newSimple.definitions.map(\.text), priorPolicy)
+
+            let mixedForm = "重ねｻｾﾅｶｯﾀ"
+            let mixedPrefix = "🪜階４"
+            let mixedStart = mixedPrefix.utf16.count
+            let mixedInput = try XCTUnwrap(DictionaryInput.tap(in: mixedPrefix + mixedForm + surrounding,
+                at: mixedStart + 4, kind: .web, documentID: "voice", unitID: "mixed"))
+            let mixed = LookupRequest(candidates: [mixedForm], upperHalf: true, japanese: nil, dictionaryInput: mixedInput)
+            let mixedPage = try await library.lookupPage(mixed, rules: rules, progress: nil, pageSize: 8)
+            XCTAssertEqual(mixedPage.definitions.map(\.text), ["Stack up", "Another reading"])
+            XCTAssertEqual(mixedPage.selection?.text, mixedForm)
+            XCTAssertEqual(mixedPage.selection?.segments, [NSRange(location: mixedStart, length: mixedForm.utf16.count)])
+            try await library.setInflectionLanguage(nil)
+            let disabled = try await library.lookupPage(field, progress: nil, pageSize: 8)
+            XCTAssertTrue(disabled.definitions.isEmpty)
+        }
+    }
+
     func testVersionTwelveDictionaryKeepsReadyIndexAndReviewAfterPOSMigration() async throws {
         try await withLibrary { directory, library in
             let dictionary = try await library.importArchive(at: fixture("TestEnglishInflectionDictionary"))

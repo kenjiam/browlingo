@@ -1,3 +1,4 @@
+import CryptoKit
 import UIKit
 import XCTest
 
@@ -8,7 +9,7 @@ final class BrowlingoUITests: XCTestCase {
     private func startApp(language: String? = nil, servePacks: Bool = true, wordIndex: Bool = false,
                           restoredPage: String? = nil, translation: Bool = false, textImport: Bool = false,
                           dictionaryPicker: Bool = false, legacyEPUB: Bool = false,
-                          appLanguage: String = "en") -> XCUIApplication {
+                          appLanguage: String = "en", japaneseVoiceRehearsal: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "-AppleLanguages", "(\(appLanguage))",
                                "-AppleLocale", appLanguage == "ja" ? "ja_JP" : "en_US"]
@@ -23,16 +24,31 @@ final class BrowlingoUITests: XCTestCase {
             app.launchEnvironment["BROWLINGO_TEST_LANGUAGE"] = language
             if servePacks {
                 do {
-                    let root = try XCTUnwrap(Bundle(for: BrowlingoUITests.self).resourceURL)
-                        .appendingPathComponent("IndependentLanguagePacks", isDirectory: true)
-                    let catalog = try Data(contentsOf: root.appendingPathComponent("catalog.json"))
-                    let metadata = try XCTUnwrap(JSONSerialization.jsonObject(with: catalog) as? [String: Any])
-                    let releases = try XCTUnwrap(metadata["packs"] as? [[String: Any]])
-                    let release = try XCTUnwrap(releases.first { $0["language"] as? String == language })
-                    let revision = try XCTUnwrap(release["revision"] as? Int)
-                    let digest = try XCTUnwrap(release["sha256"] as? String)
-                    let filename = "\(language)-r\(revision)-\(digest).json"
-                    let pack = try Data(contentsOf: root.appendingPathComponent(filename))
+                    let bundle = Bundle(for: BrowlingoUITests.self)
+                    let catalog: Data
+                    let pack: Data
+                    if japaneseVoiceRehearsal {
+                        XCTAssertEqual(language, "ja")
+                        let fixture = try XCTUnwrap(bundle.url(forResource: "TestJapaneseVoicePack", withExtension: "json"))
+                        pack = try Data(contentsOf: fixture)
+                        let digest = SHA256.hash(data: pack).map { String(format: "%02x", $0) }.joined()
+                        catalog = try JSONSerialization.data(withJSONObject: [
+                            "family": "browlingo-independent", "format": 1,
+                            "packs": [["language": "ja", "revision": 2, "schema": 1,
+                                       "size": pack.count, "sha256": digest]]
+                        ])
+                    } else {
+                        let root = try XCTUnwrap(bundle.resourceURL)
+                            .appendingPathComponent("IndependentLanguagePacks", isDirectory: true)
+                        catalog = try Data(contentsOf: root.appendingPathComponent("catalog.json"))
+                        let metadata = try XCTUnwrap(JSONSerialization.jsonObject(with: catalog) as? [String: Any])
+                        let releases = try XCTUnwrap(metadata["packs"] as? [[String: Any]])
+                        let release = try XCTUnwrap(releases.first { $0["language"] as? String == language })
+                        let revision = try XCTUnwrap(release["revision"] as? Int)
+                        let digest = try XCTUnwrap(release["sha256"] as? String)
+                        let filename = "\(language)-r\(revision)-\(digest).json"
+                        pack = try Data(contentsOf: root.appendingPathComponent(filename))
+                    }
                     app.launchEnvironment["BROWLINGO_TEST_PACK_CATALOG"] = catalog.base64EncodedString()
                     app.launchEnvironment["BROWLINGO_TEST_PACK_\(language.uppercased())"] = pack.base64EncodedString()
                 } catch {
@@ -200,7 +216,7 @@ final class BrowlingoUITests: XCTestCase {
         let popup = lookupCard(in: app)
         XCTAssertTrue(text(in: popup, containing: "A conifer with aromatic timber.").waitForExistence(timeout: 5))
         let original = word.frame
-        try assertEPUBLookupPaint(in: app, at: original, visible: true)
+        try assertLookupPaint(in: app, at: original, visible: true)
 
         let controls = app.buttons["reader.overlay-fixture-controls"]
         controls.tap()
@@ -211,8 +227,8 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [reflow], timeout: 5), .completed)
         let reflowed = word.frame
         XCTAssertEqual(reflowed.minY, original.minY, accuracy: 3)
-        try assertEPUBLookupPaint(in: app, at: reflowed, visible: true)
-        try assertEPUBLookupPaint(in: app, at: original, visible: false)
+        try assertLookupPaint(in: app, at: reflowed, visible: true)
+        try assertLookupPaint(in: app, at: original, visible: false)
 
         // Start above the compact card and wait for the WebView to move.
         let start = web.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.55))
@@ -226,7 +242,7 @@ final class BrowlingoUITests: XCTestCase {
         }
         let scrolled = word.frame
         XCTAssertLessThan(scrolled.minY, reflowed.minY - 30)
-        try assertEPUBLookupPaint(in: app, at: scrolled, visible: true)
+        try assertLookupPaint(in: app, at: scrolled, visible: true)
 
         controls.tap()
         app.buttons["Zoom fixture page"].tap()
@@ -235,16 +251,16 @@ final class BrowlingoUITests: XCTestCase {
         )
         XCTAssertEqual(XCTWaiter.wait(for: [zoom], timeout: 5), .completed)
         let zoomed = word.frame
-        try assertEPUBLookupPaint(in: app, at: zoomed, visible: true)
+        try assertLookupPaint(in: app, at: zoomed, visible: true)
 
         popup.buttons["Close definition"].tap()
         XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
-        try assertEPUBLookupPaint(in: app, at: zoomed, visible: false)
+        try assertLookupPaint(in: app, at: zoomed, visible: false)
     }
 
     @MainActor
-    private func assertEPUBLookupPaint(in app: XCUIApplication, at glyphs: CGRect, visible: Bool,
-                                       file: StaticString = #filePath, line: UInt = #line) throws {
+    private func assertLookupPaint(in app: XCUIApplication, at glyphs: CGRect, visible: Bool,
+                                   file: StaticString = #filePath, line: UInt = #line) throws {
         let deadline = Date().addingTimeInterval(4)
         var native = 0
         var authored = 0
@@ -267,7 +283,7 @@ final class BrowlingoUITests: XCTestCase {
                 if blue > red + 30, blue > green + 15, red > 95, green > 130 { native += 1 }
                 if red > 200, blue > 200, green < 120 { authored += 1 }
             }
-            XCTAssertLessThan(authored, 3, "The author CSS painted the EPUB lookup range.", file: file, line: line)
+            XCTAssertLessThan(authored, 3, "Unexpected author paint in the lookup range.", file: file, line: line)
             if visible ? native >= max(30, pixels.width * pixels.height / 5) : native < 3 { return }
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         } while Date() < deadline
@@ -372,7 +388,7 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
-    func testReadingModeLooksUpJapaneseInflectionFromStemAndSuffix() {
+    func testReadingModeLooksUpJapaneseInflectionFromStemAndSuffix() throws {
         let app = startApp(language: "ja")
         installPack(in: app, code: "ja", language: "Japanese")
         openSettings(.installedDictionaries, in: app)
@@ -402,6 +418,78 @@ final class BrowlingoUITests: XCTestCase {
             popup.buttons["Close definition"].tap()
             XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
         }
+
+        try assertJapaneseVoiceTap(in: app, at: 0.94, resolves: false)
+        app.terminate()
+
+        let upgraded = startApp(language: "ja", japaneseVoiceRehearsal: true)
+        openSettings(.languagePacks, in: upgraded)
+        let pack = upgraded.staticTexts["pack.status.ja"]
+        XCTAssertTrue(pack.waitForExistence(timeout: 5))
+        XCTAssertTrue(pack.label.hasPrefix("Version 1"))
+        upgraded.buttons["pack.download.ja"].tap()
+        let revisionTwo = upgraded.staticTexts.matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@",
+                                                                     "pack.status.ja", "Version 2")).firstMatch
+        XCTAssertTrue(revisionTwo.waitForExistence(timeout: 10))
+        showSettingsHome(in: upgraded)
+        let ready = upgraded.staticTexts["Japanese inflected lookup is ready."]
+        revealSettingsRow(ready, scrollingDown: true, in: upgraded, requireHittable: false)
+        XCTAssertTrue(ready.waitForExistence(timeout: 8))
+        upgraded.tabBars.buttons["Browser"].tap()
+        switchBrowserMode(in: upgraded)
+        for offset in [CGFloat(0.06), 0.50, 0.94] {
+            try assertJapaneseVoiceTap(in: upgraded, at: offset, resolves: true)
+        }
+        upgraded.terminate()
+
+        let offline = startApp(language: "ja", servePacks: false)
+        switchBrowserMode(in: offline)
+        try assertJapaneseVoiceTap(in: offline, at: 0.94, resolves: true)
+        showSettingsHome(in: offline)
+        chooseProfileOption(in: offline, picker: "profile.inflection-language", option: "Exact matches only")
+        XCTAssertTrue(profilePicker(in: offline, id: "profile.inflection-language", value: "Exact matches only")
+            .waitForExistence(timeout: 5))
+        offline.tabBars.buttons["Browser"].tap()
+        try assertJapaneseVoiceTap(in: offline, at: 0.50, resolves: false)
+        offline.webViews.staticTexts["行"].tap()
+        XCTAssertTrue(text(in: lookupCard(in: offline), containing: "One line of written characters.")
+            .waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func assertJapaneseVoiceTap(in app: XCUIApplication, at position: CGFloat, resolves: Bool) throws {
+        let web = app.webViews.firstMatch
+        let form = "食べさせなかった"
+        let reference = web.links[form]
+        let decorated = web.links["🧵3\(form)4🧵"]
+        XCTAssertTrue(reference.waitForExistence(timeout: 5))
+        XCTAssertTrue(decorated.waitForExistence(timeout: 5))
+        let frame = decorated.frame
+        let width = reference.frame.width
+        XCTAssertGreaterThan(width, 0)
+        XCTAssertGreaterThan(frame.width, width + 24)
+        // The fixture uses symmetric emoji and tabular digits. Measure the repeated word as it rendered.
+        let word = CGRect(x: frame.midX - width / 2, y: frame.minY, width: width, height: frame.height)
+        let x = word.minX + position * word.width
+        decorated.coordinate(withNormalizedOffset: CGVector(dx: (x - frame.minX) / frame.width, dy: 0.5)).tap()
+        let popup = lookupCard(in: app)
+        if resolves {
+            XCTAssertTrue(popup.staticTexts["食べる"].waitForExistence(timeout: 5))
+            XCTAssertTrue(text(in: popup, containing: "To have something to eat.").exists)
+            func strip(_ x: CGFloat) -> CGRect {
+                CGRect(x: x - 4, y: word.minY, width: 8, height: word.height)
+            }
+            for point in [word.minX + 5, word.midX, word.maxX - 5] {
+                try assertLookupPaint(in: app, at: strip(point), visible: true)
+            }
+            for guardFrame in [strip(word.minX - 6), strip(word.maxX + 6), reference.frame] {
+                try assertLookupPaint(in: app, at: guardFrame, visible: false)
+            }
+        } else {
+            XCTAssertTrue(popup.staticTexts["No definition found."].waitForExistence(timeout: 5))
+        }
+        popup.buttons["Close definition"].tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
     }
 
     @MainActor

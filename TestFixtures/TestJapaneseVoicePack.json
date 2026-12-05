@@ -1,0 +1,22 @@
+{
+  "family": "browlingo-independent",
+  "language": "ja",
+  "version": 1,
+  "revision": 2,
+  "origin": "Browlingo native test rehearsal",
+  "profiles": [{
+    "languages": ["ja"],
+    "normalization": ["japanese"],
+    "unspaced": true,
+    "rules": [
+      {"id": "rehearsal-polite-past", "type": "suffix", "from": "ました", "to": "る", "part": "verb"}
+    ],
+    "verbVoice": {
+      "endings": {"ました": "rehearsal-polite-past", "なかった": "rehearsal-negative-past"},
+      "ichidanMarkers": {"させ": "rehearsal-causative"},
+      "ichidanLemmaEnding": "る",
+      "godanMarkers": {"れ": "rehearsal-passive"},
+      "godanStemEndings": {"ま": "む"}
+    }
+  }]
+}

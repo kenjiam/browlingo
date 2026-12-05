@@ -123,8 +123,24 @@ struct TextProjection {
 }
 
 struct SpanBatch {
+    struct VoiceWindow {
+        let start: Int
+        let endings: Set<Int>
+
+        func contains(_ span: TextSpan) -> Bool { span.start >= start && endings.contains(span.end) }
+    }
+
     let spans: [TextSpan]
     let truncated: Bool
+    let voiceSpans: [TextSpan]
+    let voiceWindow: VoiceWindow?
+
+    init(spans: [TextSpan], truncated: Bool, voiceSpans: [TextSpan] = [], voiceWindow: VoiceWindow? = nil) {
+        self.spans = spans
+        self.truncated = truncated
+        self.voiceSpans = voiceSpans
+        self.voiceWindow = voiceWindow
+    }
 }
 
 enum WordSpans {
@@ -134,6 +150,11 @@ enum WordSpans {
 
     static func lexical(_ character: Character) -> Bool {
         character.isLetter || character.isNumber
+    }
+
+    static func isVoiceLetter(_ character: Character) -> Bool {
+        character.isLetter && !joiners.contains(character)
+            && character.unicodeScalars.first?.properties.generalCategory != .letterNumber
     }
 
     static func isWordToken(_ value: String) -> Bool {
@@ -161,8 +182,9 @@ enum WordSpans {
         return SpanBatch(spans: [span], truncated: false)
     }
 
-    static func around(_ tap: Int, in characters: [Character], unspaced: Bool) -> SpanBatch {
-        if unspaced { return unspacedSpans(tap, in: characters) }
+    static func around(_ tap: Int, in characters: [Character], unspaced: Bool,
+                       voiceEnding: ((ArraySlice<Character>) -> Bool)? = nil) -> SpanBatch {
+        if unspaced { return unspacedSpans(tap, in: characters, voiceEnding: voiceEnding) }
         func isToken(_ index: Int) -> Bool {
             if lexical(characters[index]) { return true }
             return joiners.contains(characters[index]) && index > 0 && index + 1 < characters.count
@@ -213,7 +235,8 @@ enum WordSpans {
         character.isWhitespace && !character.isNewline
     }
 
-    private static func unspacedSpans(_ tap: Int, in characters: [Character]) -> SpanBatch {
+    private static func unspacedSpans(_ tap: Int, in characters: [Character],
+                                      voiceEnding: ((ArraySlice<Character>) -> Bool)?) -> SpanBatch {
         func eligible(_ index: Int) -> Bool {
             lexical(characters[index]) || characters[index] == "ー" || characters[index] == "ｰ"
         }
@@ -238,8 +261,30 @@ enum WordSpans {
         let nearby = bounded(surrounding.filter { $0.length <= 6 }, anchorStart: tap)
         let others = bounded(surrounding.filter { $0.length > 6 }, anchorStart: tap)
         let count = Limits.maxSpans - primary.count - nearby.spans.count
-        return SpanBatch(spans: primary + nearby.spans + Array(others.spans.prefix(count)),
-                         truncated: others.truncated || others.spans.count > count)
+        let selected = primary + nearby.spans + Array(others.spans.prefix(count))
+        let truncated = others.truncated || others.spans.count > count
+        guard let voiceEnding, isVoiceLetter(characters[tap]) else {
+            return SpanBatch(spans: selected, truncated: truncated)
+        }
+        // Ordinary unspaced lookup includes digits. Voice endings stay inside the
+        // contiguous letter run containing the tap.
+        let voiceStart = (start..<tap).last { !isVoiceLetter(characters[$0]) }.map { $0 + 1 } ?? start
+        let voiceEnd = ((tap + 1)..<end).first { !isVoiceLetter(characters[$0]) } ?? end
+        let ends = Set(((tap + 1)...voiceEnd).filter { voiceEnding(characters[voiceStart..<$0]) })
+        guard !ends.isEmpty else { return SpanBatch(spans: selected, truncated: truncated) }
+        let voiceWindow = SpanBatch.VoiceWindow(start: voiceStart, endings: ends)
+        guard truncated else {
+            return SpanBatch(spans: selected, truncated: false, voiceWindow: voiceWindow)
+        }
+        // Long runs can crowd out an inflection tapped in the middle.
+        let existing = Set(selected)
+        let extra = surrounding.filter { voiceWindow.contains($0) && !existing.contains($0) }
+            .sorted {
+                if $0.length != $1.length { return $0.length < $1.length }
+                return $0.start < $1.start
+            }
+        return SpanBatch(spans: selected, truncated: true, voiceSpans: Array(extra.prefix(Limits.spanGraphemes)),
+                         voiceWindow: voiceWindow)
     }
 
     private static func bounded(_ spans: [TextSpan], anchorStart: Int) -> SpanBatch {

@@ -271,7 +271,8 @@ struct IndependentDictionary: Sendable {
         // The enclosing synchronous read transaction pins the definitions and profile across every batch.
         let generations = Generations(dictionaries: 0, settings: 0)
         let index = SQLiteDictionaryIndex(database: db, revision: revision, profile: profile,
-                                          packLanguage: packLanguage, exactRevision: Self.exactRevision)
+                                          packLanguage: packLanguage, exactRevision: Self.exactRevision,
+                                          japaneseVoiceEvidence: rules.hasJapaneseVoiceRules)
         let engine = LookupEngine(generations: generations, settings: .init(candidateLimit: 100),
                                   rules: rules, index: index)
         let request = BrowLingoCore.LookupRequest(languages: languages, source: input.source,
@@ -298,6 +299,7 @@ private final class SQLiteDictionaryIndex: LookupIndex, @unchecked Sendable {
     private let profile: String
     private let packLanguage: String?
     private let exactRevision: String
+    private let japaneseVoiceEvidence: Bool
     private let lock = NSLock()
     private var error: (any Error)?
     var failure: (any Error)? { lock.withLock { error } }
@@ -309,12 +311,14 @@ private final class SQLiteDictionaryIndex: LookupIndex, @unchecked Sendable {
         let term: String
     }
 
-    init(database: Database, revision: String, profile: String, packLanguage: String?, exactRevision: String) {
+    init(database: Database, revision: String, profile: String, packLanguage: String?, exactRevision: String,
+         japaneseVoiceEvidence: Bool) {
         self.database = database
         self.revision = revision
         self.profile = profile
         self.packLanguage = packLanguage
         self.exactRevision = exactRevision
+        self.japaneseVoiceEvidence = japaneseVoiceEvidence
     }
 
     func lookup(_ keys: [IndexKey], rowLimit: Int) -> IndexBatch {
@@ -401,13 +405,20 @@ private final class SQLiteDictionaryIndex: LookupIndex, @unchecked Sendable {
                                                 senses: [Sense(Database.text(statement, 8))])
                     let kind: MatchKind = key.lane == .reading ? .reading
                         : (sqlite3_column_int(statement, 9) == 1 ? .alias : .direct)
+                    let evidence: StructuredPartOfSpeech?
+                    if key.language == "en" || (key.language == "ja" && japaneseVoiceEvidence) {
+                        evidence = sqlite3_column_type(statement, 10) == SQLITE_NULL
+                            ? Self.legacyPart(Database.text(statement, 11))
+                            : Self.parts(Database.text(statement, 10), language: key.language)
+                    } else {
+                        evidence = nil
+                    }
                     rows[key, default: []].append(IndexRow(
                         dictionaryID: Self.sortableID(sqlite3_column_int64(statement, 1)),
                         title: Database.text(statement, 2), priority: Int(sqlite3_column_int64(statement, 3)),
                         kind: kind, entry: entry,
-                        structuredPartOfSpeech: sqlite3_column_type(statement, 10) == SQLITE_NULL
-                            ? Self.legacyPart(Database.text(statement, 11), language: key.language)
-                            : Self.parts(Database.text(statement, 10), language: key.language)
+                        structuredPartOfSpeech: key.language == "en" ? evidence : nil,
+                        japaneseVoicePartOfSpeech: key.language == "ja" ? evidence : nil
                     ))
                     count += 1
                     bytes += size
@@ -420,24 +431,47 @@ private final class SQLiteDictionaryIndex: LookupIndex, @unchecked Sendable {
     }
 
     private static func parts(_ labels: String, language: String) -> StructuredPartOfSpeech? {
-        guard language == "en", !labels.isEmpty else { return nil }
+        guard (language == "en" || language == "ja"), !labels.isEmpty else { return nil }
         var parts: Set<PartOfSpeech> = []
+        var japaneseVerbClasses: Set<JapaneseVerbClass> = []
         var hasUnrecognizedLabels = false
         for label in labels.lowercased().split(whereSeparator: \.isWhitespace) {
+            if language == "ja", let verbClass = japaneseVerbClass(label) {
+                parts.insert(.verb)
+                japaneseVerbClasses.insert(verbClass)
+                continue
+            }
             switch label {
             case "v", "v.", "verb": parts.insert(.verb)
             case "n", "n.", "noun": parts.insert(.noun)
             case "adj", "adj.", "adjective": parts.insert(.adjective)
             case "adv", "adv.", "adverb": parts.insert(.adverb)
+            case "adj-i", "adj-ix", "adj-na", "adj-no", "adj-pn", "adj-t":
+                if language == "ja" { parts.insert(.adjective) } else { hasUnrecognizedLabels = true }
             default: hasUnrecognizedLabels = true
             }
         }
         guard !parts.isEmpty else { return nil }
-        return StructuredPartOfSpeech(parts: parts, hasUnrecognizedLabels: hasUnrecognizedLabels)
+        return StructuredPartOfSpeech(parts: parts, hasUnrecognizedLabels: hasUnrecognizedLabels,
+                                      japaneseVerbClasses: japaneseVerbClasses)
     }
 
-    private static func legacyPart(_ labels: String, language: String) -> StructuredPartOfSpeech? {
-        guard language == "en", labels.utf8.count <= 1_024 else { return nil }
+    private static func japaneseVerbClass(_ label: Substring) -> JapaneseVerbClass? {
+        switch label {
+        case "v1", "v1-s", "ichidan":
+            return .ichidan
+        case "v5", "v5aru", "v5b", "v5g", "v5k", "v5k-s", "v5m", "v5n",
+             "v5r", "v5r-i", "v5s", "v5t", "v5u", "v5u-s", "v5uru", "godan":
+            return .godan
+        case "vk", "vs", "vs-i", "vs-s", "vs-c", "vz":
+            return .irregular
+        default:
+            return nil
+        }
+    }
+
+    private static func legacyPart(_ labels: String) -> StructuredPartOfSpeech? {
+        guard labels.utf8.count <= 1_024 else { return nil }
         let tokens = Set(labels.split(whereSeparator: \.isWhitespace))
         // Old rows may have come from either rules or display tags. Only a full,
         // unambiguous POS label says enough about the sense without that provenance.

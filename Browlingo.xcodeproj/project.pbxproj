@@ -18,6 +18,20 @@
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000220;
 		};
+		000000000000000000000223 /* TestJapaneseVoicePack.json */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.json;
+			path = TestJapaneseVoicePack.json;
+			sourceTree = "<group>";
+		};
+		000000000000000000000224 /* TestJapaneseVoicePack.json in Test Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000223;
+		};
+		000000000000000000000225 /* TestJapaneseVoicePack.json in UI Test Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000223;
+		};
 		000000000000000000000205 /* TestExplicitChineseDictionary.zip */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = archive.zip;
@@ -639,6 +653,7 @@
 				00000000000000000000004E,
 				00000000000000000000004F,
 				000000000000000000000050,
+				000000000000000000000223,
 				000000000000000000000063,
 				000000000000000000000064,
 			);
@@ -1019,6 +1034,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				000000000000000000000221,
+				000000000000000000000224,
 				000000000000000000000206,
 				000000000000000000000208,
 				E97BB170FD3AE2F2B48B088B,
@@ -1155,6 +1171,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				000000000000000000000222,
+				000000000000000000000225,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

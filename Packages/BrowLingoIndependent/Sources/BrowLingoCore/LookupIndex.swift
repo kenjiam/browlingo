@@ -15,13 +15,20 @@ public struct IndexKey: Hashable, Sendable {
     }
 }
 
+public enum JapaneseVerbClass: String, Decodable, Hashable, Sendable {
+    case ichidan, godan, irregular
+}
+
 public struct StructuredPartOfSpeech: Sendable {
     public let parts: Set<PartOfSpeech>
     public let hasUnrecognizedLabels: Bool
+    public let japaneseVerbClasses: Set<JapaneseVerbClass>
 
-    public init(parts: Set<PartOfSpeech>, hasUnrecognizedLabels: Bool) {
+    public init(parts: Set<PartOfSpeech>, hasUnrecognizedLabels: Bool,
+                japaneseVerbClasses: Set<JapaneseVerbClass> = []) {
         self.parts = parts
         self.hasUnrecognizedLabels = hasUnrecognizedLabels
+        self.japaneseVerbClasses = japaneseVerbClasses
     }
 }
 
@@ -31,14 +38,18 @@ public struct IndexRow: Sendable {
     public let kind: MatchKind
     public let entry: DictionaryEntry
     public let structuredPartOfSpeech: StructuredPartOfSpeech?
+    /// Additional evidence used only by the Japanese verb-voice derivation.
+    public let japaneseVoicePartOfSpeech: StructuredPartOfSpeech?
 
     public init(dictionaryID: String, title: String, priority: Int, kind: MatchKind,
-                entry: DictionaryEntry, structuredPartOfSpeech: StructuredPartOfSpeech? = nil) {
+                entry: DictionaryEntry, structuredPartOfSpeech: StructuredPartOfSpeech? = nil,
+                japaneseVoicePartOfSpeech: StructuredPartOfSpeech? = nil) {
         self.source = DictionarySource(dictionaryID: dictionaryID, title: title, entryID: entry.id)
         self.priority = priority
         self.kind = kind
         self.entry = entry
         self.structuredPartOfSpeech = structuredPartOfSpeech
+        self.japaneseVoicePartOfSpeech = japaneseVoicePartOfSpeech
     }
 }
 

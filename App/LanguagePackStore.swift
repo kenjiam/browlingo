@@ -39,7 +39,12 @@ struct LanguagePackRelease: Codable, Equatable, Sendable {
         guard let profiles = object["profiles"] as? [[String: Any]], profiles.count == 1,
               let profile = profiles.first else { throw LanguagePackError.invalidData }
         try PackJSON.keys(profile, required: ["languages", "normalization"],
-                          optional: ["unspaced", "rules", "negativePrefixes", "particles", "phraseHead"])
+                          optional: ["unspaced", "rules", "negativePrefixes", "particles", "phraseHead", "verbVoice"])
+        if let voice = profile["verbVoice"] {
+            guard let object = voice as? [String: Any] else { throw LanguagePackError.invalidData }
+            try PackJSON.keys(object, required: ["endings", "ichidanMarkers", "ichidanLemmaEnding",
+                                                 "godanMarkers", "godanStemEndings"])
+        }
         if let rules = profile["rules"] as? [[String: Any]] {
             for rule in rules {
                 try PackJSON.keys(rule, required: ["id", "type", "from", "to"],

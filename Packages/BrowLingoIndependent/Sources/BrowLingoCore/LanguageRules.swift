@@ -13,6 +13,7 @@ struct LanguagePack: Decodable, Sendable {
         let negativePrefixes: [String]?
         let particles: [String]?
         let phraseHead: Bool?
+        let verbVoice: VerbVoice?
     }
 
     struct Rule: Decodable, Sendable {
@@ -26,6 +27,63 @@ struct LanguagePack: Decodable, Sendable {
         let chain: Bool?
 
         enum Kind: String, Decodable, Sendable { case exact, suffix }
+    }
+
+    struct VerbVoice: Decodable, Sendable {
+        let endings: [String: String]
+        let ichidanMarkers: [String: String]
+        let ichidanLemmaEnding: String
+        let godanMarkers: [String: String]
+        let godanStemEndings: [String: String]
+
+        var isValid: Bool {
+            func kana(_ value: String, length: ClosedRange<Int>) -> Bool {
+                length.contains(value.unicodeScalars.count)
+                    && value.unicodeScalars.allSatisfy { (0x3041...0x3096).contains($0.value) }
+            }
+            func identifiers(_ values: [String: String]) -> Bool {
+                values.values.allSatisfy(LanguageRules.validID)
+            }
+            return (1...8).contains(endings.count)
+                && endings.keys.allSatisfy { suffix in
+                    kana(suffix, length: 1...8)
+                        && !endings.keys.contains { $0 != suffix && suffix.hasSuffix($0) }
+                }
+                && identifiers(endings)
+                && (1...2).contains(ichidanMarkers.count)
+                && ichidanMarkers.keys.allSatisfy { kana($0, length: 2...2) }
+                && identifiers(ichidanMarkers)
+                && kana(ichidanLemmaEnding, length: 1...1)
+                && (1...2).contains(godanMarkers.count)
+                && godanMarkers.keys.allSatisfy { kana($0, length: 1...1) }
+                && identifiers(godanMarkers)
+                && (1...9).contains(godanStemEndings.count)
+                && godanStemEndings.allSatisfy { kana($0.key, length: 1...1) && kana($0.value, length: 1...1) }
+        }
+
+        private func split(_ term: String) -> (stem: Substring, ending: String)? {
+            guard let (suffix, id) = endings.first(where: { term.hasSuffix($0.key) }) else { return nil }
+            return (term.dropLast(suffix.count), id)
+        }
+
+        // A complete pattern needs the ending, two marker characters and at least one stem character.
+        var lookbehind: Int { (endings.keys.map(\.count).max() ?? 0) + 3 }
+
+        func derive(_ term: String) -> [LanguageRules.Derivation] {
+            guard let (stem, ending) = split(term), stem.count > 2,
+                  term.allSatisfy(\.isLetter) else { return [] }
+            var results: [LanguageRules.Derivation] = []
+            if let voice = ichidanMarkers[String(stem.suffix(2))] {
+                results.append(.init(term: String(stem.dropLast(2)) + ichidanLemmaEnding,
+                                     steps: [ending, voice], part: .verb, verbClass: .ichidan))
+            }
+            if let marker = stem.last, let voice = godanMarkers[String(marker)],
+               let row = stem.dropLast().last, let lemmaEnding = godanStemEndings[String(row)] {
+                results.append(.init(term: String(stem.dropLast(2)) + lemmaEnding,
+                                     steps: [ending, voice], part: .verb, verbClass: .godan))
+            }
+            return results
+        }
     }
 }
 
@@ -76,6 +134,11 @@ public struct LanguageRules: Sendable {
                           && rule.to.utf8.count <= 128
                           && (0...Limits.spanGraphemes).contains(rule.minStem ?? 0)
                   }) else { throw LookupError.invalidRules("profile bounds") }
+            if let verbVoice = profile.verbVoice {
+                guard profile.languages == ["ja"], profile.unspaced == true, verbVoice.isValid else {
+                    throw LookupError.invalidRules("Japanese voice rules")
+                }
+            }
             for language in profile.languages {
                 guard Self.validID(language), profiles.updateValue(profile, forKey: language) == nil else {
                     throw LookupError.invalidRules("duplicate or malformed language")
@@ -101,6 +164,8 @@ public struct LanguageRules: Sendable {
     }
 
     private func profile(_ language: String) -> LanguagePack.Profile? { profiles[language] }
+
+    public var hasJapaneseVoiceRules: Bool { profile("ja")?.verbVoice != nil }
 
     func isUnspaced(_ language: String) -> Bool {
         // Preserve exact CJK span discovery without a downloadable morphology profile.
@@ -178,7 +243,10 @@ public struct LanguageRules: Sendable {
     }
 
     func readingKey(_ value: String, language: String) -> String {
-        let normalized = key(value, language: language)
+        readingKey(forNormalizedKey: key(value, language: language), language: language)
+    }
+
+    func readingKey(forNormalizedKey normalized: String, language: String) -> String {
         guard language == "zh" else { return normalized }
         let separators: Set<Character> = ["'", "’", "-", "‐", "·"]
         return normalized.lowercased().filter { !$0.isWhitespace && !separators.contains($0) }
@@ -197,10 +265,37 @@ public struct LanguageRules: Sendable {
         let term: String
         let steps: [String]
         let part: PartOfSpeech?
+        let verbClass: JapaneseVerbClass?
+
+        init(term: String, steps: [String], part: PartOfSpeech?, verbClass: JapaneseVerbClass? = nil) {
+            self.term = term
+            self.steps = steps
+            self.part = part
+            self.verbClass = verbClass
+        }
     }
 
-    func derive(_ term: String, language: String) -> [Derivation] {
+    func voiceEndingMatcher(for language: String) -> ((ArraySlice<Character>) -> Bool)? {
+        guard let voice = profile(language)?.verbVoice else { return nil }
+        let lastCharacters = Set(voice.endings.keys.compactMap(\.last))
+        let lookbehind = voice.lookbehind
+        return { run in
+            guard let last = run.last else { return false }
+            if !lastCharacters.contains(last) {
+                let normalized = key(String(last), language: language)
+                guard let normalizedLast = normalized.last, lastCharacters.contains(normalizedLast) else {
+                    return false
+                }
+            }
+            return !voice.derive(key(String(run.suffix(lookbehind)), language: language)).isEmpty
+        }
+    }
+
+    func derive(_ term: String, language: String, includeVoice: Bool, voiceOnly: Bool) -> [Derivation] {
         guard let profile = profile(language) else { return [] }
+        // Voice patterns are complete, bounded paths. Their output never enters the rule queue.
+        let voice = includeVoice ? profile.verbVoice?.derive(term) ?? [] : []
+        if voiceOnly { return voice }
         let words = term.split(separator: " ").map(String.init)
         guard let first = words.first else { return [] }
         var results: [Derivation] = []
@@ -215,6 +310,7 @@ public struct LanguageRules: Sendable {
         }
 
         let rules = profile.rules ?? []
+        for derived in voice { add(derived) }
         for derived in apply(rules, to: term) { add(derived) }
         let phrase = (2...8).contains(words.count) && words.allSatisfy(WordSpans.isWordToken)
         if phrase && profile.phraseHead == true {

@@ -35,6 +35,7 @@ public struct LookupEngine: Sendable {
         let span: TextSpan
         let glossKey: String?
         let partCompatibility: PartCompatibility
+        let verbClass: JapaneseVerbClass?
     }
 
     private enum PartCompatibility { case compatible, unknown, incompatible }
@@ -103,6 +104,8 @@ public struct LookupEngine: Sendable {
         var surfaceProbes: [Probe] = []
         var secondaryProbes: [Probe] = []
         var derivations: [Probe] = []
+        var supplementalReadings: [Probe] = []
+        var supplementalVoiceSpans: Set<TextSpan> = []
         var probeKeys: [IndexKey] = []
         var probeKeySet: Set<IndexKey> = []
 
@@ -112,17 +115,22 @@ public struct LookupEngine: Sendable {
         }
 
         for (order, language) in request.languages.enumerated() {
+            let morphologyEnabled = morphologyLanguages?.contains(language) != false
+            let voiceEnabled = morphologyEnabled && language == "ja" && rules.hasJapaneseVoiceRules
             let spanBatch: SpanBatch
             if let explicit {
                 spanBatch = explicit
             } else if let anchor {
                 spanBatch = WordSpans.around(anchor, in: projection.characters,
-                                             unspaced: rules.isUnspaced(language))
+                                             unspaced: rules.isUnspaced(language),
+                                             voiceEnding: voiceEnabled ? rules.voiceEndingMatcher(for: language) : nil)
             } else {
                 continue
             }
             isTruncated = isTruncated || spanBatch.truncated
-            for span in spanBatch.spans {
+            supplementalVoiceSpans.formUnion(spanBatch.voiceSpans)
+            for (position, span) in (spanBatch.spans + spanBatch.voiceSpans).enumerated() {
+                let supplemental = position >= spanBatch.spans.count
                 let surface = projection.string(span)
                 let term = rules.key(surface, language: language)
                 guard !term.isEmpty, term.utf8.count <= Limits.termBytes else {
@@ -131,17 +139,25 @@ public struct LookupEngine: Sendable {
                 }
                 append(Probe(key: IndexKey(language: language, term: term, lane: .surface),
                              span: span, languageOrder: order, derivation: nil), to: &surfaceProbes)
-                let reading = rules.readingKey(surface, language: language)
+                let reading = rules.readingKey(forNormalizedKey: term, language: language)
                 if !reading.isEmpty {
-                    append(Probe(key: IndexKey(language: language, term: reading, lane: .reading),
-                                 span: span, languageOrder: order, derivation: nil), to: &secondaryProbes)
+                    let probe = Probe(key: IndexKey(language: language, term: reading, lane: .reading),
+                                      span: span, languageOrder: order, derivation: nil)
+                    if supplemental {
+                        supplementalReadings.append(probe)
+                    } else {
+                        append(probe, to: &secondaryProbes)
+                    }
                 }
                 if useGloss {
                     append(Probe(key: IndexKey(language: language, term: term, lane: .gloss),
                                  span: span, languageOrder: order, derivation: nil), to: &secondaryProbes)
                 }
-                guard morphologyLanguages?.contains(language) != false else { continue }
-                let matches = rules.derive(term, language: language)
+                guard morphologyEnabled else { continue }
+                let includeVoice = voiceEnabled && (anchor == nil
+                    ? surface.allSatisfy(WordSpans.isVoiceLetter)
+                    : spanBatch.voiceWindow?.contains(span) == true)
+                let matches = rules.derive(term, language: language, includeVoice: includeVoice, voiceOnly: supplemental)
                 isTruncated = isTruncated || matches.count > Limits.termsPerSpan
                 for match in matches.prefix(Limits.termsPerSpan) {
                     append(Probe(key: IndexKey(language: language, term: match.term, lane: .surface),
@@ -163,6 +179,7 @@ public struct LookupEngine: Sendable {
         isTruncated = isTruncated || !initial.saturated.isEmpty
         var hits: [Hit] = []
         var pending: [Pending] = []
+        var supportedVoiceSpans: Set<TextSpan> = []
 
         func accept(_ hit: Hit, seen: Set<DictionarySource>, pending next: inout [Pending]) {
             if !hit.row.entry.senses.isEmpty {
@@ -181,20 +198,42 @@ public struct LookupEngine: Sendable {
             next.append(Pending(hit: hit, reference: reference, seen: seen, key: key))
         }
 
-        for probe in admitted {
-            for row in (initial.rows[probe.key] ?? []).prefix(Limits.rowsPerKey) {
+        func accept(_ probe: Probe, rows: [IndexRow]) {
+            for row in rows.prefix(Limits.rowsPerKey) {
                 let part = probe.derivation?.part
-                let compatibility = compatibility(with: part, row: row)
+                let verbClass = probe.derivation?.verbClass
+                let compatibility = compatibility(with: part, verbClass: verbClass, row: row)
                 guard compatibility != .incompatible else { continue }
+                if probe.key.language == "ja", probe.key.lane == .surface,
+                   supplementalVoiceSpans.contains(probe.span),
+                   !row.entry.senses.isEmpty || row.entry.reference != nil {
+                    supportedVoiceSpans.insert(probe.span)
+                }
                 let kind: MatchKind = probe.derivation == nil ? row.kind : .morphology
                 let evidence = MatchEvidence(kind: kind, steps: probe.derivation?.steps ?? [],
                                              expectedPartOfSpeech: part, referenceSources: [])
                 let hit = Hit(row: row, evidence: evidence, language: probe.key.language,
                               languageOrder: probe.languageOrder, span: probe.span,
                               glossKey: probe.key.lane == .gloss ? probe.key.term : nil,
-                              partCompatibility: compatibility)
+                              partCompatibility: compatibility, verbClass: verbClass)
                 accept(hit, seen: [row.source], pending: &pending)
             }
+        }
+
+        for probe in admitted {
+            accept(probe, rows: initial.rows[probe.key] ?? [])
+        }
+
+        // A supplemental span exists for the voice search. Check its spelling so an
+        // exact form can rank first, and query its reading once its spelling or lemma is found.
+        let supportedReadings = supplementalReadings.filter { supportedVoiceSpans.contains($0.span) }
+        let extraReadings = supportedReadings.prefix(Limits.maxProbes - admitted.count)
+        isTruncated = isTruncated || extraReadings.count < supportedReadings.count
+        let extraKeys = extraReadings.map(\.key).filter { probeKeySet.insert($0).inserted }
+        let extraBatch = extraKeys.isEmpty ? IndexBatch(rows: [:]) : index.lookup(extraKeys, rowLimit: Limits.rowsPerKey)
+        isTruncated = isTruncated || !extraBatch.saturated.isEmpty
+        for probe in extraReadings {
+            accept(probe, rows: initial.rows[probe.key] ?? extraBatch.rows[probe.key] ?? [])
         }
 
         for _ in 0..<Limits.maxReferences {
@@ -210,7 +249,9 @@ public struct LookupEngine: Sendable {
                     guard !task.seen.contains(row.source) else { continue }
                     let prior = task.hit.evidence
                     let part = task.reference.partOfSpeech ?? prior.expectedPartOfSpeech
-                    let compatibility = compatibility(with: part, row: row)
+                    let verbClass = task.hit.verbClass
+                    guard verbClass == nil || part == .verb else { continue }
+                    let compatibility = compatibility(with: part, verbClass: verbClass, row: row)
                     guard compatibility != .incompatible else { continue }
                     let referenceStep = task.reference.explanation.isEmpty
                         ? "dictionary-reference" : "dictionary-reference: " + task.reference.explanation
@@ -219,7 +260,7 @@ public struct LookupEngine: Sendable {
                                                  referenceSources: prior.referenceSources + [task.hit.row.source])
                     let hit = Hit(row: row, evidence: evidence, language: task.hit.language,
                                   languageOrder: task.hit.languageOrder, span: task.hit.span, glossKey: nil,
-                                  partCompatibility: compatibility)
+                                  partCompatibility: compatibility, verbClass: verbClass)
                     accept(hit, seen: task.seen.union([row.source]), pending: &next)
                 }
             }
@@ -272,14 +313,23 @@ public struct LookupEngine: Sendable {
                             candidates: candidates, isTruncated: isTruncated)
     }
 
-    private func compatibility(with part: PartOfSpeech?, row: IndexRow) -> PartCompatibility {
+    private func compatibility(with part: PartOfSpeech?, verbClass: JapaneseVerbClass?,
+                               row: IndexRow) -> PartCompatibility {
         guard settings.enforcePartOfSpeech, let part else { return .unknown }
-        if let structured = row.structuredPartOfSpeech {
-            if structured.parts.contains(part) { return .compatible }
+        let structured = verbClass == nil
+            ? row.structuredPartOfSpeech : row.japaneseVoicePartOfSpeech ?? row.structuredPartOfSpeech
+        if let structured {
+            if structured.parts.contains(part) {
+                guard let verbClass else { return .compatible }
+                if structured.japaneseVerbClasses.contains(verbClass) { return .compatible }
+                return structured.hasUnrecognizedLabels || structured.japaneseVerbClasses.isEmpty
+                    ? .unknown : .incompatible
+            }
             return structured.hasUnrecognizedLabels || structured.parts.isEmpty ? .unknown : .incompatible
         }
         guard let recorded = row.entry.partOfSpeech else { return .unknown }
-        return part == recorded ? .compatible : .incompatible
+        guard part == recorded else { return .incompatible }
+        return verbClass == nil ? .compatible : .unknown
     }
 
     private func group(_ hits: [Hit], requestedReading: [String: String],
