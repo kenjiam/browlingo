@@ -62,6 +62,7 @@ final class LibraryModel {
     private(set) var storage: LocalLibrary
     private(set) var profiles: [StudyProfile] = []
     private(set) var activeProfile: StudyProfile?
+    let readerCatalogOwner = ReaderCatalogOwner()
     private(set) var readingPages: [ReadingListEntry] = []
     private(set) var vocabularyRevision = 0
     private(set) var dictionaries: [ProfileDictionary] = []
@@ -275,6 +276,7 @@ final class LibraryModel {
         profiles = overview.profiles
         let previous = activeProfile?.id ?? LocalLibrary.defaultLearningProfile
         if previous != overview.active.id {
+            readerCatalogOwner.invalidate()
             lookup(nil)
             storage = overview.active.id == LocalLibrary.defaultLearningProfile
                 ? catalog : LocalLibrary(directory: directory, learningProfile: overview.active.id)

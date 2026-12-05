@@ -53,6 +53,7 @@ struct ReaderEntryView: View {
         let browser: BrowserController
         let startingPage: Int
         let entry: ReaderLibraryEntry?
+        let epubWriter: EPUBPositionWriter?
 
         var startingPosition: EPUBReadingPosition? {
             guard entry?.pagePath == publication.pages[startingPage] else { return nil }
@@ -74,10 +75,12 @@ struct ReaderEntryView: View {
     @State private var error: String?
     @State private var importer = PublicationImporter()
     @State private var attemptedReopen = false
+    @State private var requestedReopen: ReaderLibraryEntry?
+    @State private var reopening: UUID?
 
     var body: some View {
         Group {
-            if importing {
+            if importing || reopening != nil {
                 ProgressView("Opening publication…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let descriptor {
@@ -111,7 +114,7 @@ struct ReaderEntryView: View {
                     if !attemptedReopen, let resume = catalog.entries.first(where: {
                         [.epub, .mokuroFolder, .mokuroFiles].contains($0.kind)
                     }) {
-                        Button("Resume \(resume.title)") { reopen(resume) }
+                        Button("Resume \(resume.title)") { requestedReopen = resume }
                             .buttonStyle(.glassProminent)
                             .accessibilityIdentifier("reader.resume")
                     }
@@ -133,14 +136,13 @@ struct ReaderEntryView: View {
             if opened != nil && descriptor == nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Open another publication", systemImage: "folder") { pickFiles() }
-                        .disabled(importing)
+                        .disabled(importing || reopening != nil)
                 }
             }
         }
-        .task {
-            guard !attemptedReopen, let initialEntry else { return }
-            attemptedReopen = true
-            reopen(initialEntry)
+        .task(id: requestedReopen?.id) {
+            guard let entry = requestedReopen ?? (attemptedReopen ? nil : initialEntry) else { return }
+            await reopen(entry)
         }
         .fileImporter(isPresented: $showingFiles, allowedContentTypes: choosingImages ? [.folder] : [.epub, .folder, Self.mokuroType]) { result in
             switch result {
@@ -175,7 +177,7 @@ struct ReaderEntryView: View {
     #endif
 
     private func open(_ url: URL, images: Bool) {
-        guard !importing else { return }
+        guard !importing, reopening == nil else { return }
         importing = true
         Task {
             defer { importing = false }
@@ -222,42 +224,69 @@ struct ReaderEntryView: View {
         }
     }
 
-    private func reopen(_ entry: ReaderLibraryEntry) {
-        guard !importing else { return }
-        importing = true
-        Task {
-            defer { importing = false }
-            do {
-                let book = try await importer.reopen(entry)
-                catalog.opened(entry)
-                present(book, entry: entry)
-            } catch {
-                self.error = "\(MediaReaderError.unavailable.localizedDescription) \(error.localizedDescription)"
-            }
+    private func reopen(_ entry: ReaderLibraryEntry) async {
+        let owner = library.readerCatalogOwner
+        guard !importing, (try? owner.checkCurrent(catalog)) != nil else { return }
+        let attempt = UUID()
+        reopening = attempt
+        defer { if reopening == attempt { reopening = nil } }
+        do {
+            let book = try await importer.reopen(entry)
+            try owner.checkCurrent(catalog)
+            guard reopening == attempt else { return }
+            let current = entry.kind == .epub ? try catalog.reopenedEPUBEntry(entry, digest: book.epubDigest) : entry
+            catalog.opened(current)
+            present(book, entry: current)
+        } catch is CancellationError {
+            return
+        } catch {
+            guard reopening == attempt, (try? owner.checkCurrent(catalog)) != nil else { return }
+            self.error = "\(MediaReaderError.unavailable.localizedDescription) \(error.localizedDescription)"
         }
+        if initialEntry != nil { attemptedReopen = true }
+        requestedReopen = nil
     }
 
     private func present(_ book: LocalPublication, entry: ReaderLibraryEntry?) {
         let browser = BrowserController(publication: PublicationSchemeHandler(book))
         browser.webView.allowsBackForwardNavigationGestures = false
-        if entry?.kind == .epub, let id = entry?.id {
+        var epubWriter: EPUBPositionWriter?
+        if entry?.kind == .epub, let id = entry?.id, let digest = book.epubDigest {
+            epubWriter = library.readerCatalogOwner.epubPositionWriter(for: id, in: catalog, digest: digest)
             let pages = book.pages
-            browser.onEPUBPosition = { [weak catalog] path, position in
+            browser.onEPUBPosition = { [epubWriter, weak browser] path, position in
                 guard let index = pages.firstIndex(of: path) else { return }
-                catalog?.update(id) {
-                    $0.page = index
-                    $0.pagePath = path
-                    $0.epubPosition = position
-                }
+                epubWriter?.save(page: index, path: path, change: .text(position),
+                                 userInitiated: browser?.epubPositionFollowsUserInput == true)
             }
         }
         opened = OpenBook(publication: book, browser: browser, startingPage: entry?.position(in: book.pages) ?? 0,
-                          entry: entry)
+                          entry: entry, epubWriter: epubWriter)
     }
 
     private func rememberPosition(_ index: Int, in book: OpenBook) {
         guard opened?.id == book.id, let id = book.entry?.id,
               book.publication.pages.indices.contains(index) else { return }
+        if let writer = book.epubWriter {
+            let userInitiated = book.browser.epubPositionFollowsUserInput
+            #if DEBUG && targetEnvironment(simulator)
+            let isReopen = initialEntry?.id == id
+            let probe = library.readerCatalogOwner.needsFixtureEPUBOrderCheck(book: book.publication,
+                                                                               page: index, reopened: isReopen)
+            let previousChapter = probe ? catalog.entries.first(where: { $0.id == id })?.pagePath : nil
+            #endif
+            let path = book.publication.pages[index]
+            writer.save(page: index, path: path, change: .chapter, userInitiated: userInitiated)
+            #if DEBUG && targetEnvironment(simulator)
+            if probe {
+                let currentChapter = catalog.entries.first(where: { $0.id == id })?.pagePath
+                library.readerCatalogOwner.checkFixtureEPUBOrder(book: book.publication, reopened: isReopen,
+                                                                  userInitiated: userInitiated,
+                                                                  nativeChapterChanged: previousChapter != path && currentChapter == path)
+            }
+            #endif
+            return
+        }
         catalog.update(id) {
             if $0.pagePath != book.publication.pages[index] { $0.epubPosition = nil }
             $0.page = index
@@ -339,6 +368,10 @@ private struct LocalPublicationView: View {
                     Text("\(page + 1) of \(book.pages.count)")
                         .font(.subheadline.monospacedDigit())
                         .accessibilityIdentifier("reader.position")
+                        #if DEBUG && targetEnvironment(simulator)
+                        .accessibilityValue(Text(verbatim: library.readerCatalogOwner.fixtureEPUBOrderReceipt),
+                                            isEnabled: !library.readerCatalogOwner.fixtureEPUBOrderReceipt.isEmpty)
+                        #endif
                     Button("Next page", systemImage: direction.nextIcon) { show(page + 1) }
                         .labelStyle(.iconOnly)
                         .disabled(page == book.pages.count - 1)
@@ -486,7 +519,7 @@ private struct LocalPublicationView: View {
     private func show(_ index: Int) {
         guard book.pages.indices.contains(index) else { return }
         page = index
-        browser.openPublicationPage(book.pages[index])
+        browser.openPublicationPage(book.pages[index], userInitiated: true)
     }
 }
 

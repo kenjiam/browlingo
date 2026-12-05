@@ -11,8 +11,10 @@ struct MediaReadersView: View {
     var body: some View {
         Group {
             if let resumeFile = library.publicationResumeFile {
-                ReaderLibraryView(library: library, isActive: isActive, testFixtures: testFixtures, resumeFile: resumeFile)
-                    .id(resumeFile)
+                let generation = library.readerCatalogOwner.generation
+                ReaderLibraryView(library: library, isActive: isActive, testFixtures: testFixtures,
+                                  resumeFile: resumeFile, generation: generation)
+                    .id(generation)
             } else {
                 ProgressView()
             }
@@ -26,6 +28,7 @@ private struct ReaderLibraryView: View {
     let isActive: Bool
     let testFixtures: Bool
     let resumeFile: URL
+    let generation: UUID
     @State private var catalog: ReaderLibrary?
 
     var body: some View {
@@ -82,7 +85,8 @@ private struct ReaderLibraryView: View {
             }
         }
         .task {
-            guard catalog == nil else { return }
+            let owner = library.readerCatalogOwner
+            guard catalog == nil, !Task.isCancelled, generation == owner.generation else { return }
             #if DEBUG
             if testFixtures, ProcessInfo.processInfo.environment["BROWLINGO_TEST_LEGACY_EPUB"] == "1",
                !FileManager.default.fileExists(atPath: resumeFile.path),
@@ -92,7 +96,9 @@ private struct ReaderLibraryView: View {
                                        index: 1, path: "OEBPS/chapters/chapter-1.xhtml").save(to: resumeFile)
             }
             #endif
-            catalog = ReaderLibrary(resumeFile: resumeFile)
+            let loaded = ReaderLibrary(resumeFile: resumeFile)
+            owner.register(loaded, generation: generation)
+            catalog = loaded
         }
         .alert("Save to Library", isPresented: Binding(
             get: { catalog?.issue != nil }, set: { if !$0 { catalog?.clearIssue() } }

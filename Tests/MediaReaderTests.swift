@@ -252,4 +252,284 @@ final class MediaReaderTests: XCTestCase {
         XCTAssertEqual(try PublicationResume.resolve(companion).resolvingSymlinksInPath(), captions.resolvingSymlinksInPath())
         XCTAssertNotNil(PublicationResume.load(from: resume))
     }
+
+    @MainActor
+    func testEPUBReopenSelectsLatestCompatibleCatalogPosition() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appending(path: "Fixture.epub")
+        let replacement = folder.appending(path: "Replacement.epub")
+        try Data([1]).write(to: source)
+        try Data([2]).write(to: replacement)
+        let bookmark = try PublicationResume.bookmark(for: source)
+        let library = ReaderLibrary(resumeFile: folder.appending(path: "Reader-test.plist"))
+        let entry = library.open(.epub, title: "Fixture", source: bookmark)
+        let digest = Data(repeating: 1, count: 32)
+        let beforeTap = EPUBReadingPosition(digest: digest, text: .init(nodePath: [0], offset: 2, lineTop: 0))
+        let duringImport = EPUBReadingPosition(digest: digest, text: .init(nodePath: [1], offset: 5, lineTop: -4))
+        let pages = ["first.xhtml", "second.xhtml"]
+
+        library.update(entry.id) {
+            $0.pagePath = pages[0]
+            $0.epubPosition = beforeTap
+        }
+        let tapped = try XCTUnwrap(library.entries.first)
+
+        func finishImport(capturing capture: EPUBReadingPosition? = nil) async -> Data {
+            await Task.yield()
+            if let capture {
+                library.update(tapped.id) {
+                    $0.page = 1
+                    $0.pagePath = pages[1]
+                    $0.epubPosition = capture
+                    $0.direction = .rightToLeft
+                }
+            }
+            return digest
+        }
+
+        let firstDigest = await finishImport()
+        let unchanged = try library.reopenedEPUBEntry(tapped, digest: firstDigest)
+        XCTAssertEqual(unchanged.epubPosition, beforeTap)
+        XCTAssertEqual(unchanged.position(in: pages), 0)
+
+        let secondDigest = await finishImport(capturing: duringImport)
+        let latest = try library.reopenedEPUBEntry(tapped, digest: secondDigest)
+        XCTAssertEqual(tapped.epubPosition, beforeTap)
+        XCTAssertEqual(latest.epubPosition, duringImport)
+        XCTAssertEqual(latest.position(in: pages), 1)
+        XCTAssertEqual(latest.direction, .rightToLeft)
+
+        let changedDigest = Data(repeating: 2, count: 32)
+        let fallback = try library.reopenedEPUBEntry(tapped, digest: changedDigest)
+        XCTAssertNil(fallback.epubPosition)
+        XCTAssertEqual(fallback.position(in: pages), 1)
+        XCTAssertEqual(library.entries.first?.epubPosition, duringImport)
+
+        let missing = ReaderLibrary(resumeFile: folder.appending(path: "Empty.plist"))
+        XCTAssertThrowsError(try missing.reopenedEPUBEntry(tapped, digest: digest))
+        XCTAssertTrue(missing.entries.isEmpty)
+
+        let replacementBookmark = try PublicationResume.bookmark(for: replacement)
+        library.update(tapped.id) { $0.source = replacementBookmark }
+        XCTAssertThrowsError(try library.reopenedEPUBEntry(tapped, digest: digest))
+        XCTAssertEqual(library.entries.first?.source, replacementBookmark)
+    }
+
+
+    @MainActor
+    func testSuspendedEPUBReopenCannotWriteAfterCatalogRecreation() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appending(path: "Fixture.epub")
+        try Data([1]).write(to: source)
+        let resume = folder.appending(path: "Reader-A.plist")
+        let original = ReaderLibrary(resumeFile: resume)
+        let entry = original.open(.epub, title: "Fixture", source: try PublicationResume.bookmark(for: source))
+        original.update(entry.id) { $0.pagePath = "first.xhtml" }
+        let snapshot = try XCTUnwrap(original.entries.first)
+        let owner = ReaderCatalogOwner()
+        let firstGeneration = owner.generation
+        owner.register(original, generation: firstGeneration)
+        try owner.checkCurrent(original)
+
+        let digest = Data(repeating: 1, count: 32)
+        var finishImport: CheckedContinuation<Void, Never>?
+        var reopen: Task<ReaderLibraryEntry?, Error>?
+        await withCheckedContinuation { (started: CheckedContinuation<Void, Never>) in
+            reopen = Task { @MainActor in
+                await withCheckedContinuation { continuation in
+                    finishImport = continuation
+                    started.resume()
+                }
+                try owner.checkCurrent(original)
+                let current = try original.reopenedEPUBEntry(snapshot, digest: digest)
+                original.opened(current)
+                return current
+            }
+        }
+
+        owner.invalidate()
+        let other = ReaderLibrary(resumeFile: folder.appending(path: "Reader-B.plist"))
+        owner.register(other, generation: owner.generation)
+        try owner.checkCurrent(other)
+        owner.invalidate()
+        let recreated = ReaderLibrary(resumeFile: resume)
+        owner.register(recreated, generation: owner.generation)
+        let position = EPUBReadingPosition(digest: digest, text: .init(nodePath: [1], offset: 4, lineTop: 0))
+        recreated.update(entry.id) {
+            $0.page = 1
+            $0.pagePath = "second.xhtml"
+            $0.epubPosition = position
+        }
+        owner.register(original, generation: firstGeneration)
+        try owner.checkCurrent(recreated)
+        finishImport?.resume()
+        do {
+            let resumed = try await reopen?.value
+            XCTFail("Invalidated reopen continued to presentation: \(resumed != nil)")
+        } catch is CancellationError {}
+
+        let persisted = try XCTUnwrap(ReaderLibrary(resumeFile: resume).entries.first)
+        XCTAssertEqual(persisted.id, snapshot.id)
+        XCTAssertEqual(persisted.pagePath, "second.xhtml")
+        XCTAssertEqual(persisted.epubPosition, position)
+        XCTAssertEqual(original.entries.first?.openedAt, snapshot.openedAt)
+
+        // A new catalog can replace the old owner even without a profile transition.
+        let sameGeneration = ReaderLibrary(resumeFile: resume)
+        owner.register(sameGeneration, generation: owner.generation)
+        XCTAssertThrowsError(try owner.checkCurrent(recreated))
+        try owner.checkCurrent(sameGeneration)
+        let cancelled = Task { @MainActor in try owner.checkCurrent(sameGeneration) }
+        cancelled.cancel()
+        do {
+            try await cancelled.value
+            XCTFail("Cancelled reopen passed the current-owner check")
+        } catch is CancellationError {}
+    }
+
+    @MainActor
+    func testDelayedEPUBCaptureCannotReplaceNewerCommittedChapter() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let resume = folder.appending(path: "Reader-A.plist")
+        let original = ReaderLibrary(resumeFile: resume)
+        let entry = original.open(.epub, title: "Fixture", source: Data([1]))
+        let owner = ReaderCatalogOwner()
+        owner.register(original, generation: owner.generation)
+        let digest = Data(repeating: 1, count: 32)
+        let old = try XCTUnwrap(owner.epubPositionWriter(for: entry.id, in: original, digest: digest))
+        let oldAnchor = EPUBReadingPosition(digest: digest, text: .init(nodePath: [0], offset: 1, lineTop: 0))
+        old.save(page: 0, path: "first.xhtml", change: .text(oldAnchor), userInitiated: true)
+
+        owner.invalidate()
+        let current = ReaderLibrary(resumeFile: resume)
+        owner.register(current, generation: owner.generation)
+        let newer = try XCTUnwrap(owner.epubPositionWriter(for: entry.id, in: current, digest: digest))
+        newer.save(page: 1, path: "second.xhtml", change: .chapter, userInitiated: true)
+        current.update(entry.id) { $0.direction = .rightToLeft }
+        let before = try XCTUnwrap(ReaderLibrary(resumeFile: resume).entries.first)
+        XCTAssertEqual(before.pagePath, "second.xhtml")
+        XCTAssertNil(before.epubPosition)
+
+        old.save(page: 0, path: "first.xhtml", change: .text(oldAnchor), userInitiated: true)
+        old.save(page: 0, path: "first.xhtml", change: .chapter, userInitiated: true)
+        let after = try XCTUnwrap(ReaderLibrary(resumeFile: resume).entries.first)
+        XCTAssertEqual(after, before)
+        XCTAssertEqual(after.direction, .rightToLeft)
+
+        let newerAnchor = EPUBReadingPosition(digest: digest, text: .init(nodePath: [1], offset: 4, lineTop: -2))
+        newer.save(page: 1, path: "second.xhtml", change: .text(newerAnchor), userInitiated: true)
+        old.save(page: 0, path: "first.xhtml", change: .text(oldAnchor), userInitiated: true)
+        XCTAssertEqual(ReaderLibrary(resumeFile: resume).entries.first?.epubPosition, newerAnchor)
+    }
+
+    @MainActor
+    func testRevisedEPUBSharesPositionOrderingWithTheSameCatalogRow() throws {
+        for newerCommitIsGenuine in [true, false] {
+            let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let resume = folder.appending(path: "Reader-A.plist")
+            let original = ReaderLibrary(resumeFile: resume)
+            let bookmark = Data([1])
+            let entry = original.open(.epub, title: "Fixture", source: bookmark)
+            let originalDigest = Data(repeating: 1, count: 32)
+            let revisedDigest = Data(repeating: 2, count: 32)
+            let originalAnchor = EPUBReadingPosition(digest: originalDigest, text: .init(nodePath: [0], offset: 3, lineTop: 0))
+            let revisedAnchor = EPUBReadingPosition(digest: revisedDigest, text: .init(nodePath: [1], offset: 7, lineTop: -2))
+            let owner = ReaderCatalogOwner()
+            owner.register(original, generation: owner.generation)
+            let delayed = try XCTUnwrap(owner.epubPositionWriter(for: entry.id, in: original, digest: originalDigest))
+
+            owner.invalidate()
+            let current = ReaderLibrary(resumeFile: resume)
+            owner.register(current, generation: owner.generation)
+            let revised = try XCTUnwrap(owner.epubPositionWriter(for: entry.id, in: current, digest: revisedDigest))
+            revised.save(page: 1, path: "second.xhtml", change: .text(revisedAnchor), userInitiated: newerCommitIsGenuine)
+            let beforeClose = try XCTUnwrap(ReaderLibrary(resumeFile: resume).entries.first)
+            XCTAssertEqual(beforeClose.id, entry.id)
+            XCTAssertEqual(beforeClose.source, bookmark)
+            XCTAssertEqual(beforeClose.page, 1)
+            XCTAssertEqual(beforeClose.pagePath, "second.xhtml")
+            XCTAssertEqual(beforeClose.epubPosition, revisedAnchor)
+
+            delayed.save(page: 0, path: "first.xhtml", change: .text(originalAnchor), userInitiated: true)
+            let afterClose = try XCTUnwrap(ReaderLibrary(resumeFile: resume).entries.first)
+            if newerCommitIsGenuine {
+                XCTAssertEqual(afterClose, beforeClose)
+            } else {
+                XCTAssertEqual(afterClose.page, 0)
+                XCTAssertEqual(afterClose.pagePath, "first.xhtml")
+                XCTAssertEqual(afterClose.epubPosition, originalAnchor)
+            }
+        }
+    }
+
+    @MainActor
+    func testFinalEPUBCaptureSurvivesUnrelatedPassiveAndFailedWrites() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let resume = folder.appending(path: "Reader-A.plist")
+        let original = ReaderLibrary(resumeFile: resume)
+        let entry = original.open(.epub, title: "Fixture", source: Data([1]))
+        let owner = ReaderCatalogOwner()
+        let digest = Data(repeating: 1, count: 32)
+        let old = try XCTUnwrap(owner.epubPositionWriter(for: entry.id, in: original, digest: digest))
+        let anchor = EPUBReadingPosition(digest: digest, text: .init(nodePath: [0], offset: 3, lineTop: 0))
+
+        let current = ReaderLibrary(resumeFile: resume)
+        owner.register(current, generation: owner.generation)
+        let newer = try XCTUnwrap(owner.epubPositionWriter(for: entry.id, in: current, digest: digest))
+        newer.save(page: 0, path: "first.xhtml", change: .text(nil), userInitiated: false)
+        XCTAssertEqual(current.entries.first?.pagePath, "first.xhtml")
+        newer.save(page: 0, path: "first.xhtml", change: .chapter, userInitiated: true)
+
+        let otherBook = current.open(.epub, title: "Other fixture", source: Data([2]))
+        let otherBookWriter = try XCTUnwrap(owner.epubPositionWriter(for: otherBook.id, in: current, digest: digest))
+        otherBookWriter.save(page: 2, path: "third.xhtml", change: .chapter, userInitiated: true)
+        // Another profile with the same entry UUID still has its own storage directory.
+        let profileB = folder.appending(path: "Reader-B.plist")
+        let pathB = profileB.deletingPathExtension().appendingPathExtension("media")
+        try FileManager.default.copyItem(at: resume.deletingPathExtension().appendingPathExtension("media"), to: pathB)
+        let otherProfile = ReaderLibrary(resumeFile: profileB)
+        owner.invalidate()
+        owner.register(otherProfile, generation: owner.generation)
+        let otherProfileWriter = try XCTUnwrap(owner.epubPositionWriter(for: entry.id, in: otherProfile, digest: digest))
+        otherProfileWriter.save(page: 3, path: "fourth.xhtml", change: .chapter, userInitiated: true)
+        owner.invalidate()
+        owner.register(current, generation: owner.generation)
+
+        let media = resume.deletingPathExtension().appendingPathExtension("media")
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: media.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: media.path) }
+        newer.save(page: 4, path: "failed.xhtml", change: .chapter, userInitiated: true)
+        XCTAssertNotNil(current.issue)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: media.path)
+
+        current.update(entry.id) {
+            $0.title = "Updated fixture"
+            $0.direction = .rightToLeft
+        }
+        let metadata = try XCTUnwrap(current.entries.first { $0.id == entry.id })
+        old.save(page: 0, path: "first.xhtml", change: .text(anchor), userInitiated: true)
+        let persisted = ReaderLibrary(resumeFile: resume)
+        let saved = try XCTUnwrap(persisted.entries.first { $0.id == entry.id })
+        XCTAssertEqual(saved.epubPosition, anchor)
+        XCTAssertEqual(saved.pagePath, "first.xhtml")
+        XCTAssertEqual(saved.title, metadata.title)
+        XCTAssertEqual(saved.direction, metadata.direction)
+        XCTAssertEqual(saved.openedAt, metadata.openedAt)
+        XCTAssertEqual(current.entries.first { $0.id == entry.id }, saved)
+        XCTAssertEqual(persisted.entries.first { $0.id == otherBook.id }?.pagePath, "third.xhtml")
+        XCTAssertEqual(ReaderLibrary(resumeFile: profileB).entries.first { $0.id == entry.id }?.pagePath, "fourth.xhtml")
+
+        current.update(entry.id) { $0.source = Data([3]) }
+        let replacement = try XCTUnwrap(current.entries.first { $0.id == entry.id })
+        XCTAssertNotEqual(replacement.source, entry.source)
+        old.save(page: 2, path: "obsolete.xhtml", change: .chapter, userInitiated: true)
+        XCTAssertEqual(ReaderLibrary(resumeFile: resume).entries.first { $0.id == entry.id }, replacement)
+    }
 }

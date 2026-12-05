@@ -15,7 +15,12 @@ final class BrowlingoUITests: XCTestCase {
         app.launchEnvironment["BROWLINGO_TEST_LIBRARY"] = libraryID
         if textImport { app.launchEnvironment["BROWLINGO_TEST_TEXT_IMPORT"] = "1" }
         if dictionaryPicker { app.launchEnvironment["BROWLINGO_TEST_DICTIONARY_PICKER"] = "1" }
-        if legacyEPUB { app.launchEnvironment["BROWLINGO_TEST_LEGACY_EPUB"] = "1" }
+        if legacyEPUB {
+            app.launchEnvironment["BROWLINGO_TEST_LEGACY_EPUB"] = "1"
+            #if DEBUG && targetEnvironment(simulator)
+            app.launchEnvironment["BROWLINGO_TEST_EPUB_ORDERING"] = libraryID
+            #endif
+        }
         if translation { app.launchEnvironment["BROWLINGO_TEST_TRANSLATE"] = "1" }
         if wordIndex { app.launchEnvironment["BROWLINGO_TEST_WORD_INDEX"] = "1" }
         if restoredPage != nil { app.launchEnvironment["BROWLINGO_TEST_RESTORE_BROWSER"] = "1" }
@@ -305,6 +310,10 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 8), .completed)
         XCTAssertTrue(web.frame.contains(CGPoint(x: marker.frame.midX, y: marker.frame.midY)))
         XCTAssertEqual(marker.frame.midY - web.frame.minY, readingY, accuracy: 95)
+        #if DEBUG && targetEnvironment(simulator)
+        let ordering = app.staticTexts["reader.position"].value as? String
+        XCTAssertEqual(ordering?.split(separator: " ").map(String.init), ["chapter=blocked", "reopen=accepted"])
+        #endif
 
         app.tabBars.buttons["Learning"].tap()
         app.tabBars.buttons["Library"].tap()

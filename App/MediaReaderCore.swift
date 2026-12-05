@@ -74,26 +74,158 @@ struct EPUBReadingPosition: Codable, Equatable, Sendable {
     }
 }
 
+enum EPUBPositionChange {
+    case chapter
+    case text(EPUBReadingPosition?)
+}
+
+@MainActor
+struct EPUBPositionWriter {
+    fileprivate let commit: (Int, String, EPUBPositionChange, Bool) -> Void
+
+    func save(page: Int, path: String, change: EPUBPositionChange, userInitiated: Bool) {
+        commit(page, path, change, userInitiated)
+    }
+}
+
+@MainActor
+@Observable
+final class ReaderCatalogOwner {
+    private(set) var generation = UUID()
+    @ObservationIgnored private weak var current: ReaderLibrary?
+
+    private struct EPUBRow: Hashable {
+        let directory: URL
+        let id: ReaderLibraryEntry.ID
+    }
+
+    private final class EPUBWriteOrder {
+        var nextSession: UInt64 = 0
+        var lastUserCommit: UInt64?
+    }
+
+    private struct WeakEPUBWriteOrder {
+        weak var value: EPUBWriteOrder?
+    }
+
+    @ObservationIgnored private var epubWriteOrders: [EPUBRow: WeakEPUBWriteOrder] = [:]
+
+    func epubPositionWriter(for id: ReaderLibraryEntry.ID, in catalog: ReaderLibrary,
+                            digest: Data) -> EPUBPositionWriter? {
+        guard let entry = catalog.entries.first(where: { $0.id == id && $0.kind == .epub }) else { return nil }
+        // Different EPUB digests can write to the same catalog record. The bookmark
+        // still guards each write and the digest validates text anchors.
+        let row = EPUBRow(directory: catalog.directory, id: id)
+        let source = entry.source
+        epubWriteOrders = epubWriteOrders.filter { $0.value.value != nil }
+        let order = epubWriteOrders[row]?.value ?? EPUBWriteOrder()
+        epubWriteOrders[row] = WeakEPUBWriteOrder(value: order)
+        order.nextSession += 1
+        let session = order.nextSession
+        return EPUBPositionWriter { page, path, change, userInitiated in
+            // Passive saves cannot displace a reading position committed by another reader.
+            if let committed = order.lastUserCommit,
+               committed > session || (committed != session && !userInitiated) { return }
+            let target = self.current.flatMap { $0.directory == row.directory ? $0 : nil } ?? catalog
+            if target.saveEPUBPosition(id: id, source: source, digest: digest, page: page, path: path, change: change),
+               userInitiated {
+                order.lastUserCommit = session
+            }
+        }
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private(set) var fixtureEPUBOrderReceipt = ""
+    @ObservationIgnored private var fixtureEPUBOrderStages: Set<String> = []
+
+    private static let fixtureEPUBOrderEnabled: Bool = {
+        let process = ProcessInfo.processInfo
+        guard process.arguments.contains("--ui-testing"),
+              let trace = process.environment["BROWLINGO_TEST_EPUB_ORDERING"], UUID(uuidString: trace) != nil else { return false }
+        return trace == process.environment["BROWLINGO_TEST_LIBRARY"]
+    }()
+
+    func needsFixtureEPUBOrderCheck(book: LocalPublication, page: Int, reopened: Bool) -> Bool {
+        guard Self.fixtureEPUBOrderEnabled, page == 1, book.pages.indices.contains(page),
+              !fixtureEPUBOrderStages.contains(reopened ? "reopen" : "chapter") else { return false }
+        return book.epubDigest?.map({ String(format: "%02x", $0) }).joined() ==
+            "c77d4af72c1c561a34da7e77106ef9b694e1796077bbca8bba2a10534f1e0196"
+    }
+
+    func checkFixtureEPUBOrder(book: LocalPublication, reopened: Bool,
+                               userInitiated: Bool, nativeChapterChanged: Bool) {
+        guard let digest = book.epubDigest else { return }
+        let stage = reopened ? "reopen" : "chapter"
+        guard fixtureEPUBOrderStages.insert(stage).inserted else { return }
+        let outcome: String
+        if reopened ? userInitiated : (!userInitiated || !nativeChapterChanged) {
+            outcome = "native-classification-unconfirmed"
+        } else {
+            outcome = (try? Self.replayFixtureEPUBOrder(book: book, digest: digest, userInitiated: userInitiated))
+                ?? "sandbox-replay-failed"
+        }
+        fixtureEPUBOrderReceipt += "\(stage)=\(outcome) "
+    }
+
+    private static func replayFixtureEPUBOrder(book: LocalPublication, digest: Data,
+                                               userInitiated: Bool) throws -> String {
+        // Run the callback ordering synchronously in a disposable catalog. The normal UI
+        // fixture keeps its actual position, and no animation or callback delay is injected.
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let resume = folder.appending(path: "Fixture-order.plist")
+        let order = ReaderCatalogOwner()
+        let original = ReaderLibrary(resumeFile: resume)
+        let entry = original.open(.epub, title: "Fixture", source: Data([1]))
+        guard let delayed = order.epubPositionWriter(for: entry.id, in: original, digest: digest) else {
+            throw MediaReaderError.unavailable
+        }
+        let reopened = ReaderLibrary(resumeFile: resume)
+        order.register(reopened, generation: order.generation)
+        guard let newer = order.epubPositionWriter(for: entry.id, in: reopened, digest: digest) else {
+            throw MediaReaderError.unavailable
+        }
+        newer.save(page: 1, path: book.pages[1], change: .chapter, userInitiated: userInitiated)
+        let before = ReaderLibrary(resumeFile: resume).entries.first
+        guard before?.pagePath == book.pages[1] else { throw MediaReaderError.unavailable }
+        let anchor = EPUBReadingPosition(digest: digest, text: .init(nodePath: [0], offset: 4, lineTop: 0))
+        delayed.save(page: 0, path: book.pages[0], change: .text(anchor), userInitiated: true)
+        let after = ReaderLibrary(resumeFile: resume).entries.first
+        if after == before { return "blocked" }
+        if after?.pagePath == book.pages[0], after?.epubPosition == anchor { return "accepted" }
+        return "unexpected-record"
+    }
+    #endif
+
+    func invalidate() {
+        current = nil
+        generation = UUID()
+    }
+
+    func register(_ catalog: ReaderLibrary, generation: UUID) {
+        guard generation == self.generation else { return }
+        current = catalog
+    }
+
+    func checkCurrent(_ catalog: ReaderLibrary) throws {
+        try Task.checkCancellation()
+        guard current === catalog else { throw CancellationError() }
+    }
+}
+
 @MainActor
 @Observable
 final class ReaderLibrary {
     typealias Entry = ReaderLibraryEntry
 
-    private let directory: URL
+    fileprivate let directory: URL
     private(set) var entries: [Entry] = []
     private(set) var issue: String?
 
     init(resumeFile: URL) {
         directory = resumeFile.deletingPathExtension().appendingPathExtension("media")
         if let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
-            entries = files.compactMap { file in
-                guard file.pathExtension == "plist",
-                      let data = try? PublicationBytes.read(file, limit: 160 * 1_024),
-                      let entry = try? PropertyListDecoder().decode(Entry.self, from: data),
-                      entry.id.uuidString == file.deletingPathExtension().lastPathComponent,
-                      Self.valid(entry) else { return nil }
-                return entry
-            }.sorted { $0.openedAt > $1.openedAt }
+            entries = files.compactMap(Self.readEntry).sorted { $0.openedAt > $1.openedAt }
         }
         // Keep the old file available to older app versions. Import it once when upgrading.
         let migration = directory.appending(path: ".legacy-imported")
@@ -132,12 +264,49 @@ final class ReaderLibrary {
         if entry != previous { save(entry) }
     }
 
+    func reopenedEPUBEntry(_ snapshot: Entry, digest: Data?) throws -> Entry {
+        // Import used the snapshot's bookmark. A replacement needs its own import.
+        guard var current = entries.first(where: { $0.id == snapshot.id }),
+              current.kind == .epub, current.source == snapshot.source else { throw MediaReaderError.unavailable }
+        if let position = current.epubPosition, digest.map(position.matches) != true {
+            current.epubPosition = nil
+        }
+        return current
+    }
+
     func opened(_ entry: Entry) {
         update(entry.id) {
             $0.openedAt = Date()
             if let refreshed = Self.refresh($0.source) { $0.source = refreshed }
             if let companion = $0.companion, let refreshed = Self.refresh(companion) { $0.companion = refreshed }
         }
+    }
+
+    fileprivate func saveEPUBPosition(id: Entry.ID, source: Data, digest: Data, page: Int, path: String,
+                                     change: EPUBPositionChange) -> Bool {
+        // Merge with the record on disk, since a previous reader may hold a retired catalog.
+        guard var entry = Self.readEntry(directory.appending(path: "\(id.uuidString).plist")),
+              entry.kind == .epub, entry.source == source else { return false }
+        let previous = entry
+        switch change {
+        case .chapter:
+            if entry.pagePath != path { entry.epubPosition = nil }
+        case .text(let position):
+            guard position == nil || position?.matches(digest) == true else { return false }
+            entry.epubPosition = position
+        }
+        entry.page = page
+        entry.pagePath = path
+        return entry != previous && save(entry)
+    }
+
+    private static func readEntry(_ file: URL) -> Entry? {
+        guard file.pathExtension == "plist",
+              let data = try? PublicationBytes.read(file, limit: 160 * 1_024),
+              let entry = try? PropertyListDecoder().decode(Entry.self, from: data),
+              entry.id.uuidString == file.deletingPathExtension().lastPathComponent,
+              valid(entry) else { return nil }
+        return entry
     }
 
     private func matches(_ entry: Entry, kind: Entry.Kind, source: Data, companion: Data?) -> Bool {
