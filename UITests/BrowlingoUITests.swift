@@ -1885,6 +1885,14 @@ final class BrowlingoUITests: XCTestCase {
             let field = app.textFields["browser.address"]
             field.tap()
             field.typeText(url + "\n")
+            if newTab == nil {
+                // A fresh profile starts a named WebKit store. Wait for the fixture
+                // independently of its cookie value, as startApp does for its first page.
+                guard app.webViews.buttons["Set normal"].waitForExistence(timeout: 35) else {
+                    XCTFail("The cookie fixture did not render in the new profile.")
+                    return
+                }
+            }
             expectPage(state)
         }
 
