@@ -13,6 +13,7 @@ UI_SOURCE = ROOT / "UITests" / "BrowlingoUITests.swift"
 
 SHARDS = {
     "browser": {
+        "testBrowserCookiesAcrossTabsProfilesAndRelaunch": (),
         "testBrowserChromeTabsBookmarkHistoryAndPrivateRelaunch": (
             "browser-address-bar", "browser-address-placeholder", "browser-menu", "browser-tabs",
             "library-home", "settings-home",

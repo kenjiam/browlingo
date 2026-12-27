@@ -777,6 +777,14 @@ private struct RootView: View {
     private func configureBrowser() {
         guard let id = library.activeProfile?.id, let file = library.browserArchiveFile else { return }
         #if DEBUG
+        #if targetEnvironment(simulator)
+        // Only profiles created in the isolated UI test library use real named WebKit stores.
+        if testSession != nil, UUID(uuidString: id) != nil,
+           ProcessInfo.processInfo.environment["BROWLINGO_TEST_COOKIES"] == "1" {
+            browserSession.configure(profile: id, file: file, testFixture: nil, restoreFixture: false)
+            return
+        }
+        #endif
         let name = switch inflectionTestFixture?.rawValue {
         case "ja": "TestJapanesePage"
         case "en": "TestEnglishInflectionPage"

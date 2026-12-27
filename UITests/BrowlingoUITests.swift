@@ -1,3 +1,4 @@
+import Network
 import UIKit
 import XCTest
 
@@ -8,11 +9,12 @@ final class BrowlingoUITests: XCTestCase {
     private func startApp(language: String? = nil, servePacks: Bool = true, wordIndex: Bool = false,
                           restoredPage: String? = nil, translation: Bool = false, textImport: Bool = false,
                           dictionaryPicker: Bool = false, legacyEPUB: Bool = false,
-                          appLanguage: String = "en") -> XCUIApplication {
+                          appLanguage: String = "en", cookies: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "-AppleLanguages", "(\(appLanguage))",
                                "-AppleLocale", appLanguage == "ja" ? "ja_JP" : "en_US"]
         app.launchEnvironment["BROWLINGO_TEST_LIBRARY"] = libraryID
+        if cookies { app.launchEnvironment["BROWLINGO_TEST_COOKIES"] = "1" }
         if textImport { app.launchEnvironment["BROWLINGO_TEST_TEXT_IMPORT"] = "1" }
         if dictionaryPicker { app.launchEnvironment["BROWLINGO_TEST_DICTIONARY_PICKER"] = "1" }
         if legacyEPUB { app.launchEnvironment["BROWLINGO_TEST_LEGACY_EPUB"] = "1" }
@@ -1840,6 +1842,116 @@ final class BrowlingoUITests: XCTestCase {
         word.tap()
         XCTAssertTrue(text(in: lookupCard(in: app), containing: "A conifer with aromatic timber.").waitForExistence(timeout: 8))
     }
+
+    #if targetEnvironment(simulator)
+    @MainActor
+    func testBrowserCookiesAcrossTabsProfilesAndRelaunch() throws {
+        let server = try cookieFixtureServer()
+        defer { server.cancel() }
+        let port = try XCTUnwrap(server.port)
+        let url = "http://127.0.0.1:\(port.rawValue)/"
+        let app = startApp(cookies: true)
+        defer { app.terminate() }
+        let menu = app.buttons["browser.page-tools"]
+
+        func expectPage(_ state: String) {
+            XCTAssertTrue(app.webViews.staticTexts[state].waitForExistence(timeout: 10),
+                          "Expected cookie state: \(state)")
+        }
+
+        func visit(_ state: String, newTab: String? = nil) {
+            if let newTab {
+                menu.tap()
+                app.buttons["Tabs"].tap()
+                app.buttons[newTab].tap()
+            }
+            XCTAssertTrue(app.staticTexts["Open a website"].waitForExistence(timeout: 8))
+            let field = app.textFields["browser.address"]
+            field.tap()
+            field.typeText(url + "\n")
+            expectPage(state)
+        }
+
+        createProfile("Cookie A", in: app)
+        app.tabBars.buttons["Browser"].tap()
+        visit("Signed out")
+        app.webViews.buttons["Set normal"].tap()
+        expectPage("Normal session")
+        visit("Normal session", newTab: "browser.new-tab")
+
+        visit("Signed out", newTab: "browser.new-private-tab")
+        app.webViews.buttons["Set private"].tap()
+        expectPage("Private session")
+        visit("Private session", newTab: "browser.new-private-tab")
+        menu.tap()
+        app.buttons["Tabs"].tap()
+        // Closing the older tab first keeps the active tab and its sheet in place.
+        let close = app.buttons.matching(identifier: "browser.close-private-tab")
+        XCTAssertTrue(close.element(boundBy: 1).waitForExistence(timeout: 5))
+        close.firstMatch.tap()
+        XCTAssertTrue(close.element(boundBy: 1).waitForNonExistence(timeout: 5))
+        close.firstMatch.tap()
+        XCTAssertTrue(close.firstMatch.waitForNonExistence(timeout: 5))
+        if app.buttons["page-tools.done"].exists { app.buttons["page-tools.done"].tap() }
+        expectPage("Normal session")
+        visit("Signed out", newTab: "browser.new-private-tab")
+
+        createProfile("Cookie B", in: app)
+        app.tabBars.buttons["Browser"].tap()
+        visit("Signed out")
+        showSettingsHome(in: app)
+        chooseProfileOption(in: app, picker: "profile.active", option: "Cookie A")
+        XCTAssertTrue(profilePicker(in: app, id: "profile.active", value: "Cookie A").waitForExistence(timeout: 5))
+        app.tabBars.buttons["Browser"].tap()
+        expectPage("Normal session")
+
+        app.terminate()
+        app.launch()
+        expectPage("Normal session")
+    }
+
+    private func cookieFixtureServer() throws -> NWListener {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let server = try NWListener(using: parameters)
+        let ready = XCTestExpectation(description: "Loopback cookie fixture")
+        server.stateUpdateHandler = { state in
+            if case .ready = state { ready.fulfill() }
+        }
+        let html = """
+        <!doctype html><meta name="viewport" content="width=device-width">
+        <p id="state"></p>
+        <button onclick="save('normal')">Set normal</button>
+        <button onclick="save('private')">Set private</button>
+        <script>
+        function save(value) {
+          document.cookie = 'fixture=' + value + '; Max-Age=300; Path=/; SameSite=Lax';
+          location.reload();
+        }
+        const states = {'fixture=normal': 'Normal session', 'fixture=private': 'Private session', '': 'Signed out'};
+        document.getElementById('state').textContent = states[document.cookie] || 'Unexpected cookie';
+        </script>
+        """
+        let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n"
+        let response = Data((headers + "Content-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n" + html).utf8)
+        server.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) { data, _, _, error in
+                guard data != nil, error == nil else {
+                    connection.cancel()
+                    return
+                }
+                connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        server.start(queue: .global())
+        guard XCTWaiter.wait(for: [ready], timeout: 5) == .completed else {
+            server.cancel()
+            throw URLError(.cannotConnectToHost)
+        }
+        return server
+    }
+    #endif
 
     @MainActor
     func testBrowserChromeTabsBookmarkHistoryAndPrivateRelaunch() {
