@@ -47,6 +47,45 @@ final class LibraryTests: XCTestCase {
         XCTAssertNil(BrowserEntry(url: credentialURL, title: "Credential"))
     }
 
+    @MainActor
+    func testClosingTabsSelectsTheNextNeighborOrPreviousAtTheEnd() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appending(path: "Browser.json")
+        let session = BrowserSession()
+        session.configure(profile: "test", file: file, testFixture: "TestPage", restoreFixture: true)
+
+        for privateMode in [false, true] {
+            let count = privateMode ? 4 : 3
+            for _ in 0..<count { session.addTab(privateMode: privateMode) }
+            let tabs = privateMode ? session.privateTabs : session.archive.tabs
+            guard tabs.count == 4 else { return XCTFail("Expected four tabs") }
+            session.select(tabs[2], privateMode: privateMode)
+            let thirdBrowser = try XCTUnwrap(session.browser)
+            session.select(tabs[1], privateMode: privateMode)
+            session.close(tabs[1], privateMode: privateMode)
+            XCTAssertEqual(session.selectedID, tabs[2].id)
+            XCTAssertTrue(session.browser === thirdBrowser)
+            if !privateMode {
+                XCTAssertEqual(try BrowserArchive.load(from: file).selected, tabs[2].id)
+            }
+
+            session.close(tabs[0], privateMode: privateMode)
+            XCTAssertEqual(session.selectedID, tabs[2].id)
+            session.select(tabs[3], privateMode: privateMode)
+            session.close(tabs[3], privateMode: privateMode)
+            XCTAssertEqual(session.selectedID, tabs[2].id)
+            XCTAssertTrue(session.browser === thirdBrowser)
+        }
+
+        let normalID = try XCTUnwrap(session.archive.selected)
+        session.close(try XCTUnwrap(session.privateTabs.first), privateMode: true)
+        XCTAssertEqual(session.selectedID, normalID)
+        let saved = try BrowserArchive.load(from: file)
+        XCTAssertEqual(saved.selected, normalID)
+        XCTAssertEqual(saved.tabs.map(\.id), [normalID])
+    }
+
     func testRestoringATabUpdatesItsPageWithoutRecreatingHistory() throws {
         let tab = BrowserTab(id: UUID(), page: nil)
         let startURL = try XCTUnwrap(URL(string: "https://example.invalid/start"))

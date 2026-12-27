@@ -156,25 +156,27 @@ final class BrowserSession {
     }
 
     func close(_ tab: BrowserTab, privateMode: Bool) {
-        guard (privateMode ? privateTabs : archive.tabs).contains(where: { $0.id == tab.id }) else { return }
+        let tabs = privateMode ? privateTabs : archive.tabs
+        guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         let wasActive = selectedID == tab.id
         controllers[tab.id]?.stopForClosedTab()
         controllers[tab.id] = nil
         if privateMode {
-            privateTabs.removeAll { $0.id == tab.id }
+            privateTabs.remove(at: index)
             if privateTabs.isEmpty { privateStore = nil }
             if wasActive {
-                if let replacement = privateTabs.last { activate(replacement, privateMode: true) }
-                else if let normal = archive.tabs.first(where: { $0.id == archive.selected }) ?? archive.tabs.first {
+                if !privateTabs.isEmpty {
+                    activate(privateTabs[min(index, privateTabs.count - 1)], privateMode: true)
+                } else if let normal = archive.tabs.first(where: { $0.id == archive.selected }) ?? archive.tabs.first {
                     activate(normal, privateMode: false)
                 }
             }
         } else {
-            archive.tabs.removeAll { $0.id == tab.id }
+            archive.tabs.remove(at: index)
             if archive.tabs.isEmpty { archive.tabs = [BrowserTab(id: UUID(), page: nil)] }
-            let replacement = archive.tabs.last
-            if archive.selected == tab.id { archive.selected = replacement?.id }
-            if wasActive, let replacement { activate(replacement, privateMode: false) }
+            let replacement = archive.tabs[min(index, archive.tabs.count - 1)]
+            if archive.selected == tab.id { archive.selected = replacement.id }
+            if wasActive { activate(replacement, privateMode: false) }
             persist()
         }
     }
