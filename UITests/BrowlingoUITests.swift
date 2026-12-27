@@ -1925,7 +1925,7 @@ final class BrowlingoUITests: XCTestCase {
         <button onclick="save('private')">Set private</button>
         <script>
         function save(value) {
-          document.cookie = 'fixture=' + value + '; Max-Age=300; Path=/; SameSite=Lax';
+          document.cookie = 'fixture=' + value + '; Max-Age=900; Path=/; SameSite=Lax';
           location.reload();
         }
         const states = {'fixture=normal': 'Normal session', 'fixture=private': 'Private session', '': 'Signed out'};
@@ -1936,7 +1936,11 @@ final class BrowlingoUITests: XCTestCase {
         let response = Data((headers + "Content-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n" + html).utf8)
         server.newConnectionHandler = { connection in
             connection.start(queue: .global())
+            // WebKit can preconnect without sending a request.
+            let timeout = DispatchWorkItem { connection.cancel() }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: timeout)
             connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) { data, _, _, error in
+                timeout.cancel()
                 guard data != nil, error == nil else {
                     connection.cancel()
                     return
