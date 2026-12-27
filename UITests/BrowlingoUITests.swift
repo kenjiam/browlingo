@@ -2265,7 +2265,7 @@ final class BrowlingoUITests: XCTestCase {
             let save = app.buttons["language.save"]
             XCTAssertFalse(save.isEnabled)
             enterLanguageTag(language, in: app)
-            XCTAssertTrue(save.isEnabled)
+            XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 5))
             if captureLanguage { attach("learning-assign-deck-language") }
             save.tap()
             XCTAssertTrue(assignment.waitForNonExistence(timeout: 5))
@@ -2295,7 +2295,7 @@ final class BrowlingoUITests: XCTestCase {
         let create = app.buttons["learning.create-deck"]
         XCTAssertFalse(create.isEnabled)
         enterLanguageTag(tag, in: app)
-        XCTAssertTrue(create.isEnabled)
+        XCTAssertTrue(create.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         if capture { attach("learning-new-language-deck") }
         create.tap()
     }
