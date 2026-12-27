@@ -1099,6 +1099,11 @@ final class BrowlingoUITests: XCTestCase {
                 let close = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Close", "Cancel")).firstMatch
                 if close.exists { close.tap() } else { copy.swipeDown() }
             } else {
+                // A late write from the cancelled sheet must not count as this Copy.
+                guard pasteboard.changeCount == before else {
+                    XCTFail("The pasteboard changed before Copy was tapped.", file: file, line: line)
+                    return
+                }
                 copy.tap()
             }
             guard copy.waitForNonExistence(timeout: 5),
@@ -1110,18 +1115,21 @@ final class BrowlingoUITests: XCTestCase {
                 XCTAssertEqual(pasteboard.changeCount, before, file: file, line: line)
             }
         }
-        guard pasteboard.changeCount != before else {
-            XCTFail("Copy did not write a link.", file: file, line: line)
-            return
-        }
         // Paste through the system edit menu. A read from the background UI test
         // runner can block on cross-app paste permission.
         let field = app.textFields["browser.address"]
         field.tap()
         field.press(forDuration: 1)
         let paste = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Paste")).firstMatch
-        guard paste.waitForExistence(timeout: 5) else {
-            XCTFail("The address field did not offer Paste.", file: file, line: line)
+        // Sheet dismissal and the system pasteboard update are independent.
+        // Require both a fresh write and the edit menu before pasting any content.
+        let written = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "changeCount != %@", NSNumber(value: before)), object: pasteboard
+        )
+        let offered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true"), object: paste)
+        guard XCTWaiter.wait(for: [written, offered], timeout: 5) == .completed else {
+            XCTFail("Copy not ready (pasteboard changed: \(pasteboard.changeCount != before), " +
+                    "Paste offered: \(paste.exists)).", file: file, line: line)
             return
         }
         // Local file fixtures leave the address blank until Paste.
