@@ -15,6 +15,8 @@ Use Xcode 26.5 with the iOS 26.5 simulator runtime. Open `Browlingo.xcodeproj`, 
 
 The Browser puts back and forward, the address field and the **…** menu on one row. Swipe down on the address field to manage tabs, or open **… → Tabs**. Use **…** for bookmarks, history, Reading List, Page Analysis, and the Reading Mode controls. Bookmarks and history hold up to 200 addresses each. Open up to 12 normal tabs and 12 private tabs per profile. Normal tabs reopen their last pages after relaunch. Back and forward lists are available while a tab stays open in the current session.
 
+Use **… → Share Page** to send the current page address through the iOS share sheet or copy its link. This works in a private tab when you explicitly choose to share. The command is available once a web page has loaded.
+
 Tabs, bookmarks and history are stored on the device per study profile. WebKit uses a profile-specific website data store. Private tabs use a separate in-memory store and do not write their visits or addresses to history, tabs, bookmarks or Reading List. The private store is discarded when the last private tab closes or the profile changes. An explicit **Save word** still writes the dictionary definition to the selected study deck. Search providers and sites receive ordinary navigation requests.
 
 In a normal Browser tab, **Save word** in Reading Mode keeps a short excerpt around the tap when there is useful visible context. The card can also include the page title as a plain-text label. A save from a private tab contains only the dictionary entry. The excerpt is captured from text already available at the tap and stored on-device with that card when you save it.

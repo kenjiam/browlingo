@@ -17,6 +17,7 @@ SHARDS = {
             "browser-address-bar", "browser-address-placeholder", "browser-menu", "browser-tabs",
             "library-home", "settings-home",
         ),
+        "testBrowserSharesLoadedPageAndOmitsShareOnANewTab": (),
         "testBrowsingFollowsLinkOnSingleTap": ("browsing-link-destination",),
         "testClearedHistoryStaysEmptyWhenRestoringATab": (),
         "testFirstReadingLookupImportsDictionaryFromFiles": (

@@ -1011,6 +1011,85 @@ final class BrowlingoUITests: XCTestCase {
     }
 
     @MainActor
+    func testBrowserSharesLoadedPageAndOmitsShareOnANewTab() {
+        let app = startApp()
+        let link = app.webViews.links["Find cedar here"]
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Linked destination"].waitForExistence(timeout: 5))
+
+        assertSharedPage("TestDestination.html", in: app)
+        app.buttons["Back"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Reading fixture"].waitForExistence(timeout: 5))
+        assertSharedPage("TestPage.html", in: app)
+        app.buttons["Forward"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Linked destination"].waitForExistence(timeout: 5))
+        assertSharedPage("TestDestination.html", in: app)
+
+        let menu = app.buttons["browser.page-tools"]
+        menu.tap()
+        app.buttons["Tabs"].tap()
+        app.buttons["browser.new-tab"].tap()
+        XCTAssertTrue(app.staticTexts["Open a website"].waitForExistence(timeout: 5))
+        menu.tap()
+        XCTAssertTrue(app.buttons["Tabs"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Share Page"].exists)
+        dismissBrowserMenu(in: app)
+        enterFixtureAddress("TestPage.html", in: app)
+        XCTAssertTrue(app.webViews.staticTexts["Reading fixture"].waitForExistence(timeout: 5))
+        assertSharedPage("TestPage.html", in: app)
+
+        menu.tap()
+        app.buttons["Tabs"].tap()
+        let destination = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Linked destination")).firstMatch
+        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+        destination.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Linked destination"].waitForExistence(timeout: 5))
+        assertSharedPage("TestDestination.html", in: app)
+    }
+
+    @MainActor
+    private func assertSharedPage(_ name: String, in app: XCUIApplication, cancelFirst: Bool = false,
+                                  file: StaticString = #filePath, line: UInt = #line) {
+        let pasteboard = UIPasteboard.general
+        let before = pasteboard.changeCount
+        let copy = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Copy")).firstMatch
+        for cancel in (cancelFirst ? [true, false] : [false]) {
+            app.buttons["browser.page-tools"].tap()
+            let share = app.buttons["Share Page"]
+            guard share.waitForExistence(timeout: 5) else {
+                XCTFail("The loaded page did not offer sharing.", file: file, line: line)
+                return
+            }
+            share.tap()
+            guard copy.waitForExistence(timeout: 8) else {
+                XCTFail("The share sheet did not offer Copy.", file: file, line: line)
+                return
+            }
+            if cancel {
+                let close = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Close", "Cancel")).firstMatch
+                if close.exists { close.tap() } else { copy.swipeDown() }
+            } else {
+                copy.tap()
+            }
+            guard copy.waitForNonExistence(timeout: 5) else {
+                XCTFail("The share sheet stayed open.", file: file, line: line)
+                return
+            }
+            if cancel {
+                XCTAssertEqual(pasteboard.changeCount, before, file: file, line: line)
+            }
+        }
+        guard pasteboard.changeCount != before else {
+            XCTFail("Copy did not write a link.", file: file, line: line)
+            return
+        }
+        let address = pasteboard.url?.absoluteString ?? pasteboard.string
+        XCTAssertTrue(address == "https://browlingo-fixture.invalid/\(name)",
+                      "Copy must return the visible fixture URL for \(name).", file: file, line: line)
+    }
+
+    @MainActor
     func testReadingModeShowsAndRestoresInlineTranslationsUsingFixtureEngine() {
         let app = startApp(translation: true)
         openSettings(.installedDictionaries, in: app)
@@ -1791,6 +1870,7 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Open a website"].waitForExistence(timeout: 5))
         enterFixtureAddress("TestEnglishInflectionPage.html", in: app)
         XCTAssertTrue(app.webViews.staticTexts["English inflection fixture"].waitForExistence(timeout: 8))
+        assertSharedPage("TestEnglishInflectionPage.html", in: app, cancelFirst: true)
         menu.tap()
         XCTAssertFalse(app.buttons["History"].isEnabled)
         XCTAssertFalse(app.buttons["Bookmarks"].isEnabled)

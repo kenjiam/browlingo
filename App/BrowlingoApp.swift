@@ -1190,6 +1190,10 @@ private struct BrowserView: View {
             Button("History", systemImage: "clock.arrow.circlepath") { sheet = .history }
                 .disabled(session.isPrivate)
             if let entry = currentEntry {
+                ShareLink(item: entry.url) {
+                    Label("Share Page", systemImage: "square.and.arrow.up")
+                }
+
                 let added = session.archive.bookmarks.contains { $0.url == entry.url }
                 Button(added ? "Remove Bookmark" : "Add Bookmark", systemImage: "bookmark") {
                     session.toggleBookmark(entry)
