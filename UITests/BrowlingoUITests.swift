@@ -1026,6 +1026,14 @@ final class BrowlingoUITests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Linked destination"].waitForExistence(timeout: 5))
         XCTAssertFalse(lookupCard(in: app).exists)
         attach("browsing-link-destination")
+
+        address.tap()
+        address.typeText("pending")
+        app.buttons["browser.page-tools"].tap()
+        app.buttons["History"].tap()
+        app.buttons["Reading fixture"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Reading fixture"].waitForExistence(timeout: 5))
+        XCTAssertEqual(address.value as? String, original)
     }
 
     @MainActor

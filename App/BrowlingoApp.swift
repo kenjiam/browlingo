@@ -979,17 +979,17 @@ private struct BrowserView: View {
                             .task { await analyzeCurrentPage() }
                     case .readingList:
                         ReadingListView(pages: library.readingPages, profile: library.activeProfile?.name ?? "",
-                                        open: openSavedPage, remove: { entry in
+                                        open: { openSavedPage($0.url) }, remove: { entry in
                             Task { await library.removePage(entry) }
                         })
                     case .tabs:
                         BrowserTabsView(session: session) { sheet = nil }
                     case .bookmarks:
                         BrowserEntriesView(title: "Bookmarks", entries: session.archive.bookmarks,
-                                           open: openBrowserEntry, remove: session.toggleBookmark)
+                                           open: { openSavedPage($0.url) }, remove: session.toggleBookmark)
                     case .history:
                         BrowserEntriesView(title: "History", entries: session.archive.history,
-                                           open: openBrowserEntry, clear: session.clearHistory)
+                                           open: { openSavedPage($0.url) }, clear: session.clearHistory)
                     case .translation:
                         WebTranslationTargetView(scope: translationScope, library: library) { target in
                             let scope = translationScope
@@ -1278,9 +1278,10 @@ private struct BrowserView: View {
         sheet = .tabs
     }
 
-    private func openBrowserEntry(_ entry: BrowserEntry) {
+    private func openSavedPage(_ url: URL) {
+        editingAddress = false
         do {
-            try browser.reopenSavedPage(entry.url)
+            try browser.reopenSavedPage(url)
             sheet = nil
         } catch { library.error = error.localizedDescription }
     }
@@ -1327,13 +1328,6 @@ private struct BrowserView: View {
         }
         guard !Task.isCancelled, library.storage === storage, !library.changingProfile else { return }
         await library.savePage(url, title: page.title, coverage: coverage, at: savedAt, using: storage)
-    }
-
-    private func openSavedPage(_ entry: ReadingListEntry) {
-        do {
-            try browser.reopenSavedPage(entry.url)
-            sheet = nil
-        } catch { library.error = error.localizedDescription }
     }
 
     private func openLookupDetails(for popup: LookupPanel, anchor: LookupAnchor?) {
