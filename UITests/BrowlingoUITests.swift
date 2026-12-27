@@ -1081,7 +1081,6 @@ final class BrowlingoUITests: XCTestCase {
                                   file: StaticString = #filePath, line: UInt = #line) {
         let pasteboard = UIPasteboard.general
         let before = pasteboard.changeCount
-        let copy = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Copy")).firstMatch
         for cancel in (cancelFirst ? [true, false] : [false]) {
             app.buttons["browser.page-tools"].tap()
             let share = app.buttons["Share Page"]
@@ -1090,7 +1089,9 @@ final class BrowlingoUITests: XCTestCase {
                 return
             }
             share.tap()
-            guard copy.waitForExistence(timeout: 8) else {
+            // A new presentation creates a different system activity cell.
+            let copy = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Copy")).firstMatch
+            guard copy.waitForExistence(timeout: 25) else {
                 XCTFail("The share sheet did not offer Copy.", file: file, line: line)
                 return
             }
@@ -1100,7 +1101,8 @@ final class BrowlingoUITests: XCTestCase {
             } else {
                 copy.tap()
             }
-            guard copy.waitForNonExistence(timeout: 5) else {
+            guard copy.waitForNonExistence(timeout: 5),
+                  app.buttons["browser.page-tools"].wait(for: \.isHittable, toEqual: true, timeout: 5) else {
                 XCTFail("The share sheet stayed open.", file: file, line: line)
                 return
             }
@@ -1112,9 +1114,23 @@ final class BrowlingoUITests: XCTestCase {
             XCTFail("Copy did not write a link.", file: file, line: line)
             return
         }
-        let address = pasteboard.url?.absoluteString ?? pasteboard.string
-        XCTAssertTrue(address == "https://browlingo-fixture.invalid/\(name)",
-                      "Copy must return the visible fixture URL for \(name).", file: file, line: line)
+        // Paste through the system edit menu. A read from the background UI test
+        // runner can block on cross-app paste permission.
+        let field = app.textFields["browser.address"]
+        field.tap()
+        field.press(forDuration: 1)
+        let paste = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Paste")).firstMatch
+        guard paste.waitForExistence(timeout: 5) else {
+            XCTFail("The address field did not offer Paste.", file: file, line: line)
+            return
+        }
+        // Local file fixtures leave the address blank until Paste.
+        let expected = "https://browlingo-fixture.invalid/\(name)"
+        XCTAssertNotEqual(field.value as? String, expected, file: file, line: line)
+        paste.tap()
+        let matches = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: field)
+        XCTAssertEqual(XCTWaiter.wait(for: [matches], timeout: 5), .completed,
+                       "Copy must return the visible fixture URL for \(name).", file: file, line: line)
     }
 
     @MainActor
