@@ -221,7 +221,12 @@ final class LibraryTests: XCTestCase {
             if browser.page != nil { break }
             try await Task.sleep(for: .milliseconds(100))
         }
-        XCTAssertEqual(browser.page?.url, PublicationPath.url(path))
+        // Never evaluate the font script in a provisional document.
+        let page = try XCTUnwrap(browser.page,
+            "EPUB not ready for \(path) (restoring: \(position != nil), " +
+            "WebKit URL: \(String(describing: browser.webView.url)), loading: \(browser.webView.isLoading), " +
+            "navigation error: \(browser.error ?? "none"))")
+        XCTAssertEqual(page.url, PublicationPath.url(path))
         return browser
     }
 
