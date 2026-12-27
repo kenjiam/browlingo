@@ -1001,6 +1001,24 @@ final class BrowlingoUITests: XCTestCase {
     @MainActor
     func testBrowsingFollowsLinkOnSingleTap() {
         let app = startApp()
+        let address = app.textFields["browser.address"]
+        // The local fixture has no public address. Capture the field's idle value.
+        let original = address.value as? String
+        address.tap()
+        address.typeText("unfinished")
+        XCTAssertEqual(address.value as? String, "unfinished")
+        app.buttons["browser.page-tools"].tap()
+        app.buttons["Tabs"].tap()
+        app.buttons["page-tools.done"].tap()
+        XCTAssertTrue(app.buttons["page-tools.done"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(address.value as? String, original)
+
+        address.tap()
+        address.typeText("https://\n")
+        XCTAssertTrue(app.staticTexts["Enter a valid HTTP or HTTPS address."].waitForExistence(timeout: 5))
+        XCTAssertEqual(address.value as? String, original)
+        app.buttons["Dismiss"].tap()
+
         let link = app.webViews.links["Find cedar here"]
         XCTAssertTrue(link.waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["browser.page-tools"].value as? String, "Browsing Mode")

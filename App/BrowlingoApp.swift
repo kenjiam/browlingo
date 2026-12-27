@@ -935,6 +935,9 @@ private struct BrowserView: View {
             .toolbar(.hidden, for: .navigationBar)
             .onAppear(perform: updateAddress)
             .onChange(of: browser.currentURL) { _, _ in updateAddress() }
+            .onChange(of: editingAddress) { _, focused in
+                if !focused { updateAddress() }
+            }
             // The browser owns the full sheet independently of the transient word preview.
             .sheet(isPresented: $showingLookupDetails, onDismiss: { lookupDetailsSource = nil }) {
                 DictionaryLookupDetails(library: library, startsAtReadingHeight: lookupDetailsAtReadingHeight,
@@ -1125,14 +1128,20 @@ private struct BrowserView: View {
 
     private var navigationControls: some View {
         HStack(spacing: 0) {
-            Button(action: browser.goBack) {
+            Button {
+                editingAddress = false
+                browser.goBack()
+            } label: {
                 Image(systemName: "chevron.left")
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("Back")
             .disabled(!browser.canGoBack)
-            Button(action: browser.goForward) {
+            Button {
+                editingAddress = false
+                browser.goForward()
+            } label: {
                 Image(systemName: "chevron.right")
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
@@ -1160,7 +1169,10 @@ private struct BrowserView: View {
                 .onSubmit(submitAddress)
                 .accessibilityIdentifier("browser.address")
                 .accessibilityAction(named: Text("Manage tabs")) { openTabs() }
-            Button(action: browser.reloadOrStop) {
+            Button {
+                editingAddress = false
+                browser.reloadOrStop()
+            } label: {
                 Image(systemName: browser.isLoading ? "xmark" : "arrow.clockwise")
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
@@ -1341,8 +1353,9 @@ private struct BrowserView: View {
     }
 
     private func submitAddress() {
+        let input = address
         editingAddress = false
-        browser.open(address, searchFor: library.searchSettings(for:))
+        browser.open(input, searchFor: library.searchSettings(for:))
     }
 }
 
