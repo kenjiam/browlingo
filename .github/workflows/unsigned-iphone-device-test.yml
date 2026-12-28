@@ -1,0 +1,48 @@
+name: BrowLingo unsigned iPhone device-test IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.event_name == 'workflow_dispatch' && github.run_attempt == '1'
+    concurrency:
+      group: browlingo-device-test-e455046
+      cancel-in-progress: false
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      BROWLINGO_SOURCE_SHA: e4550468f23505fe38dc4959f67a56e9c470fe61
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kenjiam/browlingo
+          ref: ${{ env.BROWLINGO_SOURCE_SHA }}
+          persist-credentials: false
+
+      - name: Verify source and build unsigned device-test IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BROWLINGO_SOURCE_SHA"
+          bash Scripts/build-unsigned-iphone.sh
+          cd Artifacts/unsigned-iphone
+          shasum -a 256 -c Browlingo-unsigned.ipa.sha256
+          printf '%s\n' "$BROWLINGO_SOURCE_SHA" > source-commit.txt
+
+      - name: Upload device-test IPA, checksum, and source commit
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browlingo-iphone-unsigned-device-test-e455046
+          path: |
+            Artifacts/unsigned-iphone/Browlingo-unsigned.ipa
+            Artifacts/unsigned-iphone/Browlingo-unsigned.ipa.sha256
+            Artifacts/unsigned-iphone/source-commit.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
